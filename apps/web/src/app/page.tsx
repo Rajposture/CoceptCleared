@@ -21,7 +21,6 @@ import {
   CheckCircle2,
   ChevronRight,
   Clock,
-  Download,
   FileLock2,
   FolderOpen,
   GraduationCap,
@@ -30,14 +29,14 @@ import {
   Microscope,
   PlayCircle,
   ShieldCheck,
-  Smartphone,
   Sparkles,
   Target,
   Trophy,
 } from 'lucide-react';
-import { cachedApiRequest, isCapacitorNativeApp } from '@/lib/api';
+import { cachedApiRequest } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { LandingFooter } from '@/components/LandingFooter';
+import { AndroidAppDownloadButton } from '@/components/AndroidAppDownloadButton';
 import {
   getBaseSubjectName,
   getEntitlementTargetHref,
@@ -70,8 +69,6 @@ interface NoteItem {
 
 const EXAM_LABEL = 'MHT-CET 2027 · PCM & PCB';
 const EXAM_DATE = new Date('2027-04-15T09:00:00+05:30');
-const APK_DOWNLOAD_URL =
-  process.env.NEXT_PUBLIC_APK_DOWNLOAD_URL || '/downloads/ConceptCleared.apk';
 const EASE = [0.22, 1, 0.36, 1] as const;
 
 /* ----------------------------------------------------------------------------
@@ -805,10 +802,7 @@ export default function HomePage() {
   const [entitlements, setEntitlements] = useState<PurchaseEntitlementRow[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const [isNativeApp, setIsNativeApp] = useState(false);
-
   useEffect(() => {
-    setIsNativeApp(isCapacitorNativeApp());
     Promise.allSettled([
       cachedApiRequest<{ status: string }>('/health', { ttlMs: 30_000, persist: false }),
       cachedApiRequest<CourseItem[]>('/courses?limit=3', { ttlMs: 2 * 60_000 }),
@@ -947,24 +941,9 @@ export default function HomePage() {
                   <span className="truncate">Free mock</span>
                 </Link>
               </MagneticWrap>
-              {!isNativeApp && (
-                <MagneticWrap strength={0.14} className="col-span-2 min-w-0 w-full sm:col-span-1 sm:w-auto">
-                  <a
-                    href={APK_DOWNLOAD_URL}
-                    download="ConceptCleared.apk"
-                    target={APK_DOWNLOAD_URL.startsWith('http') ? '_blank' : undefined}
-                    rel={APK_DOWNLOAD_URL.startsWith('http') ? 'noopener noreferrer' : undefined}
-                    className="group inline-flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-200/90 bg-emerald-50/85 px-4 py-2.5 text-xs font-semibold text-emerald-800 backdrop-blur transition hover:border-emerald-300 hover:bg-emerald-100/80 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-500/25 sm:w-auto sm:px-5 sm:py-3.5 sm:text-sm"
-                  >
-                    <Smartphone className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                    <span className="truncate">Download Android App</span>
-                    <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
-                      <Download className="h-2.5 w-2.5" />
-                      APK
-                    </span>
-                  </a>
-                </MagneticWrap>
-              )}
+              <MagneticWrap strength={0.14} className="col-span-2 min-w-0 w-full sm:col-span-1 sm:w-auto">
+                <AndroidAppDownloadButton variant="hero" />
+              </MagneticWrap>
             </motion.div>
 
             <motion.div
