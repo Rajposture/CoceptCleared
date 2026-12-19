@@ -6,8 +6,8 @@ import { MobileBottomNav } from '@/components/MobileBottomNav';
 import { AuroraGridBackground } from '@/components/motion/AuroraGridBackground';
 
 export const metadata: Metadata = {
-  title: 'ConceptCleared — JEE Main & Advanced LMS',
-  description: 'Protected JEE study notes, structured courses, and server-authoritative CBT test series.',
+  title: 'ConceptCleared — MHT-CET LMS (PCM & PCB)',
+  description: 'MHT-CET structured courses, protected chapter notes, and CET-pattern CBT mock test series.',
   applicationName: 'ConceptCleared',
   appleWebApp: {
     capable: true,
@@ -29,11 +29,11 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className="min-h-screen font-sans text-slate-900 antialiased dark:text-slate-100">
+      <body className="min-h-screen overflow-x-clip font-sans text-slate-900 antialiased dark:text-slate-100">
         <AuroraGridBackground />
         <AuthProvider>
           <Navbar />
-          <main className="mx-auto max-w-7xl px-4 pb-24 pt-7 sm:px-6 md:pb-12">{children}</main>
+          <main className="mx-auto w-full max-w-7xl overflow-x-clip px-3.5 pb-24 pt-5 sm:px-6 sm:pt-7 md:pb-12">{children}</main>
           <MobileBottomNav />
         </AuthProvider>
       </body>

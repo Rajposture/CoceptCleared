@@ -13,6 +13,10 @@ export function MobileBottomNav() {
   const pathname = usePathname();
   const { profile } = useAuth();
 
+  if (pathname.startsWith('/admin')) {
+    return null;
+  }
+
   const items = [
     { href: '/', label: 'Home', icon: Home, exact: true },
     { href: '/courses', label: 'Courses', icon: GraduationCap, exact: false },

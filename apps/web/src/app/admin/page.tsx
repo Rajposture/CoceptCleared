@@ -87,6 +87,7 @@ interface SecurityEventRow {
 interface OptionItem {
   id: string;
   name: string;
+  programme_id?: string | null;
 }
 
 interface StorageStats {
@@ -131,6 +132,10 @@ export default function AdminConsolePage() {
   const [slug, setSlug] = useState('');
   const [programmeId, setProgrammeId] = useState('');
   const [subjectId, setSubjectId] = useState('');
+  const [chapters, setChapters] = useState<OptionItem[]>([]);
+  const [chapterId, setChapterId] = useState('');
+  const [newChapterName, setNewChapterName] = useState('');
+  const [creatingChapter, setCreatingChapter] = useState(false);
   const [isFree, setIsFree] = useState(false);
   const [accessMode, setAccessMode] = useState<'WATERMARKED_DOWNLOAD' | 'VIEW_ONLY'>('WATERMARKED_DOWNLOAD');
   const [priceInr, setPriceInr] = useState('199');
@@ -164,18 +169,44 @@ export default function AdminConsolePage() {
       const upiSetting = settingsRes.data.find((s) => s.key === 'merchant_upi');
       if (upiSetting?.value?.upiId) setMerchantUpiId(upiSetting.value.upiId);
       if (upiSetting?.value?.merchantName) setMerchantName(upiSetting.value.merchantName);
-      if (!programmeId && prog.data[0]) setProgrammeId(prog.data[0].id);
-      if (!subjectId && subj.data[0]) setSubjectId(subj.data[0].id);
+      if (prog.data[0]) setProgrammeId((prev) => prev || prog.data[0].id);
+      if (subj.data[0]) setSubjectId((prev) => prev || subj.data[0].id);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Unable to load admin console');
     }
-  }, [programmeId, subjectId]);
+  }, []);
 
   useEffect(() => {
     if (profile?.role === 'ADMIN') {
       void loadData();
     }
   }, [profile, loadData]);
+
+  const filteredSubjects = React.useMemo(() => {
+    if (!programmeId) return subjects;
+    const matched = subjects.filter((s) => s.programme_id === programmeId);
+    return matched.length > 0 ? matched : subjects;
+  }, [programmeId, subjects]);
+
+  useEffect(() => {
+    if (filteredSubjects.length > 0 && !filteredSubjects.some((s) => s.id === subjectId)) {
+      setSubjectId(filteredSubjects[0].id);
+    }
+  }, [filteredSubjects, subjectId]);
+
+  useEffect(() => {
+    if (!subjectId) {
+      setChapters([]);
+      setChapterId('');
+      return;
+    }
+    apiRequest<OptionItem[]>(`/academics/chapters?subjectId=${encodeURIComponent(subjectId)}`)
+      .then((res) => {
+        setChapters(res.data ?? []);
+        setChapterId((prev) => ((res.data ?? []).some((c) => c.id === prev) ? prev : ''));
+      })
+      .catch(() => setChapters([]));
+  }, [subjectId]);
 
   if (authLoading) {
     return <div className="h-48 animate-pulse rounded-2xl bg-slate-200/70 dark:bg-slate-800/70" />;
@@ -254,6 +285,33 @@ export default function AdminConsolePage() {
     }
   };
 
+  const handleCreateChapter = async () => {
+    const trimmed = newChapterName.trim();
+    if (!subjectId || trimmed.length < 2) return;
+    setCreatingChapter(true);
+    setError(null);
+    try {
+      const created = await apiRequest<OptionItem>('/admin/chapters', {
+        method: 'POST',
+        auth: true,
+        body: {
+          subjectId,
+          chapterNumber: chapters.length + 1,
+          name: trimmed,
+          slug: `${trimmed.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36)}`,
+        },
+      });
+      setChapters((prev) => [...prev, created.data]);
+      setChapterId(created.data.id);
+      setNewChapterName('');
+      setStatusMsg(`Chapter folder "${trimmed}" created and selected.`);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to create chapter');
+    } finally {
+      setCreatingChapter(false);
+    }
+  };
+
   const handleUploadNote = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!pdfFile) return;
@@ -264,6 +322,7 @@ export default function AdminConsolePage() {
       form.append('pdfFile', pdfFile);
       form.append('programmeId', programmeId);
       form.append('subjectId', subjectId);
+      if (chapterId) form.append('chapterId', chapterId);
       form.append('title', title);
       form.append('slug', slug || title.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
       form.append('isFree', String(isFree));
@@ -348,25 +407,31 @@ export default function AdminConsolePage() {
 
   const pendingReviewCount = payments.filter((p) => p.status === 'UNDER_REVIEW').length;
 
-  const tabs: Array<{ id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }> = [
-    { id: 'overview', label: 'Overview', icon: Activity },
-    { id: 'courses', label: 'Courses', icon: GraduationCap },
-    { id: 'tests', label: 'CBT Tests', icon: Trophy },
-    { id: 'notes', label: 'Master PDFs', icon: FileText },
-    { id: 'payments', label: 'UPI Payments', icon: CreditCard, badge: pendingReviewCount },
-    { id: 'students', label: 'Students & Devices', icon: Users },
-    { id: 'security', label: 'Audit & Security', icon: ShieldAlert },
+  const tabs: Array<{
+    id: AdminTab;
+    label: string;
+    shortLabel: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: number;
+  }> = [
+    { id: 'overview', label: 'Overview', shortLabel: 'Overview', icon: Activity },
+    { id: 'courses', label: 'Courses', shortLabel: 'Courses', icon: GraduationCap },
+    { id: 'tests', label: 'CBT Tests', shortLabel: 'Tests', icon: Trophy },
+    { id: 'notes', label: 'Master PDFs', shortLabel: 'PDFs', icon: FileText },
+    { id: 'payments', label: 'UPI Payments', shortLabel: 'Payments', icon: CreditCard, badge: pendingReviewCount },
+    { id: 'students', label: 'Students & Devices', shortLabel: 'Students', icon: Users },
+    { id: 'security', label: 'Audit & Security', shortLabel: 'Security', icon: ShieldAlert },
   ];
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="flex items-center gap-2 text-2xl font-bold">
-            <ShieldCheck className="h-6 w-6 text-baby-500" />
+      <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+        <div className="min-w-0">
+          <h1 className="flex items-center gap-2 text-xl font-bold sm:text-2xl">
+            <ShieldCheck className="h-5 w-5 shrink-0 text-baby-500 sm:h-6 sm:w-6" />
             Admin Operations Console
           </h1>
-          <p className="text-sm text-slate-500">
+          <p className="text-xs text-slate-500 sm:text-sm">
             Private Supabase Storage PDFs, manual UPI verification, student device resets, and audit logs.
           </p>
         </div>
@@ -412,7 +477,40 @@ export default function AdminConsolePage() {
         </div>
       )}
 
-      <div className="flex gap-1.5 overflow-x-auto pb-1">
+      {/* Mobile: Clean zero-scrollbar 4-col native tile grid (all 7 tabs visible, 1 tap) */}
+      <div className="grid grid-cols-4 gap-1.5 rounded-2xl border border-slate-200/80 bg-white/85 p-1.5 shadow-xs backdrop-blur-xl dark:border-white/10 dark:bg-slate-900/80 md:hidden">
+        {tabs.map((t) => {
+          const Icon = t.icon;
+          const active = tab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className={`relative flex flex-col items-center justify-center gap-1 rounded-xl px-1.5 py-2.5 text-[11px] font-semibold transition-all active:scale-[0.97] ${
+                active
+                  ? 'bg-baby-500 text-white shadow-sm'
+                  : 'text-slate-600 hover:bg-slate-100/80 dark:text-slate-300 dark:hover:bg-white/5'
+              }`}
+            >
+              <Icon className="h-4 w-4 shrink-0" />
+              <span className="truncate">{t.shortLabel}</span>
+              {t.badge !== undefined && t.badge > 0 && (
+                <span
+                  className={`absolute right-1.5 top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[9px] font-bold ${
+                    active ? 'bg-white text-baby-600' : 'bg-amber-500 text-white'
+                  }`}
+                >
+                  {t.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Desktop: Single-row pill navigation */}
+      <div className="hidden flex-wrap gap-1.5 md:flex">
         {tabs.map((t) => {
           const Icon = t.icon;
           const active = tab === t.id;
@@ -445,7 +543,7 @@ export default function AdminConsolePage() {
 
       {tab === 'overview' && overview && (
         <div className="space-y-6">
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
             <SpotlightCard className="p-5">
               <div className="text-xs text-slate-500">Total Students</div>
               <div className="mt-1 text-2xl font-bold">
@@ -624,12 +722,41 @@ export default function AdminConsolePage() {
                 className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
               >
                 <option value="">Select Subject</option>
-                {subjects.map((s) => (
+                {filteredSubjects.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name}
                   </option>
                 ))}
               </select>
+              <select
+                value={chapterId}
+                onChange={(e) => setChapterId(e.target.value)}
+                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+              >
+                <option value="">Select Chapter Folder (optional)</option>
+                {chapters.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={newChapterName}
+                  onChange={(e) => setNewChapterName(e.target.value)}
+                  placeholder="Or create new chapter (e.g. Limits)"
+                  className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                />
+                <button
+                  type="button"
+                  disabled={creatingChapter || !subjectId || newChapterName.trim().length < 2}
+                  onClick={() => void handleCreateChapter()}
+                  className="shrink-0 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-700 hover:bg-sky-100 disabled:opacity-50 dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-300"
+                >
+                  {creatingChapter ? 'Adding...' : '+ Chapter'}
+                </button>
+              </div>
               <select
                 value={accessMode}
                 onChange={(e) => setAccessMode(e.target.value as typeof accessMode)}

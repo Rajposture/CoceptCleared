@@ -126,17 +126,17 @@ export default function CheckoutVerificationPage() {
   return (
     <div className="mx-auto max-w-3xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900">
       {/* Razorpay-style Branded Checkout Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 bg-gradient-to-r from-slate-950 via-slate-900 to-baby-900 px-6 py-5 text-white">
-        <div className="flex items-center gap-3">
-          <BrandLogo size={38} />
-          <div>
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-slate-950 via-slate-900 to-baby-900 px-4 py-4 text-white sm:px-6 sm:py-5">
+        <div className="flex min-w-0 items-center gap-3">
+          <BrandLogo size={36} />
+          <div className="min-w-0">
             <div className="text-xs font-medium text-baby-300">ConceptCleared Pay</div>
-            <div className="text-base font-bold">{order.product?.title || 'JEE Learning Order'}</div>
+            <div className="truncate text-sm font-bold sm:text-base">{order.product?.title || 'MHT-CET Learning Order'}</div>
           </div>
         </div>
-        <div className="text-right">
-          <div className="text-xs text-slate-300">Order #{order.orderNumber}</div>
-          <div className="text-2xl font-bold tabular-nums">₹{order.amountInr}</div>
+        <div className="shrink-0 text-right">
+          <div className="text-[11px] text-slate-300 sm:text-xs">Order #{order.orderNumber}</div>
+          <div className="text-xl font-bold tabular-nums sm:text-2xl">₹{order.amountInr}</div>
         </div>
       </div>
 
@@ -147,7 +147,7 @@ export default function CheckoutVerificationPage() {
       )}
 
       {order.status === 'PENDING_PAYMENT' ? (
-        <div className="grid gap-6 p-6 md:grid-cols-[260px_1fr]">
+        <div className="grid gap-5 p-4 sm:gap-6 sm:p-6 md:grid-cols-[260px_1fr]">
           {/* Left: Scannable UPI QR */}
           <div className="flex flex-col items-center rounded-2xl border border-slate-200 bg-slate-50 p-5 text-center dark:border-slate-800 dark:bg-slate-950">
             <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
@@ -183,9 +183,9 @@ export default function CheckoutVerificationPage() {
           {/* Right: UTR Verification Form */}
           <form onSubmit={handleSubmitUtr} className="flex flex-col justify-between space-y-4">
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-lg font-bold">Complete Payment Verification</h2>
-                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-bold sm:text-lg">Complete Payment Verification</h2>
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
                   <Clock className="h-3.5 w-3.5" />
                   {mins}:{secs}
                 </span>

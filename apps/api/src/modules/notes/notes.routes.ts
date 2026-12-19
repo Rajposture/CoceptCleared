@@ -14,7 +14,7 @@ notesRouter.get('/', async (req, res, next) => {
     let query = supabaseAdmin
       .from('notes')
       .select(
-        'id, product_id, programme_id, subject_id, chapter_id, topic_id, title, slug, summary, is_free, access_mode, page_count, current_version, status, created_at, subjects(name, code), chapters(name)',
+        'id, product_id, programme_id, subject_id, chapter_id, topic_id, title, slug, summary, is_free, access_mode, page_count, current_version, status, created_at, academic_programmes(name, class_level), subjects(name, code), chapters(name)',
         { count: 'exact' }
       )
       .eq('status', 'PUBLISHED');
@@ -53,7 +53,7 @@ notesRouter.get('/:id', async (req, res, next) => {
     const { data: note, error } = await supabaseAdmin
       .from('notes')
       .select(
-        'id, product_id, programme_id, subject_id, chapter_id, topic_id, title, slug, summary, is_free, access_mode, page_count, current_version, status, created_at, subjects(name, code), chapters(name)'
+        'id, product_id, programme_id, subject_id, chapter_id, topic_id, title, slug, summary, is_free, access_mode, page_count, current_version, status, created_at, academic_programmes(name, class_level), subjects(name, code), chapters(name)'
       )
       .eq('id', req.params.id)
       .single();
@@ -74,19 +74,62 @@ notesRouter.get('/:id', async (req, res, next) => {
   }
 });
 
-// Free note stream (authenticated students only; never exposes raw storage key)
+// Free note or enrolled-course PDF stream (authenticated users only; never exposes raw storage key)
 notesRouter.post('/:id/access', requireAuth, async (req, res, next) => {
   try {
     const { data: note } = await supabaseAdmin
       .from('notes')
-      .select('id, title, is_free, status')
+      .select('id, title, programme_id, is_free, status')
       .eq('id', req.params.id)
       .eq('status', 'PUBLISHED')
       .single();
 
     if (!note) return next(Errors.notFound('Note not found'));
-    if (!note.is_free) {
-      return next(Errors.forbidden('Paid notes require an active purchase entitlement'));
+
+    let authorized = Boolean(note.is_free) || req.user!.role === 'ADMIN';
+
+    // If paid note belongs to a programme, also grant access to students actively enrolled in a course under that programme
+    if (!authorized && note.programme_id) {
+      const nowIso = new Date().toISOString();
+      const { data: progCourses } = await supabaseAdmin
+        .from('courses')
+        .select('id')
+        .eq('programme_id', note.programme_id)
+        .eq('status', 'PUBLISHED');
+
+      const courseIds = (progCourses ?? []).map((c) => c.id);
+      if (courseIds.length > 0) {
+        const [{ data: activeEnrollment }, { data: activeCourseEnt }] = await Promise.all([
+          supabaseAdmin
+            .from('enrollments')
+            .select('id, expires_at')
+            .eq('user_id', req.user!.id)
+            .eq('status', 'ACTIVE')
+            .in('course_id', courseIds)
+            .limit(1)
+            .maybeSingle(),
+          supabaseAdmin
+            .from('entitlements')
+            .select('id, expires_at')
+            .eq('user_id', req.user!.id)
+            .eq('product_type', 'COURSE')
+            .eq('status', 'ACTIVE')
+            .in('reference_id', courseIds)
+            .limit(1)
+            .maybeSingle(),
+        ]);
+
+        if (
+          (activeEnrollment && (!activeEnrollment.expires_at || activeEnrollment.expires_at > nowIso)) ||
+          (activeCourseEnt && (!activeCourseEnt.expires_at || activeCourseEnt.expires_at > nowIso))
+        ) {
+          authorized = true;
+        }
+      }
+    }
+
+    if (!authorized) {
+      return next(Errors.forbidden('Paid notes require an active note purchase or course enrollment'));
     }
 
     const { data: noteFile } = await supabaseAdmin

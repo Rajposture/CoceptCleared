@@ -163,7 +163,7 @@ export default function DashboardPage() {
         <Lock className="mx-auto h-10 w-10 text-baby-500" />
         <h1 className="mt-4 text-lg font-semibold">Authentication Required</h1>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Sign in to access your personalized JEE workspace, protected notes, and exam analytics.
+          Sign in to access your personalized MHT-CET workspace, protected notes, and exam analytics.
         </p>
         <Link
           href="/login"
@@ -177,13 +177,19 @@ export default function DashboardPage() {
 
   const unreadCount = notifications.filter((n) => !n.is_read).length;
 
-  const navTabs: Array<{ id: DashboardTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }> = [
-    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-    { id: 'library', label: 'My Library', icon: BookOpen, badge: entitlements.filter((e) => e.status === 'ACTIVE').length },
-    { id: 'assignments', label: 'Assignments', icon: ClipboardList },
-    { id: 'payments', label: 'Payments', icon: CreditCard },
-    { id: 'notifications', label: 'Alerts', icon: Bell, badge: unreadCount },
-    { id: 'security', label: 'Security & Profile', icon: ShieldCheck },
+  const navTabs: Array<{
+    id: DashboardTab;
+    label: string;
+    shortLabel: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: number;
+  }> = [
+    { id: 'overview', label: 'Overview', shortLabel: 'Overview', icon: LayoutDashboard },
+    { id: 'library', label: 'My Library', shortLabel: 'Library', icon: BookOpen, badge: entitlements.filter((e) => e.status === 'ACTIVE').length },
+    { id: 'assignments', label: 'Assignments', shortLabel: 'Tasks', icon: ClipboardList },
+    { id: 'payments', label: 'Payments', shortLabel: 'Payments', icon: CreditCard },
+    { id: 'notifications', label: 'Alerts', shortLabel: 'Alerts', icon: Bell, badge: unreadCount },
+    { id: 'security', label: 'Security & Profile', shortLabel: 'Profile', icon: ShieldCheck },
   ];
 
   const markNotificationRead = async (id: string) => {
@@ -225,7 +231,7 @@ export default function DashboardPage() {
               </div>
               <h1 className="mt-1.5 text-2xl font-bold tracking-tight">{profile.full_name}</h1>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                {profile.email} • Target: {(profile.target_exam || 'JEE_MAIN_AND_ADVANCED').replace(/_/g, ' ')}
+                {profile.email} • Target: {(profile.target_exam || 'MHT_CET_PCM').replace(/_/g, ' ')}
                 {profile.target_year ? ` (${profile.target_year})` : ''}
               </p>
             </div>
@@ -272,9 +278,9 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* Workspace Layout: Left Rail + Main Content */}
-      <div className="grid gap-6 lg:grid-cols-[230px_1fr]">
-        <aside className="flex gap-1.5 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:pb-0">
+      {/* Workspace Layout: Mobile 3x2 Clean Tile Grid + Desktop Left Rail */}
+      <div className="grid gap-5 lg:grid-cols-[230px_1fr] lg:gap-6">
+        <aside className="grid grid-cols-3 gap-1.5 rounded-2xl border border-slate-200/80 bg-white/85 p-1.5 shadow-xs backdrop-blur-xl dark:border-white/10 dark:bg-slate-900/80 lg:flex lg:flex-col lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none lg:backdrop-blur-none">
           {navTabs.map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
@@ -283,20 +289,21 @@ export default function DashboardPage() {
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`flex shrink-0 items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
+                className={`relative flex flex-col items-center justify-center gap-1 rounded-xl px-2 py-2.5 text-center text-[11px] font-semibold transition active:scale-[0.98] lg:flex-row lg:justify-between lg:px-3.5 lg:py-2.5 lg:text-left lg:text-sm lg:font-medium ${
                   active
                     ? 'bg-baby-500 text-white shadow-sm'
-                    : 'bg-white text-slate-700 hover:bg-baby-50 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+                    : 'text-slate-700 hover:bg-slate-100/80 dark:text-slate-300 dark:hover:bg-slate-800 lg:bg-white lg:hover:bg-baby-50 lg:dark:bg-slate-900'
                 }`}
               >
-                <span className="flex items-center gap-2.5">
-                  <Icon className="h-4 w-4" />
-                  {item.label}
+                <span className="flex flex-col items-center gap-1 lg:flex-row lg:gap-2.5">
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="truncate lg:hidden">{item.shortLabel}</span>
+                  <span className="hidden truncate lg:inline">{item.label}</span>
                 </span>
                 {item.badge !== undefined && item.badge > 0 && (
                   <span
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                      active ? 'bg-white/20 text-white' : 'bg-baby-100 text-baby-700 dark:bg-slate-800 dark:text-baby-300'
+                    className={`absolute right-1.5 top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[9px] font-bold lg:static lg:h-auto lg:min-w-0 lg:px-2 lg:py-0.5 lg:text-[10px] ${
+                      active ? 'bg-white text-baby-600 lg:bg-white/20 lg:text-white' : 'bg-baby-500 text-white lg:bg-baby-100 lg:text-baby-700 lg:dark:bg-slate-800 lg:dark:text-baby-300'
                     }`}
                   >
                     {item.badge}
@@ -312,7 +319,7 @@ export default function DashboardPage() {
             <div className="h-64 animate-pulse rounded-2xl bg-slate-200/70 dark:bg-slate-800/70" />
           ) : tab === 'overview' ? (
             <>
-              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
                 <FadeInView delay={0}>
                   <SpotlightCard className="p-5">
                     <div className="text-xs font-medium text-slate-500">Overall Accuracy</div>

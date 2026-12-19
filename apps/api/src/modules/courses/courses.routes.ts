@@ -62,7 +62,39 @@ coursesRouter.get('/:id', async (req, res, next) => {
         .maybeSingle();
       product = prod ?? null;
     }
-    return sendSuccess(res, { ...course, products: product });
+
+    // Fetch published study notes under the same programme so the Course Content tab can show Subject -> Chapter -> PDF folders
+    let relatedNotes: Array<Record<string, unknown>> = [];
+    if (course.programme_id) {
+      const { data: progNotes } = await supabaseAdmin
+        .from('notes')
+        .select(
+          'id, product_id, programme_id, subject_id, chapter_id, title, summary, is_free, access_mode, page_count, current_version, subjects(name, code), chapters(name)'
+        )
+        .eq('programme_id', course.programme_id)
+        .eq('status', 'PUBLISHED')
+        .order('created_at', { ascending: false })
+        .limit(100);
+
+      const noteProdIds = (progNotes ?? [])
+        .map((n) => n.product_id)
+        .filter((id): id is string => Boolean(id));
+      let noteProdMap = new Map<string, { id: string; price_inr: number; mrp_inr: number }>();
+      if (noteProdIds.length > 0) {
+        const { data: nProds } = await supabaseAdmin
+          .from('products')
+          .select('id, price_inr, mrp_inr')
+          .in('id', noteProdIds);
+        noteProdMap = new Map((nProds ?? []).map((p) => [p.id, p]));
+      }
+
+      relatedNotes = (progNotes ?? []).map((n) => ({
+        ...n,
+        products: n.product_id ? noteProdMap.get(n.product_id) ?? null : null,
+      }));
+    }
+
+    return sendSuccess(res, { ...course, products: product, related_notes: relatedNotes });
   } catch (err) {
     return next(err);
   }

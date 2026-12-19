@@ -184,7 +184,7 @@ export function AdminTestsTab({
           correctOptionKeys: isNumerical ? [] : [correctKey],
           numericalAnswer: isNumerical ? Number(numAnswer) : null,
           numericalTolerance: 0.01,
-          explanationText: qExplanation.trim() || 'Refer to standard JEE concept derivation.',
+          explanationText: qExplanation.trim() || 'Refer to standard MHT-CET concept derivation.',
         },
       });
       setQPrompt('');
@@ -259,7 +259,7 @@ export function AdminTestsTab({
             minLength={3}
             value={seriesTitle}
             onChange={(e) => setSeriesTitle(e.target.value)}
-            placeholder="Series title (e.g. JEE Main 2027 All-India Test Series)"
+            placeholder="Series title (e.g. MHT-CET 2027 PCM Full Mock Test Series)"
             className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
           />
           <input
@@ -390,7 +390,7 @@ export function AdminTestsTab({
             value={numAnswer}
             onChange={(e) => setNumAnswer(e.target.value)}
             placeholder="Correct numerical answer (e.g. 9.8)"
-            className="w-64 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+            className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm dark:border-slate-700 dark:bg-slate-950 sm:w-64"
           />
         ) : (
           <div className="grid gap-2 sm:grid-cols-2">
@@ -517,7 +517,7 @@ export function AdminTestsTab({
             <option value="CHAPTER_TEST">Chapter Test</option>
             <option value="SUBJECT_TEST">Subject Test</option>
             <option value="PART_TEST">Part Test</option>
-            <option value="FULL_MOCK">Full JEE Mock</option>
+            <option value="FULL_MOCK">Full MHT-CET Mock</option>
           </select>
           <div className="flex gap-2">
             <input

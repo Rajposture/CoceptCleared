@@ -12,9 +12,9 @@ export default function RegisterPage() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [targetExam, setTargetExam] = useState<'JEE_MAIN' | 'JEE_ADVANCED' | 'JEE_MAIN_AND_ADVANCED'>(
-    'JEE_MAIN_AND_ADVANCED'
-  );
+  const [targetExam, setTargetExam] = useState<
+    'MHT_CET_PCM' | 'MHT_CET_PCB' | 'MHT_CET_PCMB' | 'JEE_MAIN' | 'JEE_ADVANCED' | 'JEE_MAIN_AND_ADVANCED'
+  >('MHT_CET_PCM');
   const [targetYear, setTargetYear] = useState('2027');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -68,13 +68,13 @@ export default function RegisterPage() {
   };
 
   return (
-    <SpotlightCard className="mx-auto max-w-md rounded-3xl p-8">
+    <SpotlightCard className="mx-auto max-w-md rounded-3xl p-5 sm:p-8">
       <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-baby-100 text-baby-600 dark:bg-baby-700/30 dark:text-baby-300">
         <UserPlus className="h-5 w-5" />
       </div>
       <h1 className="mt-4 text-2xl font-bold">Create Student Account</h1>
       <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-        Start with free JEE resources and enroll in full batches anytime.
+        Start with free MHT-CET resources and enroll in full PCM / PCB batches anytime.
       </p>
 
       {error && (
@@ -199,9 +199,11 @@ export default function RegisterPage() {
                 onChange={(e) => setTargetExam(e.target.value as typeof targetExam)}
                 className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
               >
-                <option value="JEE_MAIN_AND_ADVANCED">JEE Main + Adv</option>
+                <option value="MHT_CET_PCM">MHT-CET (PCM)</option>
+                <option value="MHT_CET_PCB">MHT-CET (PCB)</option>
+                <option value="MHT_CET_PCMB">MHT-CET (PCMB)</option>
                 <option value="JEE_MAIN">JEE Main</option>
-                <option value="JEE_ADVANCED">JEE Advanced</option>
+                <option value="JEE_MAIN_AND_ADVANCED">JEE Main + Adv</option>
               </select>
             </div>
             <div>

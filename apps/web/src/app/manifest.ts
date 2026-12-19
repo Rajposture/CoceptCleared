@@ -2,9 +2,9 @@ import type { MetadataRoute } from 'next';
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: 'ConceptCleared — JEE Main & Advanced LMS',
+    name: 'ConceptCleared — MHT-CET LMS (PCM & PCB)',
     short_name: 'ConceptCleared',
-    description: 'Protected JEE study notes, structured courses, and NTA-calibrated CBT mock examinations.',
+    description: 'MHT-CET structured courses, protected chapter notes, and CET-pattern CBT mock tests.',
     start_url: '/',
     display: 'standalone',
     background_color: '#030712',

@@ -100,10 +100,10 @@ export default function ProtectedViewerPage() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-baby-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-        <div>
-          <h1 className="text-lg font-bold">{meta?.title || 'Protected Document Viewer'}</h1>
+        <div className="min-w-0">
+          <h1 className="break-words text-base font-bold sm:text-lg">{meta?.title || 'Protected Document Viewer'}</h1>
           {meta && (
-            <p className="text-xs text-slate-500">
+            <p className="break-words text-xs text-slate-500">
               {meta.watermarkBanner} • Expires {new Date(meta.expiresAt).toLocaleDateString()}
             </p>
           )}
@@ -178,7 +178,7 @@ export default function ProtectedViewerPage() {
               Licensed View: {meta.watermarkBanner}
             </div>
           )}
-          <iframe src={pdfBlobUrl} title={meta?.title || 'Protected PDF'} className="h-[78vh] w-full" />
+          <iframe src={pdfBlobUrl} title={meta?.title || 'Protected PDF'} className="h-[68dvh] w-full sm:h-[78vh]" />
         </div>
       ) : null}
     </div>

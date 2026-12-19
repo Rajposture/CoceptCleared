@@ -32,7 +32,7 @@ export default function LoginPage() {
   };
 
   return (
-    <SpotlightCard className="mx-auto max-w-md rounded-3xl p-8">
+    <SpotlightCard className="mx-auto max-w-md rounded-3xl p-5 sm:p-8">
       <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-baby-100 text-baby-600 dark:bg-baby-700/30 dark:text-baby-300">
         <Lock className="h-5 w-5" />
       </div>

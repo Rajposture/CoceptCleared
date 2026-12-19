@@ -189,13 +189,13 @@ export default function ExamSimulatorPage() {
   const secs = String(secondsLeft % 60).padStart(2, '0');
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[1fr_280px]">
-      <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex items-center justify-between border-b border-slate-100 pb-4 dark:border-slate-800">
-          <span className="text-sm font-semibold">
+    <div className="grid min-w-0 gap-5 lg:grid-cols-[1fr_280px] lg:gap-6">
+      <div className="min-w-0 space-y-4 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 sm:space-y-5 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3.5 dark:border-slate-800 sm:pb-4">
+          <span className="text-xs font-semibold sm:text-sm">
             Question {activeIdx + 1} of {state.questions.length} ({currentQ.question_snapshot.questionType})
           </span>
-          <span className="inline-flex items-center gap-1.5 rounded-xl bg-baby-50 px-3 py-1 text-sm font-bold text-baby-700 dark:bg-slate-800 dark:text-baby-300">
+          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-baby-50 px-3 py-1 text-xs font-bold text-baby-700 dark:bg-slate-800 dark:text-baby-300 sm:text-sm">
             <Clock className="h-4 w-4" />
             {mins}:{secs}
           </span>
@@ -215,7 +215,7 @@ export default function ExamSimulatorPage() {
               void saveAnswer(currentQ, [], val, currentQ.is_marked_for_review);
             }}
             placeholder="Enter numerical value"
-            className="w-60 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
+            className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-950 sm:w-60"
           />
         ) : (
           <div className="space-y-2.5">

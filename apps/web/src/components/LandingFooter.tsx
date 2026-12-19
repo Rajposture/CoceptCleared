@@ -38,10 +38,10 @@ const PLATFORM_LINKS = [
 ];
 
 const EXAM_LINKS = [
-  { label: 'JEE Main 2027', href: '/courses' },
-  { label: 'JEE Advanced', href: '/courses' },
-  { label: 'Chapter PDFs', href: '/notes' },
-  { label: 'NTA Full Mocks', href: '/tests' },
+  { label: 'MHT-CET PCM', href: '/courses' },
+  { label: 'MHT-CET PCB', href: '/courses' },
+  { label: 'HSC + CET PDFs', href: '/notes' },
+  { label: 'CET Cell Mocks', href: '/tests' },
 ];
 
 const ACCOUNT_LINKS = [
@@ -52,7 +52,7 @@ const ACCOUNT_LINKS = [
 
 const TRUST_PILLS = [
   { icon: FileLock2, label: 'AES-256 PDFs' },
-  { icon: Target, label: 'NTA CBT' },
+  { icon: Target, label: 'CET Cell CBT' },
   { icon: ShieldCheck, label: 'Private Vault' },
 ];
 
@@ -87,9 +87,9 @@ export function LandingFooter({ apiHealthy }: LandingFooterProps) {
   const watermarkOpacity = useTransform(scrollYProgress, [0, 0.85, 1], [0.02, 0.06, 0.09]);
 
   const studyDeskUrl = buildWhatsAppMaterialUrl({
-    materialName: 'Custom JEE Study Material / Chapter PDF',
-    subject: 'Physics / Chemistry / Mathematics',
-    examLevel: 'JEE Main & Advanced',
+    materialName: 'Custom MHT-CET Study Material / Chapter PDF',
+    subject: 'Physics / Chemistry / Maths / Biology',
+    examLevel: 'MHT-CET (PCM & PCB)',
   });
 
   const scrollToTop = () => {
@@ -108,7 +108,7 @@ export function LandingFooter({ apiHealthy }: LandingFooterProps) {
         mx.set(-400);
         my.set(-400);
       }}
-      className="relative isolate overflow-hidden rounded-2xl border border-slate-200/80 bg-white/75 backdrop-blur-2xl dark:border-white/10 dark:bg-slate-950/75 sm:rounded-[2rem]"
+      className="relative isolate overflow-hidden rounded-3xl border border-slate-200/80 bg-white/80 backdrop-blur-2xl dark:border-white/10 dark:bg-slate-950/75 sm:rounded-[2rem]"
     >
       {/* Cursor-reactive ambient spotlight */}
       <motion.div
@@ -136,16 +136,16 @@ export function LandingFooter({ apiHealthy }: LandingFooterProps) {
         className="pointer-events-none absolute -bottom-24 -left-24 -z-10 h-60 w-60 rounded-full bg-indigo-400/10 blur-[80px] dark:bg-indigo-500/15 sm:h-72 sm:w-72"
       />
 
-      {/* Main grid — compact on mobile, spacious 4-column on desktop */}
-      <div className="px-4 pb-5 pt-7 sm:px-10 sm:pb-8 sm:pt-12 lg:px-14 lg:pt-14">
-        <div className="grid gap-6 sm:gap-10 lg:grid-cols-[1.45fr_1fr_1fr_1.1fr]">
+      {/* Main grid — clean and airy on mobile, 4-column on desktop */}
+      <div className="px-5 pb-6 pt-8 sm:px-10 sm:pb-8 sm:pt-12 lg:px-14 lg:pt-14">
+        <div className="grid gap-7 sm:gap-10 lg:grid-cols-[1.45fr_1fr_1fr_1.1fr]">
           {/* Col 1: Brand + Telemetry + Trust */}
           <motion.div
             initial={reduce ? false : { opacity: 0, y: 14 }}
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true, margin: '-40px' }}
             transition={{ duration: 0.55, ease: EASE }}
-            className="space-y-3 sm:space-y-5"
+            className="space-y-3.5 sm:space-y-5"
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <Link href="/" className="group inline-flex items-center gap-2.5 sm:gap-3">
@@ -161,11 +161,11 @@ export function LandingFooter({ apiHealthy }: LandingFooterProps) {
                       ConceptCleared
                     </span>
                     <span className="rounded-md border border-sky-200/80 bg-sky-50 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-sky-700 dark:border-sky-400/20 dark:bg-sky-400/10 dark:text-sky-300 sm:text-[10px]">
-                      JEE LMS
+                      MHT-CET
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 sm:text-xs">
-                    Precision Learning &amp; CBT Engine
+                    MHT-CET Learning &amp; CBT Engine
                   </p>
                 </div>
               </Link>
@@ -187,7 +187,7 @@ export function LandingFooter({ apiHealthy }: LandingFooterProps) {
             </div>
 
             <p className="max-w-sm text-xs leading-relaxed text-slate-600 dark:text-slate-400 sm:text-sm">
-              Structured JEE batches, per-student watermarked PDFs, and real NTA-grade CBT diagnostics.
+              HSC-aligned MHT-CET batches, per-student watermarked PDFs, and real CET Cell CBT diagnostics.
             </p>
 
             {/* Desktop status pill */}
@@ -218,7 +218,7 @@ export function LandingFooter({ apiHealthy }: LandingFooterProps) {
                 return (
                   <span
                     key={pill.label}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200/70 bg-white/70 px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:border-white/10 dark:bg-white/[0.03] dark:text-slate-400 sm:gap-1.5 sm:px-2.5 sm:py-1 sm:text-[11px]"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200/70 bg-white/80 px-2.5 py-1 text-[10px] font-medium text-slate-600 dark:border-white/10 dark:bg-white/[0.03] dark:text-slate-400 sm:gap-1.5 sm:text-[11px]"
                   >
                     <Icon className="h-3 w-3 text-sky-500" />
                     {pill.label}
@@ -228,9 +228,8 @@ export function LandingFooter({ apiHealthy }: LandingFooterProps) {
             </div>
           </motion.div>
 
-          {/* Cols 2 & 3 side-by-side on mobile to halve vertical scroll */}
-          <div className="grid grid-cols-2 gap-5 lg:contents">
-            {/* Col 2: Platform */}
+          {/* Cols 2 & 3 side-by-side on mobile */}
+          <div className="grid grid-cols-2 gap-6 lg:contents">
             <motion.div
               initial={reduce ? false : { opacity: 0, y: 14 }}
               whileInView={{ opacity: 1, y: 0 }}
@@ -241,14 +240,13 @@ export function LandingFooter({ apiHealthy }: LandingFooterProps) {
                 <GraduationCap className="h-3.5 w-3.5 text-sky-500" />
                 Platform
               </h3>
-              <ul className="mt-2.5 space-y-2 sm:mt-4 sm:space-y-3">
+              <ul className="mt-3 space-y-2.5 sm:mt-4 sm:space-y-3">
                 {PLATFORM_LINKS.map((item) => (
                   <FooterLink key={item.label} {...item} />
                 ))}
               </ul>
             </motion.div>
 
-            {/* Col 3: Exam Tracks */}
             <motion.div
               initial={reduce ? false : { opacity: 0, y: 14 }}
               whileInView={{ opacity: 1, y: 0 }}
@@ -257,9 +255,9 @@ export function LandingFooter({ apiHealthy }: LandingFooterProps) {
             >
               <h3 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.15em] text-slate-900 dark:text-white sm:text-xs">
                 <BookOpen className="h-3.5 w-3.5 text-sky-500" />
-                Exam Tracks
+                MHT-CET Tracks
               </h3>
-              <ul className="mt-2.5 space-y-2 sm:mt-4 sm:space-y-3">
+              <ul className="mt-3 space-y-2.5 sm:mt-4 sm:space-y-3">
                 {EXAM_LINKS.map((item) => (
                   <FooterLink key={item.label} {...item} />
                 ))}
@@ -273,14 +271,14 @@ export function LandingFooter({ apiHealthy }: LandingFooterProps) {
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true, margin: '-40px' }}
             transition={{ duration: 0.55, delay: 0.16, ease: EASE }}
-            className="space-y-3.5 sm:space-y-5"
+            className="space-y-4 sm:space-y-5"
           >
             <div>
               <h3 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.15em] text-slate-900 dark:text-white sm:text-xs">
                 <Sparkles className="h-3.5 w-3.5 text-sky-500" />
                 Account
               </h3>
-              <ul className="mt-2.5 flex flex-wrap gap-x-4 gap-y-2 sm:mt-4 sm:block sm:space-y-3">
+              <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-2 sm:mt-4 sm:block sm:space-y-3">
                 {ACCOUNT_LINKS.map((item) => (
                   <FooterLink key={item.label} {...item} />
                 ))}
@@ -288,13 +286,13 @@ export function LandingFooter({ apiHealthy }: LandingFooterProps) {
             </div>
 
             {/* Study Material Desk CTA (strictly no personal number shown) */}
-            <div className="flex flex-col justify-between gap-2.5 rounded-xl border border-emerald-200/70 bg-emerald-50/50 p-3 dark:border-emerald-500/20 dark:bg-emerald-500/[0.06] sm:rounded-2xl sm:p-4">
+            <div className="flex flex-col justify-between gap-2.5 rounded-2xl border border-emerald-200/70 bg-emerald-50/50 p-3.5 dark:border-emerald-500/20 dark:bg-emerald-500/[0.06] sm:p-4">
               <div>
                 <p className="text-xs font-semibold text-slate-900 dark:text-white">
-                  Need a specific chapter PDF?
+                  Need a specific CET chapter PDF?
                 </p>
                 <p className="mt-0.5 text-[11px] leading-relaxed text-slate-600 dark:text-slate-400 sm:mt-1 sm:text-xs">
-                  Request formula sheets, PYQs, or DPPs from our academic desk.
+                  Request formula sheets, CET PYQs, or DPPs from our academic desk.
                 </p>
               </div>
               <motion.a
@@ -314,11 +312,11 @@ export function LandingFooter({ apiHealthy }: LandingFooterProps) {
         </div>
 
         {/* Bottom bar */}
-        <div className="mt-6 flex items-center justify-between gap-3 border-t border-slate-200/80 pt-4 text-[11px] text-slate-500 dark:border-white/10 dark:text-slate-400 sm:mt-10 sm:pt-6 sm:text-xs">
+        <div className="mt-7 flex items-center justify-between gap-3 border-t border-slate-200/80 pt-5 text-[11px] text-slate-500 dark:border-white/10 dark:text-slate-400 sm:mt-10 sm:pt-6 sm:text-xs">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
             <span>© {new Date().getFullYear()} ConceptCleared</span>
             <span className="hidden h-1 w-1 rounded-full bg-slate-300 dark:bg-slate-700 sm:inline-block" />
-            <span className="hidden sm:inline">Engineered for JEE Main &amp; Advanced</span>
+            <span className="hidden sm:inline">Engineered for MHT-CET Aspirants</span>
           </div>
 
           <div className="flex items-center gap-4">
@@ -330,7 +328,7 @@ export function LandingFooter({ apiHealthy }: LandingFooterProps) {
               onClick={scrollToTop}
               whileHover={reduce ? undefined : { y: -2 }}
               whileTap={reduce ? undefined : { scale: 0.96 }}
-              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-200/80 bg-white/80 px-2.5 py-1 text-[11px] font-medium text-slate-700 shadow-sm transition-colors hover:border-sky-300 hover:text-sky-600 dark:border-white/10 dark:bg-white/[0.05] dark:text-slate-300 dark:hover:border-sky-400/40 dark:hover:text-sky-300 sm:gap-1.5 sm:px-3 sm:py-1.5 sm:text-xs"
+              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-200/80 bg-white/80 px-3 py-1.5 text-[11px] font-medium text-slate-700 shadow-sm transition-colors hover:border-sky-300 hover:text-sky-600 dark:border-white/10 dark:bg-white/[0.05] dark:text-slate-300 dark:hover:border-sky-400/40 dark:hover:text-sky-300 sm:gap-1.5 sm:text-xs"
             >
               <span>Top</span>
               <ArrowUp className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
@@ -342,7 +340,7 @@ export function LandingFooter({ apiHealthy }: LandingFooterProps) {
       {/* Architectural scroll-linked watermark band */}
       <div
         aria-hidden
-        className="pointer-events-none select-none overflow-hidden px-3 pb-1.5 pt-0.5 text-center sm:px-4 sm:pb-2"
+        className="pointer-events-none select-none overflow-hidden px-3 pb-2 pt-0.5 text-center sm:px-4"
       >
         <motion.p
           style={{ y: watermarkY, opacity: watermarkOpacity }}

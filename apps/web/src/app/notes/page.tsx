@@ -1,48 +1,206 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { BookOpen, Eye, Lock, Search } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import {
+  ArrowLeft,
+  ChevronRight,
+  Eye,
+  FileText,
+  Folder,
+  FolderOpen,
+  LayoutGrid,
+  Lock,
+  Search,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
 import { cachedApiRequest, ApiClientError, getApiBaseUrl, getStoredAccessToken } from '@/lib/api';
-import { SpotlightCard } from '@/components/motion/SpotlightCard';
-import { FadeInView } from '@/components/motion/MotionPrimitives';
 import { useAuth } from '@/lib/auth-context';
 import { UpiPaymentModal } from '@/components/UpiPaymentModal';
 import { WhatsAppRequestCard } from '@/components/WhatsAppRequestCard';
+import {
+  buildChapterFolders,
+  buildClassFolders,
+  buildEntitlementLookup,
+  buildSubjectFolders,
+  getBaseSubjectName,
+  getChapterFolderName,
+  getChapterPdfs,
+  searchFolderNotes,
+  type FolderNoteInput,
+  type PurchaseEntitlementRow,
+} from '@/lib/folder-tree';
 
-interface NoteItem {
-  id: string;
-  product_id: string | null;
-  title: string;
+interface NoteItem extends FolderNoteInput {
+  programme_id: string | null;
+  subject_id: string | null;
+  chapter_id: string | null;
   summary: string | null;
-  is_free: boolean;
-  access_mode: 'VIEW_ONLY' | 'WATERMARKED_DOWNLOAD';
-  page_count: number;
-  current_version: number;
-  subjects?: { name: string } | null;
-  products?: { id: string; price_inr: number; mrp_inr: number } | null;
+}
+
+const EASE = [0.22, 1, 0.36, 1] as const;
+
+/** Native-style golden Folder row (matches the clean Classplus / Dinesh Sir folder drill-down) */
+function FolderRow({
+  title,
+  subtitle,
+  onClick,
+}: {
+  title: string;
+  subtitle: string;
+  onClick: () => void;
+}) {
+  return (
+    <motion.button
+      type="button"
+      onClick={onClick}
+      whileTap={{ scale: 0.99 }}
+      className="group flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white/95 px-4 py-3.5 text-left shadow-xs transition-all hover:border-sky-300/80 hover:bg-sky-50/30 dark:border-white/10 dark:bg-slate-900/80 dark:hover:border-sky-500/40 dark:hover:bg-slate-900"
+    >
+      <div className="flex min-w-0 items-center gap-3.5">
+        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-500 ring-1 ring-amber-200/70 transition-transform duration-200 group-hover:scale-105 dark:bg-amber-500/15 dark:text-amber-400 dark:ring-amber-500/25">
+          <Folder className="h-6 w-6 fill-amber-400/80 text-amber-500 dark:fill-amber-400/70 dark:text-amber-300" />
+        </div>
+        <div className="min-w-0">
+          <p className="truncate text-sm font-semibold text-slate-900 group-hover:text-sky-700 dark:text-white dark:group-hover:text-sky-300 sm:text-[15px]">
+            {title}
+          </p>
+          <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">{subtitle}</p>
+        </div>
+      </div>
+      <ChevronRight className="h-4 w-4 shrink-0 text-slate-400 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-sky-500" />
+    </motion.button>
+  );
+}
+
+/** Native-style Red PDF file row */
+function PdfFileRow({
+  note,
+  entitlementId,
+  onOpenFree,
+  onOpenPurchased,
+  onBuy,
+  showFolderMeta = false,
+}: {
+  note: NoteItem;
+  entitlementId?: string;
+  onOpenFree: (noteId: string) => void;
+  onOpenPurchased: (entitlementId: string) => void;
+  onBuy: (note: NoteItem) => void;
+  showFolderMeta?: boolean;
+}) {
+  const isOwned = Boolean(entitlementId);
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white/95 px-4 py-3.5 shadow-xs transition-colors hover:border-sky-300/70 dark:border-white/10 dark:bg-slate-900/80 dark:hover:border-sky-500/40">
+      <div className="flex min-w-0 items-center gap-3.5">
+        {/* Crisp Red PDF Icon Badge */}
+        <div className="relative flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-xl bg-rose-50 text-rose-600 ring-1 ring-rose-200/80 dark:bg-rose-500/15 dark:text-rose-400 dark:ring-rose-500/25">
+          <FileText className="h-5 w-5" />
+          <span className="mt-0.5 text-[8px] font-extrabold uppercase leading-none tracking-wider">PDF</span>
+        </div>
+
+        <div className="min-w-0">
+          <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">{note.title}</p>
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+            {showFolderMeta && (
+              <>
+                <span className="font-medium text-sky-600 dark:text-sky-400">{getBaseSubjectName(note)}</span>
+                <span>•</span>
+                <span className="truncate">{getChapterFolderName(note)}</span>
+                <span>•</span>
+              </>
+            )}
+            <span>{note.page_count} pages</span>
+            <span>•</span>
+            <span className="inline-flex items-center gap-0.5">
+              <ShieldCheck className="h-3 w-3 text-emerald-500" />
+              {note.access_mode === 'VIEW_ONLY' ? 'View-only' : 'Protected'}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div className="shrink-0">
+        {note.is_free ? (
+          <button
+            type="button"
+            onClick={() => onOpenFree(note.id)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-sky-500 active:scale-[0.98]"
+          >
+            <Eye className="h-3.5 w-3.5" />
+            <span>Open</span>
+          </button>
+        ) : isOwned && entitlementId ? (
+          <button
+            type="button"
+            onClick={() => onOpenPurchased(entitlementId)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-500 active:scale-[0.98]"
+          >
+            <Eye className="h-3.5 w-3.5" />
+            <span>View PDF</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => onBuy(note)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-700 transition hover:bg-sky-100 active:scale-[0.98] dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-300"
+          >
+            <Lock className="h-3.5 w-3.5" />
+            <span>₹{note.products?.price_inr ?? 0}</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
 }
 
 export default function NotesPage() {
   const router = useRouter();
+  const reduce = useReducedMotion();
   const { profile } = useAuth();
+
   const [notes, setNotes] = useState<NoteItem[]>([]);
+  const [entitlementsByNote, setEntitlementsByNote] = useState<Record<string, string>>({});
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [checkoutNote, setCheckoutNote] = useState<NoteItem | null>(null);
+  const [viewMode, setViewMode] = useState<'folders' | 'all'>('folders');
+
+  // Hierarchical drill-down state: Subject -> Class -> Chapter -> PDFs
+  const [selectedSubject, setSelectedSubject] = useState<string | null>(null);
+  const [selectedClass, setSelectedClass] = useState<string | null>(null);
+  const [selectedChapter, setSelectedChapter] = useState<string | null>(null);
+  const [navDir, setNavDir] = useState<1 | -1>(1);
 
   useEffect(() => {
     setLoading(true);
-    const query = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
-    cachedApiRequest<NoteItem[]>(`/notes${query}`, {
+    cachedApiRequest<NoteItem[]>('/notes?limit=200', {
       ttlMs: 90_000,
       onRevalidate: (fresh) => setNotes(fresh.data as NoteItem[]),
     })
-      .then((res) => setNotes(res.data))
+      .then((res) => setNotes(res.data ?? []))
       .catch(() => setNotes([]))
       .finally(() => setLoading(false));
-  }, [search]);
+  }, []);
+
+  useEffect(() => {
+    if (!profile) {
+      setEntitlementsByNote({});
+      return;
+    }
+    cachedApiRequest<PurchaseEntitlementRow[]>('/purchases/entitlements', { auth: true, ttlMs: 60_000 })
+      .then((res) => {
+        const { notePurchaseByKey } = buildEntitlementLookup(res.data ?? []);
+        setEntitlementsByNote(notePurchaseByKey);
+      })
+      .catch(() => setEntitlementsByNote({}));
+  }, [profile]);
+
+  const getEntitlementId = (note: NoteItem) =>
+    entitlementsByNote[note.id] || (note.product_id ? entitlementsByNote[`prod:${note.product_id}`] : undefined);
 
   const openFreeNote = async (noteId: string) => {
     if (!profile) {
@@ -69,24 +227,221 @@ export default function NotesPage() {
     }
   };
 
+  const handleBuy = (note: NoteItem) => {
+    if (!profile) {
+      router.push('/login');
+      return;
+    }
+    setCheckoutNote(note);
+  };
+
+  // Search filter across title, subject, chapter, class, summary
+  const searchResults = useMemo(() => searchFolderNotes(notes, search), [notes, search]);
+
+  // Level 1: Subjects (normalized so Physics Class 11 & Class 12 merge cleanly into "Physics")
+  const subjectFolders = useMemo(() => buildSubjectFolders(notes), [notes]);
+
+  // Level 2: Class / Track folders within selectedSubject
+  const classFolders = useMemo(
+    () => (selectedSubject ? buildClassFolders(notes, selectedSubject) : []),
+    [notes, selectedSubject]
+  );
+
+  // Level 3: Chapters within selectedSubject + selectedClass
+  const chapterFolders = useMemo(
+    () => (selectedSubject && selectedClass ? buildChapterFolders(notes, selectedSubject, selectedClass) : []),
+    [notes, selectedSubject, selectedClass]
+  );
+
+  // Level 4: PDFs within selectedSubject + selectedClass + selectedChapter
+  const activeChapterPdfs = useMemo(
+    () =>
+      selectedSubject && selectedClass && selectedChapter
+        ? getChapterPdfs(notes, selectedSubject, selectedClass, selectedChapter)
+        : [],
+    [notes, selectedSubject, selectedClass, selectedChapter]
+  );
+
+  // Drill-down navigation helpers
+  const drillSubject = (subj: string) => {
+    setNavDir(1);
+    setSelectedSubject(subj);
+    setSelectedClass(null);
+    setSelectedChapter(null);
+  };
+
+  const drillClass = (cls: string) => {
+    setNavDir(1);
+    setSelectedClass(cls);
+    setSelectedChapter(null);
+  };
+
+  const drillChapter = (ch: string) => {
+    setNavDir(1);
+    setSelectedChapter(ch);
+  };
+
+  const goBack = () => {
+    setNavDir(-1);
+    if (selectedChapter) {
+      setSelectedChapter(null);
+    } else if (selectedClass) {
+      setSelectedClass(null);
+    } else if (selectedSubject) {
+      setSelectedSubject(null);
+    }
+  };
+
+  const resetToRoot = () => {
+    setNavDir(-1);
+    setSelectedSubject(null);
+    setSelectedClass(null);
+    setSelectedChapter(null);
+  };
+
+  const depth = selectedChapter ? 3 : selectedClass ? 2 : selectedSubject ? 1 : 0;
+  const currentHeaderTitle =
+    selectedChapter || selectedClass || selectedSubject || 'MHT-CET Study Notes';
+  const stageKey = `${selectedSubject || 'root'}|${selectedClass || ''}|${selectedChapter || ''}`;
+
+  const isSearching = search.trim().length > 0;
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-        <div>
-          <h1 className="text-2xl font-bold">JEE Study Notes</h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            Stored in private Supabase Storage with per-student watermarking &amp; AES-256 protection.
-          </p>
+    <div className="space-y-5">
+      {/* Native App-Style Folder Header + Search */}
+      <div className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white/90 shadow-xs backdrop-blur-xl dark:border-white/10 dark:bg-slate-900/80">
+        {/* Top bar with Back arrow & Folder Title */}
+        <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-3.5 dark:border-white/10 sm:px-6">
+          <div className="flex min-w-0 items-center gap-3">
+            {depth > 0 && viewMode === 'folders' && !isSearching ? (
+              <button
+                type="button"
+                onClick={goBack}
+                aria-label="Go back to parent folder"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 transition hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-slate-200"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </button>
+            ) : (
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-300">
+                <FolderOpen className="h-5 w-5" />
+              </div>
+            )}
+
+            <div className="min-w-0">
+              <h1 className="truncate text-base font-bold tracking-tight text-slate-900 dark:text-white sm:text-xl">
+                {isSearching ? `Search Results (${searchResults.length})` : currentHeaderTitle}
+              </h1>
+              <p className="truncate text-[11px] text-slate-500 dark:text-slate-400 sm:text-xs">
+                {notes.length} Study Material{notes.length === 1 ? '' : 's'} · Private AES-256 Vault
+              </p>
+            </div>
+          </div>
+
+          {/* Toggle Folders / All Files */}
+          <div className="flex shrink-0 items-center rounded-xl border border-slate-200 bg-slate-100/80 p-0.5 text-xs dark:border-white/10 dark:bg-slate-950">
+            <button
+              type="button"
+              onClick={() => setViewMode('folders')}
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition ${
+                viewMode === 'folders'
+                  ? 'bg-white text-sky-700 shadow-xs dark:bg-slate-800 dark:text-sky-300'
+                  : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+              }`}
+            >
+              <Folder className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Folders</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('all')}
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition ${
+                viewMode === 'all'
+                  ? 'bg-white text-sky-700 shadow-xs dark:bg-slate-800 dark:text-sky-300'
+                  : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">All</span>
+            </button>
+          </div>
         </div>
-        <div className="relative w-full sm:w-72">
-          <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search notes..."
-            className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm dark:border-slate-700 dark:bg-slate-900"
-          />
+
+        {/* Clickable Breadcrumb Trail */}
+        {viewMode === 'folders' && !isSearching && depth > 0 && (
+          <div className="no-scrollbar flex items-center gap-1 overflow-x-auto border-b border-slate-100 bg-slate-50/70 px-4 py-2 text-xs dark:border-white/5 dark:bg-white/[0.02] sm:px-6">
+            <button
+              type="button"
+              onClick={resetToRoot}
+              className="shrink-0 font-medium text-sky-600 hover:underline dark:text-sky-400"
+            >
+              All Subjects
+            </button>
+            {selectedSubject && (
+              <>
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                <button
+                  type="button"
+                  onClick={() => drillSubject(selectedSubject)}
+                  className={`shrink-0 ${
+                    !selectedClass
+                      ? 'font-semibold text-slate-900 dark:text-white'
+                      : 'font-medium text-sky-600 hover:underline dark:text-sky-400'
+                  }`}
+                >
+                  {selectedSubject}
+                </button>
+              </>
+            )}
+            {selectedClass && (
+              <>
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                <button
+                  type="button"
+                  onClick={() => drillClass(selectedClass)}
+                  className={`shrink-0 ${
+                    !selectedChapter
+                      ? 'font-semibold text-slate-900 dark:text-white'
+                      : 'font-medium text-sky-600 hover:underline dark:text-sky-400'
+                  }`}
+                >
+                  {selectedClass}
+                </button>
+              </>
+            )}
+            {selectedChapter && (
+              <>
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                <span className="shrink-0 font-semibold text-slate-900 dark:text-white">
+                  {selectedChapter}
+                </span>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* Search content input */}
+        <div className="px-4 py-3 sm:px-6">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3.5 top-2.5 h-4 w-4 text-slate-400" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search content (chapters, subjects, PDFs)..."
+              className="w-full rounded-xl border border-slate-200 bg-slate-50/70 py-2 pl-10 pr-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-400 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-slate-950 dark:text-white"
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                aria-label="Clear search"
+                className="absolute right-2.5 top-2 rounded-lg p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-white/10"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -96,60 +451,136 @@ export default function NotesPage() {
         </div>
       )}
 
+      {/* Main Content Area */}
       {loading ? (
-        <div className="text-sm text-slate-500">Loading study notes...</div>
-      ) : notes.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500 dark:border-slate-800">
-          No published study notes found.
-        </div>
-      ) : (
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {notes.map((note, idx) => (
-            <FadeInView key={note.id} delay={idx * 0.04}>
-              <SpotlightCard className="flex h-full flex-col justify-between p-5">
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1 text-xs font-medium text-baby-600 dark:text-baby-400">
-                      <BookOpen className="h-4 w-4" />
-                      {note.subjects?.name || 'JEE Notes'}
-                    </span>
-                    <span className="rounded-full bg-baby-100 px-2.5 py-0.5 text-xs font-semibold text-baby-700 dark:bg-baby-700/30 dark:text-baby-300">
-                      {note.is_free ? 'Free' : `₹${note.products?.price_inr ?? 0}`}
-                    </span>
-                  </div>
-                  <h2 className="mt-3 text-lg font-semibold text-slate-900 dark:text-white">{note.title}</h2>
-                  {note.summary && <p className="mt-1 line-clamp-2 text-sm text-slate-500">{note.summary}</p>}
-                  <p className="mt-3 text-xs text-slate-500">
-                    v{note.current_version} • {note.page_count} pages •{' '}
-                    {note.access_mode === 'VIEW_ONLY' ? 'View-Only' : 'Watermarked AES-256 PDF'}
-                  </p>
-                </div>
-
-                <div className="mt-4">
-                  {note.is_free ? (
-                    <button
-                      type="button"
-                      onClick={() => openFreeNote(note.id)}
-                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-baby-500 to-baby-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:opacity-95"
-                    >
-                      <Eye className="h-4 w-4" />
-                      Open Free PDF
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => (profile ? setCheckoutNote(note) : router.push('/login'))}
-                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-baby-300 bg-baby-50/90 px-4 py-2 text-sm font-semibold text-baby-700 hover:bg-baby-100 dark:border-baby-700 dark:bg-baby-700/20 dark:text-baby-300"
-                    >
-                      <Lock className="h-4 w-4" />
-                      Buy via UPI (₹{note.products?.price_inr ?? 0})
-                    </button>
-                  )}
-                </div>
-              </SpotlightCard>
-            </FadeInView>
+        <div className="space-y-2.5">
+          {[0, 1, 2, 3].map((i) => (
+            <div
+              key={i}
+              className="h-[70px] animate-pulse rounded-2xl border border-slate-200/70 bg-white/70 dark:border-white/5 dark:bg-white/[0.03]"
+            />
           ))}
         </div>
+      ) : notes.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-slate-300 p-10 text-center text-sm text-slate-500 dark:border-slate-800">
+          No published study notes found yet.
+        </div>
+      ) : isSearching ? (
+        searchResults.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500 dark:border-slate-800">
+            No PDFs or chapters matched &ldquo;{search}&rdquo;. Request it below via our Study Desk!
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {searchResults.map((note) => (
+              <PdfFileRow
+                key={note.id}
+                note={note}
+                entitlementId={getEntitlementId(note)}
+                onOpenFree={openFreeNote}
+                onOpenPurchased={(entId) => router.push(`/viewer/${entId}`)}
+                onBuy={handleBuy}
+                showFolderMeta
+              />
+            ))}
+          </div>
+        )
+      ) : viewMode === 'all' ? (
+        <div className="space-y-2.5">
+          {notes.map((note) => (
+            <PdfFileRow
+              key={note.id}
+              note={note}
+              entitlementId={getEntitlementId(note)}
+              onOpenFree={openFreeNote}
+              onOpenPurchased={(entId) => router.push(`/viewer/${entId}`)}
+              onBuy={handleBuy}
+              showFolderMeta
+            />
+          ))}
+        </div>
+      ) : (
+        /* Animated 4-Level Hierarchical Folder Drill-Down */
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={stageKey}
+            initial={reduce ? false : { opacity: 0, x: navDir * 18 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={reduce ? undefined : { opacity: 0, x: navDir * -18 }}
+            transition={{ duration: 0.22, ease: EASE }}
+            className="space-y-2.5"
+          >
+            {/* LEVEL 0: SUBJECTS */}
+            {depth === 0 && (
+              <>
+                <p className="px-1 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  Select Subject ({subjectFolders.length})
+                </p>
+                {subjectFolders.map((subj) => (
+                  <FolderRow
+                    key={subj.name}
+                    title={subj.name}
+                    subtitle={`${subj.files} file${subj.files === 1 ? '' : 's'} · ${subj.chapterCount} chapter${subj.chapterCount === 1 ? '' : 's'}`}
+                    onClick={() => drillSubject(subj.name)}
+                  />
+                ))}
+              </>
+            )}
+
+            {/* LEVEL 1: CLASS / TRACK */}
+            {depth === 1 && (
+              <>
+                <p className="px-1 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  Select Class / Track ({classFolders.length})
+                </p>
+                {classFolders.map((cls) => (
+                  <FolderRow
+                    key={cls.name}
+                    title={cls.name}
+                    subtitle={`${cls.files} file${cls.files === 1 ? '' : 's'} · ${cls.chapterCount} chapter${cls.chapterCount === 1 ? '' : 's'}`}
+                    onClick={() => drillClass(cls.name)}
+                  />
+                ))}
+              </>
+            )}
+
+            {/* LEVEL 2: CHAPTERS */}
+            {depth === 2 && (
+              <>
+                <p className="px-1 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  Select Chapter ({chapterFolders.length})
+                </p>
+                {chapterFolders.map((ch) => (
+                  <FolderRow
+                    key={ch.name}
+                    title={ch.name}
+                    subtitle={`${ch.files} PDF file${ch.files === 1 ? '' : 's'}`}
+                    onClick={() => drillChapter(ch.name)}
+                  />
+                ))}
+              </>
+            )}
+
+            {/* LEVEL 3: PDFs INSIDE CHAPTER */}
+            {depth === 3 && (
+              <>
+                <p className="px-1 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  PDF Notes ({activeChapterPdfs.length})
+                </p>
+                {activeChapterPdfs.map((note) => (
+                  <PdfFileRow
+                    key={note.id}
+                    note={note}
+                    entitlementId={getEntitlementId(note)}
+                    onOpenFree={openFreeNote}
+                    onOpenPurchased={(entId) => router.push(`/viewer/${entId}`)}
+                    onBuy={handleBuy}
+                  />
+                ))}
+              </>
+            )}
+          </motion.div>
+        </AnimatePresence>
       )}
 
       {checkoutNote && checkoutNote.products && (

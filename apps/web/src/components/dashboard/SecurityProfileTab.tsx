@@ -33,7 +33,7 @@ export function SecurityProfileTab({
   const router = useRouter();
   const { logout } = useAuth();
   const [fullName, setFullName] = useState(profile.full_name);
-  const [targetExam, setTargetExam] = useState(profile.target_exam || 'JEE_MAIN_AND_ADVANCED');
+  const [targetExam, setTargetExam] = useState(profile.target_exam || 'MHT_CET_PCM');
   const [targetYear, setTargetYear] = useState(profile.target_year ? String(profile.target_year) : '2027');
   const [avatarUrl, setAvatarUrl] = useState<string | null>(profile.avatar_url ?? null);
   const [deviceLabel, setDeviceLabel] = useState('Primary Study Browser');
@@ -167,9 +167,11 @@ export function SecurityProfileTab({
               onChange={(e) => setTargetExam(e.target.value)}
               className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
             >
-              <option value="JEE_MAIN_AND_ADVANCED">JEE Main + Adv</option>
+              <option value="MHT_CET_PCM">MHT-CET (PCM)</option>
+              <option value="MHT_CET_PCB">MHT-CET (PCB)</option>
+              <option value="MHT_CET_PCMB">MHT-CET (PCMB)</option>
               <option value="JEE_MAIN">JEE Main</option>
-              <option value="JEE_ADVANCED">JEE Advanced</option>
+              <option value="JEE_MAIN_AND_ADVANCED">JEE Main + Adv</option>
             </select>
           </div>
           <div>

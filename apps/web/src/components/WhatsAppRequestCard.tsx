@@ -28,7 +28,7 @@ export function WhatsAppRequestCard({
   const { profile } = useAuth();
   const [materialName, setMaterialName] = useState(defaultQuery);
   const [subject, setSubject] = useState('Physics');
-  const [examLevel, setExamLevel] = useState('JEE Main & Advanced');
+  const [examLevel, setExamLevel] = useState('MHT-CET (PCM)');
   const [details, setDetails] = useState('');
 
   // Redirect handoff modal state
@@ -120,7 +120,9 @@ export function WhatsAppRequestCard({
                 <option value="Physics">Physics</option>
                 <option value="Chemistry">Chemistry</option>
                 <option value="Mathematics">Mathematics</option>
-                <option value="Full JEE Bundle">Full JEE (PCM)</option>
+                <option value="Biology">Biology</option>
+                <option value="Full MHT-CET PCM Bundle">Full MHT-CET (PCM)</option>
+                <option value="Full MHT-CET PCB Bundle">Full MHT-CET (PCB)</option>
               </select>
 
               <select
@@ -128,12 +130,12 @@ export function WhatsAppRequestCard({
                 onChange={(e) => setExamLevel(e.target.value)}
                 className="rounded-xl border border-slate-200 bg-white/95 px-3 py-2 text-xs font-medium dark:border-slate-700 dark:bg-slate-950"
               >
-                <option value="JEE Main & Advanced">JEE Main &amp; Advanced</option>
-                <option value="JEE Main">JEE Main</option>
-                <option value="JEE Advanced">JEE Advanced</option>
-                <option value="Class 11 Foundation">Class 11</option>
-                <option value="Class 12 Boards + JEE">Class 12</option>
-                <option value="Dropper Batch">Dropper Batch</option>
+                <option value="MHT-CET (PCM)">MHT-CET (PCM)</option>
+                <option value="MHT-CET (PCB)">MHT-CET (PCB)</option>
+                <option value="MHT-CET (PCMB)">MHT-CET (PCMB)</option>
+                <option value="Class 11 HSC + CET">Class 11 HSC</option>
+                <option value="Class 12 HSC Boards + CET">Class 12 HSC + CET</option>
+                <option value="Dropper / Repeater Batch">Repeater Batch</option>
               </select>
 
               {!compact && (
@@ -173,7 +175,7 @@ export function WhatsAppRequestCard({
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 8 }}
               transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-              className="relative w-full max-w-md overflow-hidden rounded-3xl border border-emerald-500/30 bg-white p-6 shadow-2xl dark:bg-slate-900"
+              className="relative max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-3xl border border-emerald-500/30 bg-white p-5 shadow-2xl dark:bg-slate-900 sm:p-6"
             >
               <button
                 type="button"

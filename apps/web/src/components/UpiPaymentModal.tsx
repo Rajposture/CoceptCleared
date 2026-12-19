@@ -45,7 +45,7 @@ export function UpiPaymentModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-md rounded-2xl border border-baby-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+      <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-baby-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900 sm:p-6">
         <div className="flex items-start justify-between gap-4">
           <div>
             <span className="text-xs font-semibold uppercase tracking-wider text-baby-600 dark:text-baby-400">
@@ -81,7 +81,7 @@ export function UpiPaymentModal({
               type="text"
               value={couponCode}
               onChange={(e) => setCouponCode(e.target.value)}
-              placeholder="e.g. JEE2027"
+              placeholder="e.g. CET2027"
               className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm uppercase dark:border-slate-700 dark:bg-slate-950"
             />
           </div>

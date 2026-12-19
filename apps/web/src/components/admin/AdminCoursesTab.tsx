@@ -2,16 +2,18 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { BookPlus, ExternalLink, FolderPlus, GraduationCap, Video } from 'lucide-react';
+import { BookPlus, ExternalLink, FileUp, FolderPlus, GraduationCap, Video } from 'lucide-react';
 import { apiRequest, ApiClientError } from '@/lib/api';
 
 interface OptionItem {
   id: string;
   name: string;
+  programme_id?: string | null;
 }
 
 interface CourseSummary {
   id: string;
+  programme_id?: string | null;
   title: string;
   slug: string;
   is_free: boolean;
@@ -66,20 +68,63 @@ export function AdminCoursesTab({
   const [isFreePreview, setIsFreePreview] = useState(false);
   const [submittingLesson, setSubmittingLesson] = useState(false);
 
+  // Course PDF form (attaches PDF into the selected course's Content folders)
+  const [pdfCourseId, setPdfCourseId] = useState('');
+  const [pdfSubjectId, setPdfSubjectId] = useState('');
+  const [pdfChapters, setPdfChapters] = useState<OptionItem[]>([]);
+  const [pdfChapterId, setPdfChapterId] = useState('');
+  const [pdfTitle, setPdfTitle] = useState('');
+  const [pdfIsFree, setPdfIsFree] = useState(false);
+  const [pdfPriceInr, setPdfPriceInr] = useState('99');
+  const [pdfFile, setPdfFile] = useState<File | null>(null);
+  const [submittingPdf, setSubmittingPdf] = useState(false);
+
   useEffect(() => {
     if (!programmeId && programmes[0]) setProgrammeId(programmes[0].id);
-  }, [programmes, programmeId]);
+  }, [programmeId, programmes]);
 
   const loadCourses = useCallback(async () => {
     try {
       const res = await apiRequest<CourseSummary[]>('/courses?limit=50');
       setCourses(res.data);
-      if (!modCourseId && res.data[0]) setModCourseId(res.data[0].id);
-      if (!lessonCourseId && res.data[0]) setLessonCourseId(res.data[0].id);
+      if (res.data[0]) {
+        const firstId = res.data[0].id;
+        setModCourseId((prev) => prev || firstId);
+        setLessonCourseId((prev) => prev || firstId);
+        setPdfCourseId((prev) => prev || firstId);
+      }
     } catch {
       setCourses([]);
     }
-  }, [modCourseId, lessonCourseId]);
+  }, []);
+
+  const selectedPdfCourse = courses.find((c) => c.id === pdfCourseId) ?? null;
+  const pdfFilteredSubjects = React.useMemo(() => {
+    const pid = selectedPdfCourse?.programme_id;
+    if (!pid) return subjects;
+    const matched = subjects.filter((s) => s.programme_id === pid);
+    return matched.length > 0 ? matched : subjects;
+  }, [selectedPdfCourse?.programme_id, subjects]);
+
+  useEffect(() => {
+    if (pdfFilteredSubjects.length > 0 && !pdfFilteredSubjects.some((s) => s.id === pdfSubjectId)) {
+      setPdfSubjectId(pdfFilteredSubjects[0].id);
+    }
+  }, [pdfFilteredSubjects, pdfSubjectId]);
+
+  useEffect(() => {
+    if (!pdfSubjectId) {
+      setPdfChapters([]);
+      setPdfChapterId('');
+      return;
+    }
+    apiRequest<OptionItem[]>(`/academics/chapters?subjectId=${encodeURIComponent(pdfSubjectId)}`)
+      .then((res) => {
+        setPdfChapters(res.data ?? []);
+        setPdfChapterId('');
+      })
+      .catch(() => setPdfChapters([]));
+  }, [pdfSubjectId]);
 
   useEffect(() => {
     void loadCourses();
@@ -196,6 +241,42 @@ export function AdminCoursesTab({
     }
   };
 
+  const handleUploadCoursePdf = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pdfFile || !selectedPdfCourse?.programme_id || !pdfSubjectId) return;
+    setSubmittingPdf(true);
+    try {
+      const form = new FormData();
+      form.append('pdfFile', pdfFile);
+      form.append('programmeId', selectedPdfCourse.programme_id);
+      form.append('subjectId', pdfSubjectId);
+      if (pdfChapterId) form.append('chapterId', pdfChapterId);
+      form.append('title', pdfTitle.trim());
+      form.append(
+        'slug',
+        `${pdfTitle.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${Date.now().toString(36)}`
+      );
+      form.append('isFree', String(pdfIsFree));
+      form.append('accessMode', 'WATERMARKED_DOWNLOAD');
+      form.append('priceInr', pdfIsFree ? '0' : pdfPriceInr);
+      form.append('mrpInr', pdfIsFree ? '0' : pdfPriceInr);
+      form.append('status', 'PUBLISHED');
+
+      await apiRequest('/admin/notes', {
+        method: 'POST',
+        auth: true,
+        body: form,
+      });
+      setPdfTitle('');
+      setPdfFile(null);
+      onSuccess(`PDF uploaded into "${selectedPdfCourse.title}" content folders (auto-unlocked for enrolled students).`);
+    } catch (err) {
+      onError(err instanceof ApiClientError ? err.message : 'Unable to upload course PDF');
+    } finally {
+      setSubmittingPdf(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* 1. Create Course */}
@@ -214,7 +295,7 @@ export function AdminCoursesTab({
             minLength={3}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="Course title (e.g. Complete JEE Physics Mechanics)"
+            placeholder="Course title (e.g. Toppers PCM MHT-CET 2027 Batch)"
             className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
           />
           <input
@@ -423,6 +504,104 @@ export function AdminCoursesTab({
           </div>
         </form>
       </div>
+
+      {/* 4. Upload PDF into Course Content */}
+      <form
+        onSubmit={handleUploadCoursePdf}
+        className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900"
+      >
+        <h3 className="flex items-center gap-2 text-sm font-semibold">
+          <FileUp className="h-4 w-4 text-rose-500" />
+          4. Upload PDF into Course Content (Subject &rarr; Chapter Folder)
+        </h3>
+        <p className="text-xs text-slate-500">
+          PDFs uploaded here appear directly inside the Course&apos;s Content tab AND automatically unlock for enrolled
+          course students (while still available individually under Study Notes).
+        </p>
+        <div className="grid gap-3 md:grid-cols-2">
+          <select
+            required
+            value={pdfCourseId}
+            onChange={(e) => setPdfCourseId(e.target.value)}
+            className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+          >
+            <option value="">Select Course</option>
+            {courses.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.title}
+              </option>
+            ))}
+          </select>
+          <select
+            required
+            value={pdfSubjectId}
+            onChange={(e) => setPdfSubjectId(e.target.value)}
+            className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+          >
+            <option value="">Select Subject</option>
+            {pdfFilteredSubjects.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+          <select
+            value={pdfChapterId}
+            onChange={(e) => setPdfChapterId(e.target.value)}
+            className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+          >
+            <option value="">Direct PDF (or pick Chapter Folder)</option>
+            {pdfChapters.map((ch) => (
+              <option key={ch.id} value={ch.id}>
+                {ch.name}
+              </option>
+            ))}
+          </select>
+          <input
+            type="text"
+            required
+            minLength={3}
+            value={pdfTitle}
+            onChange={(e) => setPdfTitle(e.target.value)}
+            placeholder="PDF title (e.g. LIMITS Combined.pdf)"
+            className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+          />
+          <div className="flex items-center gap-4">
+            <label className="flex items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={pdfIsFree}
+                onChange={(e) => setPdfIsFree(e.target.checked)}
+              />
+              Free Preview PDF
+            </label>
+            {!pdfIsFree && (
+              <input
+                type="number"
+                min={0}
+                value={pdfPriceInr}
+                onChange={(e) => setPdfPriceInr(e.target.value)}
+                placeholder="Standalone ₹"
+                className="w-32 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+              />
+            )}
+          </div>
+          <input
+            type="file"
+            accept="application/pdf"
+            required
+            onChange={(e) => setPdfFile(e.target.files?.[0] ?? null)}
+            className="text-xs"
+          />
+        </div>
+        <button
+          type="submit"
+          disabled={submittingPdf || !pdfCourseId || !pdfSubjectId}
+          className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-baby-600"
+        >
+          {submittingPdf ? 'Uploading PDF...' : 'Upload PDF to Course Content'}
+        </button>
+      </form>
 
       {/* Published Courses List */}
       <div className="space-y-2">

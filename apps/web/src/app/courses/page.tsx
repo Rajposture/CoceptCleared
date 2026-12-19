@@ -38,9 +38,9 @@ export default function CoursesPage() {
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-2xl font-bold">JEE Courses</h1>
+          <h1 className="text-2xl font-bold">MHT-CET Courses</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Structured video lectures and chapter-wise problem solving.
+            HSC-aligned video lectures and chapter-wise MHT-CET problem solving (PCM &amp; PCB).
           </p>
         </div>
         <div className="relative w-full sm:w-72">
@@ -71,7 +71,7 @@ export default function CoursesPage() {
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1 text-xs font-medium text-baby-600 dark:text-baby-400">
                         <GraduationCap className="h-4 w-4" />
-                        {course.academic_programmes?.name || 'JEE Batch'}
+                        {course.academic_programmes?.name || 'MHT-CET Batch'}
                       </span>
                       <span className="rounded-full bg-baby-100 px-2.5 py-0.5 text-xs font-semibold text-baby-700 dark:bg-baby-700/30 dark:text-baby-300">
                         {course.is_free ? 'Free' : `₹${course.products?.price_inr ?? 0}`}

@@ -16,41 +16,58 @@ import {
 } from 'framer-motion';
 import {
   ArrowRight,
+  Atom,
   BookOpen,
   CheckCircle2,
+  ChevronRight,
   Clock,
   FileLock2,
+  FolderOpen,
   GraduationCap,
   LineChart,
   Lock,
+  Microscope,
+  PlayCircle,
   ShieldCheck,
   Sparkles,
   Target,
   Trophy,
 } from 'lucide-react';
 import { cachedApiRequest } from '@/lib/api';
+import { useAuth } from '@/lib/auth-context';
 import { LandingFooter } from '@/components/LandingFooter';
+import {
+  getBaseSubjectName,
+  getEntitlementTargetHref,
+  isEntitlementActive,
+  type PurchaseEntitlementRow,
+} from '@/lib/folder-tree';
 
 /* ----------------------------------------------------------------------------
- * Types
+ * Types & Config — update when Maharashtra CET Cell announces official dates
  * ------------------------------------------------------------------------- */
-interface Programme { id: string; name: string; class_level: string }
 interface CourseItem {
-  id: string; title: string; subtitle: string | null; is_free: boolean;
+  id: string;
+  title: string;
+  subtitle: string | null;
+  is_free: boolean;
   products?: { price_inr: number; mrp_inr: number } | null;
 }
+
 interface NoteItem {
-  id: string; title: string; summary: string | null; is_free: boolean;
-  access_mode: string; page_count: number;
+  id: string;
+  title: string;
+  summary: string | null;
+  is_free: boolean;
+  access_mode: string;
+  page_count: number;
+  subjects?: { name: string } | null;
+  chapters?: { name: string } | null;
   products?: { price_inr: number } | null;
 }
 
-/* ----------------------------------------------------------------------------
- * Config — update when NTA announces official dates
- * ------------------------------------------------------------------------- */
-const EXAM_LABEL = 'JEE Main 2027 · Session 1';
-const EXAM_DATE = new Date('2027-01-21T09:00:00+05:30');
-
+const EXAM_LABEL = 'MHT-CET 2027 · PCM & PCB';
+const EXAM_DATE = new Date('2027-04-15T09:00:00+05:30');
 const EASE = [0.22, 1, 0.36, 1] as const;
 
 /* ----------------------------------------------------------------------------
@@ -72,7 +89,7 @@ function ScrollProgressBar() {
 
 function MagneticWrap({
   children,
-  strength = 0.2,
+  strength = 0.18,
   className = 'inline-block',
 }: {
   children: React.ReactNode;
@@ -107,16 +124,24 @@ function MagneticWrap({
 }
 
 function Reveal({
-  children, delay = 0, y = 18, className,
-}: { children: React.ReactNode; delay?: number; y?: number; className?: string }) {
+  children,
+  delay = 0,
+  y = 16,
+  className,
+}: {
+  children: React.ReactNode;
+  delay?: number;
+  y?: number;
+  className?: string;
+}) {
   const reduce = useReducedMotion();
   return (
     <motion.div
       className={className}
-      initial={reduce ? false : { opacity: 0, y, filter: 'blur(5px)' }}
+      initial={reduce ? false : { opacity: 0, y, filter: 'blur(4px)' }}
       whileInView={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
       viewport={{ once: true, margin: '-40px' }}
-      transition={{ duration: 0.6, delay, ease: EASE }}
+      transition={{ duration: 0.55, delay, ease: EASE }}
     >
       {children}
     </motion.div>
@@ -130,53 +155,162 @@ function CountUp({ value, suffix = '' }: { value: number; suffix?: string }) {
   useEffect(() => {
     if (!inView) return;
     const controls = animate(0, value, {
-      duration: 1.3, ease: EASE, onUpdate: (v) => setDisplay(Math.round(v)),
+      duration: 1.3,
+      ease: EASE,
+      onUpdate: (v) => setDisplay(Math.round(v)),
     });
     return () => controls.stop();
   }, [inView, value]);
-  return <span ref={ref} className="tabular-nums">{display}{suffix}</span>;
+  return (
+    <span ref={ref} className="tabular-nums">
+      {display}
+      {suffix}
+    </span>
+  );
 }
 
-/** Card with cursor-tracked spotlight + hairline border glow + subtle spring lift */
 function GlowCard({ children, className = '' }: { children: React.ReactNode; className?: string }) {
   const mx = useMotionValue(-240);
   const my = useMotionValue(-240);
-  const bg = useMotionTemplate`radial-gradient(340px circle at ${mx}px ${my}px, rgba(56,189,248,0.15), transparent 70%)`;
+  const bg = useMotionTemplate`radial-gradient(340px circle at ${mx}px ${my}px, rgba(56,189,248,0.13), transparent 70%)`;
   return (
     <motion.div
       onMouseMove={(e) => {
         const r = e.currentTarget.getBoundingClientRect();
-        mx.set(e.clientX - r.left); my.set(e.clientY - r.top);
+        mx.set(e.clientX - r.left);
+        my.set(e.clientY - r.top);
       }}
-      onMouseLeave={() => { mx.set(-240); my.set(-240); }}
+      onMouseLeave={() => {
+        mx.set(-240);
+        my.set(-240);
+      }}
       whileHover={{ y: -3 }}
       transition={{ type: 'spring', stiffness: 300, damping: 24 }}
-      className={`group relative overflow-hidden rounded-2xl border border-slate-200/80 bg-white/70 backdrop-blur-xl transition-colors hover:border-sky-300/70 dark:border-white/10 dark:bg-white/[0.03] dark:hover:border-sky-400/35 ${className}`}
+      className={`group relative overflow-hidden rounded-2xl border border-slate-200/80 bg-white/85 backdrop-blur-xl transition-colors hover:border-sky-300/70 dark:border-white/10 dark:bg-white/[0.03] dark:hover:border-sky-400/35 ${className}`}
     >
       <motion.div className="pointer-events-none absolute inset-0" style={{ background: bg }} />
-      <div className="relative h-full">{children}</div>
+      <div className="relative h-full min-w-0">{children}</div>
     </motion.div>
   );
 }
 
 /* ----------------------------------------------------------------------------
- * Bento micro-visualizations (scroll-animated, compact on mobile)
+ * Study Category Quick Cards ("What do you want to study?")
+ * ------------------------------------------------------------------------- */
+const STUDY_TRACKS = [
+  {
+    title: 'MHT-CET (PCM)',
+    subtitle: 'Physics · Chem · Maths',
+    href: '/courses',
+    icon: Atom,
+    accent: 'from-sky-500 to-blue-600',
+    badge: 'Engineering',
+  },
+  {
+    title: 'MHT-CET (PCB)',
+    subtitle: 'Physics · Chem · Biology',
+    href: '/courses',
+    icon: Microscope,
+    accent: 'from-teal-500 to-emerald-600',
+    badge: 'Pharmacy & Agri',
+  },
+  {
+    title: 'Chapter PDF Notes',
+    subtitle: 'Subject → Class → Chapter',
+    href: '/notes',
+    icon: FolderOpen,
+    accent: 'from-amber-500 to-orange-500',
+    badge: 'Folders',
+  },
+  {
+    title: 'CET Mock Tests',
+    subtitle: 'Timed CBT · No −ve Marking',
+    href: '/tests',
+    icon: Trophy,
+    accent: 'from-indigo-500 to-violet-600',
+    badge: 'CET Pattern',
+  },
+];
+
+function StudyCategoryGrid() {
+  return (
+    <section className="space-y-3.5 sm:space-y-4">
+      <div className="flex items-end justify-between px-0.5">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-sky-600 dark:text-sky-400">
+            Quick Access
+          </p>
+          <h2 className="mt-0.5 text-lg font-semibold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
+            What do you want to study?
+          </h2>
+        </div>
+        <Link
+          href="/notes"
+          className="inline-flex items-center gap-1 text-xs font-semibold text-sky-600 dark:text-sky-400 sm:text-sm"
+        >
+          Browse folders <ChevronRight className="h-3.5 w-3.5" />
+        </Link>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+        {STUDY_TRACKS.map((track, idx) => {
+          const Icon = track.icon;
+          return (
+            <Reveal key={track.title} delay={idx * 0.05} y={12}>
+              <Link href={track.href} className="block h-full">
+                <motion.div
+                  whileHover={{ y: -3 }}
+                  whileTap={{ scale: 0.98 }}
+                  transition={{ type: 'spring', stiffness: 340, damping: 24 }}
+                  className="group relative flex h-full flex-col justify-between overflow-hidden rounded-2xl border border-slate-200/80 bg-white/90 p-4 shadow-sm backdrop-blur-xl transition-colors hover:border-sky-300 dark:border-white/10 dark:bg-slate-900/70 dark:hover:border-sky-500/40 sm:p-5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div
+                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br ${track.accent} text-white shadow-sm transition-transform duration-300 group-hover:scale-105`}
+                    >
+                      <Icon className="h-5 w-5" />
+                    </div>
+                    <span className="hidden rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-white/10 dark:text-slate-300 sm:inline-block">
+                      {track.badge}
+                    </span>
+                  </div>
+
+                  <div className="mt-3.5 min-w-0">
+                    <h3 className="truncate text-sm font-semibold text-slate-900 group-hover:text-sky-600 dark:text-white dark:group-hover:text-sky-400 sm:text-base">
+                      {track.title}
+                    </h3>
+                    <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400 sm:text-xs">
+                      {track.subtitle}
+                    </p>
+                  </div>
+                </motion.div>
+              </Link>
+            </Reveal>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+/* ----------------------------------------------------------------------------
+ * Bento micro-visualizations (MHT-CET HSC + CET syllabus)
  * ------------------------------------------------------------------------- */
 const SYLLABUS_TRACKS = [
-  { subject: 'Physics · Mechanics & EM', pct: 86, color: 'from-sky-500 to-cyan-400' },
-  { subject: 'Chemistry · Physical & Organic', pct: 74, color: 'from-indigo-500 to-sky-400' },
-  { subject: 'Maths · Calculus & Algebra', pct: 91, color: 'from-emerald-500 to-teal-400' },
+  { subject: 'Physics · Rotational & Electrostatics', pct: 86, color: 'from-sky-500 to-cyan-400' },
+  { subject: 'Chemistry · HSC Organic & Physical', pct: 78, color: 'from-indigo-500 to-sky-400' },
+  { subject: 'Maths / Biology · Full CET Weightage', pct: 92, color: 'from-emerald-500 to-teal-400' },
 ];
 
 function SyllabusTrackPreview() {
   const reduce = useReducedMotion();
   return (
-    <div className="mt-3.5 space-y-2 rounded-xl border border-slate-200/70 bg-slate-50/70 p-3 dark:border-white/10 dark:bg-slate-900/50 sm:mt-5 sm:space-y-2.5 sm:p-3.5">
+    <div className="mt-4 space-y-2.5 rounded-xl border border-slate-200/70 bg-slate-50/80 p-3.5 dark:border-white/10 dark:bg-slate-900/50">
       {SYLLABUS_TRACKS.map((track, idx) => (
         <div key={track.subject}>
-          <div className="flex items-center justify-between text-[10px] font-medium text-slate-600 dark:text-slate-300 sm:text-[11px]">
+          <div className="flex items-center justify-between text-[11px] font-medium text-slate-600 dark:text-slate-300">
             <span className="truncate pr-2">{track.subject}</span>
-            <span className="tabular-nums text-slate-500 dark:text-slate-400">{track.pct}%</span>
+            <span className="shrink-0 tabular-nums text-slate-500 dark:text-slate-400">{track.pct}%</span>
           </div>
           <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-200/80 dark:bg-white/10">
             <motion.div
@@ -194,28 +328,28 @@ function SyllabusTrackPreview() {
 }
 
 const TOPIC_BARS = [
-  { topic: 'Kinematics', score: 88, weak: false },
-  { topic: 'Electro', score: 79, weak: false },
-  { topic: 'GOC', score: 42, weak: true },
-  { topic: 'Thermo', score: 84, weak: false },
-  { topic: 'Calculus', score: 93, weak: false },
-  { topic: 'Optics', score: 51, weak: true },
+  { topic: 'Rotational', score: 88, weak: false },
+  { topic: 'Electro', score: 80, weak: false },
+  { topic: 'Aldehydes', score: 44, weak: true },
+  { topic: 'Thermo', score: 85, weak: false },
+  { topic: 'Vectors', score: 93, weak: false },
+  { topic: 'Optics', score: 52, weak: true },
 ];
 
 function WeakTopicSparkline() {
   const reduce = useReducedMotion();
   return (
-    <div className="mt-3.5 rounded-xl border border-slate-200/70 bg-slate-50/70 p-3 dark:border-white/10 dark:bg-slate-900/50 sm:mt-5 sm:p-3.5">
-      <div className="mb-2 flex items-center justify-between text-[10px] sm:mb-2.5 sm:text-[11px]">
-        <span className="font-medium text-slate-600 dark:text-slate-300">Topic Accuracy Map</span>
+    <div className="mt-4 rounded-xl border border-slate-200/70 bg-slate-50/80 p-3.5 dark:border-white/10 dark:bg-slate-900/50">
+      <div className="mb-2.5 flex items-center justify-between text-[11px]">
+        <span className="font-medium text-slate-600 dark:text-slate-300">Chapter Accuracy Map</span>
         <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 font-medium text-amber-600 dark:text-amber-300">
-          2 weak flagged
+          2 focus chapters
         </span>
       </div>
-      <div className="grid grid-cols-6 items-end gap-1.5 pt-1 sm:gap-2 sm:pt-2">
+      <div className="grid grid-cols-6 items-end gap-1.5 pt-1 sm:gap-2">
         {TOPIC_BARS.map((bar, idx) => (
-          <div key={bar.topic} className="flex flex-col items-center gap-1">
-            <div className="flex h-10 w-full items-end overflow-hidden rounded-md bg-slate-200/60 p-0.5 dark:bg-white/[0.06] sm:h-14">
+          <div key={bar.topic} className="flex min-w-0 flex-col items-center gap-1">
+            <div className="flex h-12 w-full items-end overflow-hidden rounded-md bg-slate-200/60 p-0.5 dark:bg-white/[0.06] sm:h-14">
               <motion.div
                 className={`w-full rounded-sm ${
                   bar.weak
@@ -239,7 +373,7 @@ function WeakTopicSparkline() {
 }
 
 /* ----------------------------------------------------------------------------
- * Real-time: exam countdown
+ * Real-time: MHT-CET exam countdown (zero clipping even on 320px phones!)
  * ------------------------------------------------------------------------- */
 function useCountdown(target: Date) {
   const [now, setNow] = useState<number | null>(null);
@@ -279,21 +413,24 @@ function FlipDigit({ value }: { value: string }) {
 function Countdown() {
   const t = useCountdown(EXAM_DATE);
   const units: [string, number | undefined][] = [
-    ['Days', t?.days], ['Hrs', t?.hours], ['Min', t?.minutes], ['Sec', t?.seconds],
+    ['Days', t?.days],
+    ['Hrs', t?.hours],
+    ['Min', t?.minutes],
+    ['Sec', t?.seconds],
   ];
   return (
-    <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-white/70 px-3.5 py-2.5 backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.04] sm:inline-flex sm:w-auto sm:gap-4 sm:rounded-2xl sm:px-4 sm:py-3">
-      <div>
-        <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400 sm:text-[10px]">
-          Countdown
+    <div className="flex w-full flex-col gap-2.5 rounded-2xl border border-slate-200/80 bg-white/85 px-4 py-3 backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.04] sm:inline-flex sm:w-auto sm:flex-row sm:items-center sm:gap-5">
+      <div className="flex items-center justify-between sm:block">
+        <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-sky-600 dark:text-sky-400">
+          Target Countdown
         </p>
-        <p className="text-[11px] font-medium text-slate-800 dark:text-slate-200 sm:text-xs">{EXAM_LABEL}</p>
+        <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">{EXAM_LABEL}</p>
       </div>
-      <div className="h-7 w-px bg-slate-200 dark:bg-white/10 sm:h-8" />
-      <div className="flex gap-2.5 sm:gap-3">
+      <div className="hidden h-8 w-px shrink-0 bg-slate-200 dark:bg-white/10 sm:block" />
+      <div className="grid grid-cols-4 gap-2 border-t border-slate-100 pt-2 dark:border-white/10 sm:flex sm:gap-3.5 sm:border-t-0 sm:pt-0">
         {units.map(([label, v]) => (
           <div key={label} className="text-center">
-            <div className="text-sm font-semibold text-slate-900 dark:text-white sm:text-lg">
+            <div className="text-base font-semibold text-slate-900 dark:text-white sm:text-lg">
               {v === undefined ? '--' : <FlipDigit value={String(v).padStart(2, '0')} />}
             </div>
             <div className="text-[9px] uppercase tracking-wider text-slate-500 sm:text-[10px]">{label}</div>
@@ -305,23 +442,26 @@ function Countdown() {
 }
 
 /* ----------------------------------------------------------------------------
- * Real-time: live CBT preview card (compact 2x2 options on mobile, 3D tilt)
+ * Real-time: MHT-CET live CBT preview card
  * ------------------------------------------------------------------------- */
 const DEMO_OPTIONS = ['2√2 m/s', '4 m/s', '√10 m/s', '5 m/s'];
 
 function CbtPreview() {
   const reduce = useReducedMotion();
-  const [secs, setSecs] = useState(178);
+  const [secs, setSecs] = useState(54);
   const [picked, setPicked] = useState<number | null>(null);
 
   useEffect(() => {
-    const id = setInterval(() => setSecs((s) => (s <= 0 ? 180 : s - 1)), 1000);
+    const id = setInterval(() => setSecs((s) => (s <= 0 ? 60 : s - 1)), 1000);
     return () => clearInterval(id);
   }, []);
   useEffect(() => {
     const seq = [null, 0, 2, 2, null];
     let i = 0;
-    const id = setInterval(() => { i = (i + 1) % seq.length; setPicked(seq[i]); }, 1600);
+    const id = setInterval(() => {
+      i = (i + 1) % seq.length;
+      setPicked(seq[i]);
+    }, 1600);
     return () => clearInterval(id);
   }, []);
 
@@ -330,7 +470,7 @@ function CbtPreview() {
 
   const mm = String(Math.floor(secs / 60)).padStart(2, '0');
   const ss = String(secs % 60).padStart(2, '0');
-  const progressPct = ((180 - secs) / 180) * 100;
+  const progressPct = ((60 - secs) / 60) * 100;
 
   return (
     <motion.div
@@ -341,18 +481,19 @@ function CbtPreview() {
         ry.set(((e.clientX - r.left) / r.width - 0.5) * 10);
         rx.set(-((e.clientY - r.top) / r.height - 0.5) * 10);
       }}
-      onMouseLeave={() => { rx.set(0); ry.set(0); }}
-      className="relative"
+      onMouseLeave={() => {
+        rx.set(0);
+        ry.set(0);
+      }}
+      className="relative min-w-0"
     >
-      {/* animated glow halo */}
       <motion.div
-        animate={reduce ? undefined : { opacity: [0.55, 0.85, 0.55], scale: [0.98, 1.03, 0.98] }}
+        animate={reduce ? undefined : { opacity: [0.45, 0.75, 0.45], scale: [0.98, 1.02, 0.98] }}
         transition={{ duration: 6, repeat: Infinity, ease: 'easeInOut' }}
-        className="absolute -inset-4 -z-10 rounded-[2rem] bg-gradient-to-tr from-sky-400/25 via-indigo-400/15 to-cyan-300/25 blur-2xl sm:-inset-6 sm:blur-3xl"
+        className="absolute -inset-3 -z-10 rounded-[2rem] bg-gradient-to-tr from-sky-400/20 via-indigo-400/10 to-cyan-300/20 blur-2xl sm:-inset-6 sm:blur-3xl"
       />
 
       <div className="overflow-hidden rounded-2xl border border-white/10 bg-slate-950/95 text-slate-100 shadow-2xl ring-1 ring-black/5">
-        {/* live timer progress hairline */}
         <div className="h-[2px] w-full bg-white/5">
           <motion.div
             className="h-full bg-gradient-to-r from-sky-400 via-indigo-400 to-cyan-300"
@@ -361,42 +502,51 @@ function CbtPreview() {
           />
         </div>
 
-        {/* window bar */}
-        <div className="flex items-center justify-between border-b border-white/5 px-3.5 py-2.5 sm:px-4 sm:py-3">
-          <div className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-rose-400/80 sm:h-2.5 sm:w-2.5" />
-            <span className="h-2 w-2 rounded-full bg-amber-400/80 sm:h-2.5 sm:w-2.5" />
-            <span className="h-2 w-2 rounded-full bg-emerald-400/80 sm:h-2.5 sm:w-2.5" />
+        <div className="flex items-center justify-between gap-2 border-b border-white/5 px-4 py-3">
+          <div className="hidden items-center gap-1.5 sm:flex">
+            <span className="h-2.5 w-2.5 rounded-full bg-rose-400/80" />
+            <span className="h-2.5 w-2.5 rounded-full bg-amber-400/80" />
+            <span className="h-2.5 w-2.5 rounded-full bg-emerald-400/80" />
           </div>
-          <span className="text-[10px] font-medium text-slate-400 sm:text-[11px]">Physics · Kinematics · Q12/30</span>
-          <span className={`flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[10px] sm:text-[11px] ${secs < 30 ? 'bg-rose-500/15 text-rose-300' : 'bg-sky-500/15 text-sky-300'}`}>
+          <span className="truncate text-[11px] font-medium text-slate-300 sm:text-slate-400">
+            MHT-CET · Physics · Q12/50
+          </span>
+          <span
+            className={`flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[11px] ${
+              secs < 15 ? 'bg-rose-500/15 text-rose-300' : 'bg-sky-500/15 text-sky-300'
+            }`}
+          >
             <Clock className="h-3 w-3" /> {mm}:{ss}
           </span>
         </div>
 
-        <div className="p-3.5 sm:p-5">
-          <p className="text-xs leading-relaxed text-slate-200 sm:text-sm">
-            A particle moves with velocity <span className="font-mono text-sky-300">v = (3î + 4ĵ)</span> m/s for 2 s, then
-            <span className="font-mono text-sky-300"> (î − 2ĵ)</span> m/s for 2 s. Find the magnitude of average velocity.
+        <div className="p-4 sm:p-5">
+          <p className="text-[13px] leading-relaxed text-slate-200 sm:text-sm">
+            A particle moves with velocity <span className="font-mono text-sky-300">v = (3î + 4ĵ)</span> m/s for 2 s,
+            then <span className="font-mono text-sky-300">(î − 2ĵ)</span> m/s for 2 s. Find the magnitude of average
+            velocity.
           </p>
 
-          {/* 2x2 grid on mobile for compact height, stacked on sm+ */}
-          <div className="mt-3 grid grid-cols-2 gap-1.5 sm:mt-4 sm:grid-cols-1 sm:gap-2">
+          <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-1">
             {DEMO_OPTIONS.map((opt, i) => {
               const active = picked === i;
               return (
                 <motion.div
                   key={opt}
                   animate={{
-                    borderColor: active ? 'rgba(56,189,248,0.65)' : 'rgba(255,255,255,0.06)',
-                    backgroundColor: active ? 'rgba(56,189,248,0.12)' : 'rgba(255,255,255,0.02)',
+                    borderColor: active ? 'rgba(56,189,248,0.65)' : 'rgba(255,255,255,0.08)',
+                    backgroundColor: active ? 'rgba(56,189,248,0.12)' : 'rgba(255,255,255,0.025)',
                     x: active && !reduce ? 3 : 0,
                   }}
                   transition={{ type: 'spring', stiffness: 320, damping: 24 }}
-                  className="flex items-center justify-between rounded-xl border px-2.5 py-2 text-xs sm:px-3.5 sm:py-2.5 sm:text-sm"
+                  className="flex min-w-0 items-center justify-between rounded-xl border px-3 py-2.5 text-xs sm:px-3.5 sm:text-sm"
                 >
-                  <div className="flex items-center gap-2 sm:gap-3">
-                    <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border text-[9px] font-semibold transition-colors sm:h-5 sm:w-5 sm:text-[10px] ${active ? 'border-sky-400 bg-sky-400 text-slate-950' : 'border-white/20 text-slate-400'}`}>
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span
+                      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold transition-colors ${
+                        active ? 'border-sky-400 bg-sky-400 text-slate-950' : 'border-white/20 text-slate-400'
+                      }`}
+                    >
                       {String.fromCharCode(65 + i)}
                     </span>
                     <span className="truncate font-mono">{opt}</span>
@@ -418,32 +568,29 @@ function CbtPreview() {
             })}
           </div>
 
-          {/* live analytics strip */}
-          <div className="mt-3.5 grid grid-cols-3 gap-1.5 border-t border-white/5 pt-3 text-center sm:mt-5 sm:gap-2 sm:pt-4">
+          <div className="mt-4 grid grid-cols-3 gap-2 border-t border-white/5 pt-3.5 text-center sm:mt-5 sm:pt-4">
             {[
-              { k: 'Accuracy', v: '82%' },
-              { k: 'Avg / Q', v: '1m 46s' },
-              { k: 'Weak topic', v: 'Rel. motion' },
+              { k: 'Target', v: '99+ %ile' },
+              { k: 'Avg / Q', v: '48 sec' },
+              { k: 'Marking', v: 'No −ve' },
             ].map((s) => (
-              <div key={s.k} className="rounded-lg bg-white/[0.03] px-1.5 py-1.5 sm:px-2 sm:py-2">
-                <p className="text-[9px] uppercase tracking-wider text-slate-500 sm:text-[10px]">{s.k}</p>
-                <p className="mt-0.5 text-[11px] font-semibold text-slate-100 sm:text-xs">{s.v}</p>
+              <div key={s.k} className="rounded-lg bg-white/[0.03] px-2 py-2">
+                <p className="text-[10px] uppercase tracking-wider text-slate-500">{s.k}</p>
+                <p className="mt-0.5 text-xs font-semibold text-slate-100">{s.v}</p>
               </div>
             ))}
           </div>
         </div>
       </div>
 
-      {/* floating badge bottom-left */}
       <motion.div
         animate={reduce ? undefined : { y: [0, -8, 0] }}
         transition={{ duration: 4.2, repeat: Infinity, ease: 'easeInOut' }}
         className="absolute -bottom-5 -left-5 hidden items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-800 shadow-xl dark:border-white/10 dark:bg-slate-900 dark:text-slate-100 sm:flex"
       >
-        <CheckCircle2 className="h-4 w-4 text-emerald-500" /> NTA-pattern marking
+        <CheckCircle2 className="h-4 w-4 text-emerald-500" /> CET Cell pattern · No negative marking
       </motion.div>
 
-      {/* floating badge top-right */}
       <motion.div
         animate={reduce ? undefined : { y: [0, 7, 0] }}
         transition={{ duration: 5, repeat: Infinity, ease: 'easeInOut', delay: 0.8 }}
@@ -456,7 +603,7 @@ function CbtPreview() {
 }
 
 /* ----------------------------------------------------------------------------
- * Background: animated mesh + cursor glow + grid + traveling light beams
+ * Background: animated mesh + cursor glow + grid
  * ------------------------------------------------------------------------- */
 function HeroBackground() {
   const reduce = useReducedMotion();
@@ -480,17 +627,17 @@ function HeroBackground() {
     <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
       <motion.div className="absolute inset-0" style={{ background: glow }} />
       <motion.div
-        className="absolute -top-40 left-1/4 h-[22rem] w-[22rem] rounded-full bg-sky-400/20 blur-[110px] sm:h-[28rem] sm:w-[28rem] sm:blur-[120px]"
-        animate={reduce ? undefined : { x: [0, 60, 0], y: [0, 40, 0] }}
+        className="absolute -top-36 left-1/4 h-[18rem] w-[18rem] rounded-full bg-sky-400/20 blur-[90px] sm:h-[28rem] sm:w-[28rem] sm:blur-[120px]"
+        animate={reduce ? undefined : { x: [0, 50, 0], y: [0, 30, 0] }}
         transition={{ duration: 18, repeat: Infinity, ease: 'easeInOut' }}
       />
       <motion.div
-        className="absolute -bottom-40 right-0 h-[20rem] w-[20rem] rounded-full bg-indigo-400/15 blur-[110px] sm:h-[26rem] sm:w-[26rem] sm:blur-[120px]"
-        animate={reduce ? undefined : { x: [0, -50, 0], y: [0, -30, 0] }}
+        className="absolute -bottom-36 right-0 h-[16rem] w-[16rem] rounded-full bg-indigo-400/15 blur-[90px] sm:h-[26rem] sm:w-[26rem] sm:blur-[120px]"
+        animate={reduce ? undefined : { x: [0, -40, 0], y: [0, -25, 0] }}
         transition={{ duration: 22, repeat: Infinity, ease: 'easeInOut' }}
       />
       <div
-        className="absolute inset-0 opacity-[0.35] dark:opacity-[0.15]"
+        className="absolute inset-0 opacity-[0.3] dark:opacity-[0.14]"
         style={{
           backgroundImage:
             'linear-gradient(to right, rgba(100,116,139,0.12) 1px, transparent 1px), linear-gradient(to bottom, rgba(100,116,139,0.12) 1px, transparent 1px)',
@@ -502,12 +649,12 @@ function HeroBackground() {
       {!reduce && (
         <>
           <motion.div
-            className="absolute top-[96px] h-px w-40 bg-gradient-to-r from-transparent via-sky-400/70 to-transparent"
+            className="hidden sm:block absolute top-[96px] h-px w-40 bg-gradient-to-r from-transparent via-sky-400/70 to-transparent"
             animate={{ x: ['-15%', '115%'] }}
             transition={{ duration: 7.5, repeat: Infinity, ease: 'easeInOut', repeatDelay: 2 }}
           />
           <motion.div
-            className="absolute bottom-[96px] h-px w-44 bg-gradient-to-r from-transparent via-indigo-400/60 to-transparent"
+            className="hidden sm:block absolute bottom-[96px] h-px w-44 bg-gradient-to-r from-transparent via-indigo-400/60 to-transparent"
             animate={{ x: ['115%', '-20%'] }}
             transition={{ duration: 9, repeat: Infinity, ease: 'easeInOut', delay: 2.5, repeatDelay: 2.5 }}
           />
@@ -518,19 +665,19 @@ function HeroBackground() {
 }
 
 /* ----------------------------------------------------------------------------
- * Word-by-word headline
+ * Word-by-word headline (sized cleanly so zero overflow on 360px mobile)
  * ------------------------------------------------------------------------- */
 function Headline() {
-  const words = ['Crack', 'JEE', 'with'];
+  const words = ['Crack', 'MHT-CET', 'with'];
   return (
-    <h1 className="text-[2rem] font-semibold leading-[1.08] tracking-[-0.035em] text-slate-900 dark:text-white sm:text-5xl lg:text-6xl sm:leading-[1.04]">
+    <h1 className="text-[1.75rem] font-semibold leading-[1.12] tracking-[-0.03em] text-slate-900 dark:text-white sm:text-5xl lg:text-6xl sm:leading-[1.04]">
       {words.map((w, i) => (
         <motion.span
           key={w}
-          className="mr-[0.25em] inline-block"
-          initial={{ opacity: 0, y: 14, filter: 'blur(6px)' }}
+          className="mr-[0.22em] inline-block"
+          initial={{ opacity: 0, y: 12, filter: 'blur(5px)' }}
           animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-          transition={{ duration: 0.55, delay: 0.08 + i * 0.07, ease: EASE }}
+          transition={{ duration: 0.5, delay: 0.06 + i * 0.06, ease: EASE }}
         >
           {w}
         </motion.span>
@@ -538,10 +685,12 @@ function Headline() {
       <br />
       <motion.span
         className="inline-block bg-[linear-gradient(110deg,#0ea5e9,45%,#6366f1,55%,#0ea5e9)] bg-[length:200%_100%] bg-clip-text text-transparent"
-        initial={{ opacity: 0, y: 14, filter: 'blur(6px)' }}
+        initial={{ opacity: 0, y: 12, filter: 'blur(5px)' }}
         animate={{ opacity: 1, y: 0, filter: 'blur(0px)', backgroundPosition: ['100% 0', '0% 0'] }}
         transition={{
-          opacity: { duration: 0.55, delay: 0.35 }, y: { duration: 0.55, delay: 0.35 }, filter: { duration: 0.55, delay: 0.35 },
+          opacity: { duration: 0.5, delay: 0.3 },
+          y: { duration: 0.5, delay: 0.3 },
+          filter: { duration: 0.5, delay: 0.3 },
           backgroundPosition: { duration: 6, repeat: Infinity, ease: 'linear' },
         }}
       >
@@ -552,34 +701,7 @@ function Headline() {
 }
 
 /* ----------------------------------------------------------------------------
- * Marquee of programmes
- * ------------------------------------------------------------------------- */
-function ProgrammeMarquee({ items }: { items: Programme[] }) {
-  const reduce = useReducedMotion();
-  if (!items.length) return null;
-  const loop = [...items, ...items, ...items];
-  return (
-    <div className="relative overflow-hidden py-1 [mask-image:linear-gradient(to_right,transparent,black_10%,black_90%,transparent)] sm:py-2">
-      <motion.div
-        className="flex w-max gap-2 sm:gap-3"
-        animate={reduce ? undefined : { x: ['0%', '-33.333%'] }}
-        transition={{ duration: 28, repeat: Infinity, ease: 'linear' }}
-      >
-        {loop.map((p, i) => (
-          <span
-            key={`${p.id}-${i}`}
-            className="whitespace-nowrap rounded-full border border-slate-200/80 bg-white/70 px-3 py-1 text-[11px] font-medium text-slate-700 backdrop-blur transition-colors hover:border-sky-300 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-300 sm:px-4 sm:py-1.5 sm:text-xs"
-          >
-            {p.name} <span className="text-slate-400">· {p.class_level}</span>
-          </span>
-        ))}
-      </motion.div>
-    </div>
-  );
-}
-
-/* ----------------------------------------------------------------------------
- * Interactive Final CTA banner with cursor spotlight + orbital glow
+ * Interactive Final CTA banner
  * ------------------------------------------------------------------------- */
 function FinalCtaBanner() {
   const reduce = useReducedMotion();
@@ -595,15 +717,10 @@ function FinalCtaBanner() {
           mx.set(e.clientX - r.left);
           my.set(e.clientY - r.top);
         }}
-        className="relative isolate overflow-hidden rounded-2xl border border-white/10 bg-slate-950 px-5 py-9 text-center shadow-2xl sm:rounded-[2rem] sm:px-14 sm:py-14 lg:px-16 lg:py-16"
+        className="relative isolate overflow-hidden rounded-3xl border border-white/10 bg-slate-950 px-5 py-9 text-center shadow-2xl sm:rounded-[2rem] sm:px-14 sm:py-14 lg:px-16 lg:py-16"
       >
-        <motion.div
-          aria-hidden
-          className="pointer-events-none absolute inset-0 -z-10"
-          style={{ background: spotlight }}
-        />
+        <motion.div aria-hidden className="pointer-events-none absolute inset-0 -z-10" style={{ background: spotlight }} />
 
-        {/* Animated top aura */}
         <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
           <motion.div
             animate={reduce ? undefined : { scale: [1, 1.12, 1], opacity: [0.22, 0.36, 0.22] }}
@@ -615,40 +732,35 @@ function FinalCtaBanner() {
             transition={{ duration: 48, repeat: Infinity, ease: 'linear' }}
             className="absolute left-1/2 top-1/2 h-[26rem] w-[26rem] -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/[0.06] sm:h-[34rem] sm:w-[34rem]"
           />
-          <motion.div
-            animate={reduce ? undefined : { rotate: -360 }}
-            transition={{ duration: 64, repeat: Infinity, ease: 'linear' }}
-            className="absolute left-1/2 top-1/2 h-[17rem] w-[17rem] -translate-x-1/2 -translate-y-1/2 rounded-full border border-dashed border-sky-400/10 sm:h-[22rem] sm:w-[22rem]"
-          />
         </div>
 
-        <div className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.05] px-3 py-1 text-[10px] font-medium text-sky-300 backdrop-blur sm:text-[11px]">
+        <div className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.05] px-3 py-1 text-[11px] font-medium text-sky-300 backdrop-blur">
           <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-          Instant weak-topic report · Free mock
+          99+ Percentile Focus · Free MHT-CET Mock
         </div>
 
-        <h2 className="mx-auto mt-3.5 max-w-2xl text-2xl font-semibold tracking-tight text-white sm:mt-5 sm:text-4xl">
-          Your rank is built one focused hour at a time.
+        <h2 className="mx-auto mt-4 max-w-2xl text-xl font-semibold tracking-tight text-white sm:mt-5 sm:text-4xl">
+          Your COEP / VJTI seat is built one focused hour at a time.
         </h2>
         <p className="mx-auto mt-2.5 max-w-xl text-xs text-slate-400 sm:mt-4 sm:text-base">
-          Start with a free mock test and get your first weak-topic report in under a minute.
+          Start with a free MHT-CET mock test and get your chapter-wise accuracy report in under a minute.
         </p>
 
-        <div className="mt-5 grid grid-cols-2 gap-2.5 sm:mt-8 sm:flex sm:flex-wrap sm:justify-center sm:gap-3">
-          <MagneticWrap className="w-full sm:w-auto">
+        <div className="mt-6 grid grid-cols-2 gap-2.5 sm:mt-8 sm:flex sm:flex-wrap sm:justify-center sm:gap-3">
+          <MagneticWrap className="min-w-0 w-full sm:w-auto">
             <Link
               href="/tests"
-              className="group relative inline-flex w-full items-center justify-center gap-1.5 overflow-hidden rounded-xl bg-white px-4 py-2.5 text-xs font-semibold text-slate-900 shadow-lg shadow-sky-500/15 sm:w-auto sm:gap-2 sm:px-6 sm:py-3.5 sm:text-sm"
+              className="group relative inline-flex w-full items-center justify-center gap-1.5 overflow-hidden rounded-xl bg-white px-3 py-2.5 text-xs font-semibold text-slate-900 shadow-lg shadow-sky-500/15 sm:w-auto sm:gap-2 sm:px-6 sm:py-3.5 sm:text-sm"
             >
               <span className="absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-sky-200/60 to-transparent transition-transform duration-700 group-hover:translate-x-full" />
-              Take a free mock
-              <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5 sm:h-4 sm:w-4" />
+              <span className="truncate">Free mock</span>
+              <ArrowRight className="h-3.5 w-3.5 shrink-0 transition-transform group-hover:translate-x-0.5 sm:h-4 sm:w-4" />
             </Link>
           </MagneticWrap>
-          <MagneticWrap strength={0.14} className="w-full sm:w-auto">
+          <MagneticWrap strength={0.14} className="min-w-0 w-full sm:w-auto">
             <Link
               href="/courses"
-              className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/[0.03] px-4 py-2.5 text-xs font-semibold text-white backdrop-blur transition hover:border-white/30 hover:bg-white/[0.08] sm:w-auto sm:px-6 sm:py-3.5 sm:text-sm"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/[0.03] px-3 py-2.5 text-xs font-semibold text-white backdrop-blur transition hover:border-white/30 hover:bg-white/[0.08] sm:w-auto sm:px-6 sm:py-3.5 sm:text-sm"
             >
               Browse courses
             </Link>
@@ -659,13 +771,13 @@ function FinalCtaBanner() {
   );
 }
 
-/* ----------------------------------------------------------------------------
- * Skeleton
- * ------------------------------------------------------------------------- */
 const Skeleton = () => (
-  <div className="space-y-2 sm:space-y-3">
+  <div className="space-y-2.5 sm:space-y-3">
     {[0, 1, 2].map((i) => (
-      <div key={i} className="h-[60px] animate-pulse rounded-2xl border border-slate-200/70 bg-slate-100/70 dark:border-white/5 dark:bg-white/[0.03] sm:h-[76px]" />
+      <div
+        key={i}
+        className="h-[64px] animate-pulse rounded-2xl border border-slate-200/70 bg-slate-100/70 dark:border-white/5 dark:bg-white/[0.03] sm:h-[76px]"
+      />
     ))}
   </div>
 );
@@ -674,6 +786,7 @@ const Skeleton = () => (
  * Page
  * ------------------------------------------------------------------------- */
 export default function HomePage() {
+  const { profile } = useAuth();
   const reduce = useReducedMotion();
   const heroRef = useRef<HTMLElement>(null);
   const { scrollYProgress: heroScroll } = useScroll({
@@ -683,132 +796,148 @@ export default function HomePage() {
   const previewParallaxY = useTransform(heroScroll, [0, 1], reduce ? [0, 0] : [0, -24]);
 
   const [apiHealthy, setApiHealthy] = useState<boolean | null>(null);
-  const [programmes, setProgrammes] = useState<Programme[]>([]);
   const [courses, setCourses] = useState<CourseItem[]>([]);
   const [notes, setNotes] = useState<NoteItem[]>([]);
+  const [entitlements, setEntitlements] = useState<PurchaseEntitlementRow[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     Promise.allSettled([
       cachedApiRequest<{ status: string }>('/health', { ttlMs: 30_000, persist: false }),
-      cachedApiRequest<Programme[]>('/academics/programmes', { ttlMs: 15 * 60_000 }),
       cachedApiRequest<CourseItem[]>('/courses?limit=3', { ttlMs: 2 * 60_000 }),
       cachedApiRequest<NoteItem[]>('/notes?limit=3', { ttlMs: 2 * 60_000 }),
-    ]).then(([healthRes, progRes, courseRes, noteRes]) => {
+    ]).then(([healthRes, courseRes, noteRes]) => {
       setApiHealthy(healthRes.status === 'fulfilled' && healthRes.value.data.status === 'ok');
-      if (progRes.status === 'fulfilled') setProgrammes(progRes.value.data.slice(0, 8));
       if (courseRes.status === 'fulfilled') setCourses(courseRes.value.data.slice(0, 3));
       if (noteRes.status === 'fulfilled') setNotes(noteRes.value.data.slice(0, 3));
       setLoading(false);
     });
   }, []);
 
+  // Load active student purchases for the "Continue Learning" quick card (matching client's video flow)
+  useEffect(() => {
+    if (!profile || profile.role !== 'STUDENT') {
+      setEntitlements([]);
+      return;
+    }
+    cachedApiRequest<PurchaseEntitlementRow[]>('/purchases/entitlements', { auth: true, ttlMs: 60_000 })
+      .then((res) => setEntitlements((res.data ?? []).filter((e) => isEntitlementActive(e)).slice(0, 2)))
+      .catch(() => setEntitlements([]));
+  }, [profile]);
+
   const stats = useMemo(
     () => [
-      { label: 'Programmes', value: programmes.length || 6, suffix: '+' },
-      { label: 'Question types', value: 3, suffix: '' },
-      { label: 'Encryption', value: 256, suffix: '-bit' },
-      { label: 'Result latency', value: 1, suffix: 's' },
+      { label: 'CET Tracks', value: 2, suffix: ' (PCM/B)' },
+      { label: 'Max Marks', value: 200, suffix: '' },
+      { label: 'PDF Security', value: 256, suffix: '-bit' },
+      { label: 'Report Speed', value: 1, suffix: 's' },
     ],
-    [programmes.length],
+    [],
   );
 
   const features = [
     {
       icon: GraduationCap,
-      title: 'Structured video courses',
-      desc: 'Chapter-wise modules with progress tracking, aligned to your batch and syllabus.',
-      span: 'col-span-2 md:col-span-2',
+      title: 'HSC + MHT-CET video courses',
+      desc: 'Structured chapter-wise lectures covering Class 11 (20%) & Class 12 (80%) Maharashtra Board weightage.',
+      span: 'md:col-span-2',
       visual: <SyllabusTrackPreview />,
     },
     {
       icon: FileLock2,
-      title: 'Protected notes',
-      desc: 'Watermarked, AES-256 PDFs bound to your device.',
-      span: 'col-span-1',
+      title: 'Folder-organized PDF notes',
+      desc: 'Drill down by Subject → Class → Chapter to open watermarked, AES-256 encrypted notes instantly.',
+      span: '',
       visual: null,
     },
     {
       icon: Trophy,
-      title: 'Real CBT arena',
-      desc: 'Server-timed tests in the exact NTA exam interface.',
-      span: 'col-span-1',
+      title: 'CET-pattern CBT mocks',
+      desc: 'Server-timed PCM & PCB mocks with zero negative marking and real CET Cell navigation.',
+      span: '',
       visual: null,
     },
     {
       icon: LineChart,
-      title: 'Weak-topic diagnostics',
-      desc: 'Every attempt maps accuracy and time per topic, so you know what to revise next.',
-      span: 'col-span-2 md:col-span-2',
+      title: '99+ percentile diagnostics',
+      desc: 'Every mock maps your speed and chapter-wise accuracy so you fix weak chapters fast.',
+      span: 'md:col-span-2',
       visual: <WeakTopicSparkline />,
     },
   ];
 
   return (
-    <div className="space-y-10 pb-2 sm:space-y-16 lg:space-y-24 lg:pb-4">
+    <div className="w-full max-w-full space-y-8 overflow-x-clip pb-2 sm:space-y-14 lg:space-y-20 lg:pb-4">
       <ScrollProgressBar />
 
-      {/* ================= HERO ================= */}
+      {/* ================= HERO (Zero overflow on 360px mobile; split on desktop) ================= */}
       <section
         ref={heroRef}
-        className="relative isolate overflow-hidden rounded-2xl border border-slate-200/70 bg-white/50 px-4 py-6 dark:border-white/10 dark:bg-slate-950/40 sm:rounded-[2rem] sm:px-10 sm:py-14 lg:px-14 lg:py-20"
+        className="relative isolate w-full overflow-hidden rounded-2xl border border-slate-200/75 bg-white/75 px-4 py-6 shadow-sm dark:border-white/10 dark:bg-slate-950/55 sm:rounded-[2rem] sm:px-10 sm:py-14 lg:px-14 lg:py-20"
       >
         <HeroBackground />
 
-        <div className="grid items-center gap-7 sm:gap-10 lg:grid-cols-[1.15fr_0.85fr] lg:gap-14">
-          <div>
+        <div className="grid min-w-0 items-center gap-8 lg:grid-cols-[1.15fr_0.85fr] lg:gap-14">
+          <div className="min-w-0 space-y-4 sm:space-y-6">
             <motion.div
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.45, ease: EASE }}
               className="flex flex-wrap items-center gap-2"
             >
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-200 bg-sky-50/80 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-sky-700 dark:border-sky-400/20 dark:bg-sky-400/10 dark:text-sky-300 sm:px-3 sm:py-1 sm:text-[11px]">
-                <Sparkles className="h-3 w-3" /> JEE 2026–27
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-200/90 bg-sky-50/90 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-sky-700 dark:border-sky-400/20 dark:bg-sky-400/10 dark:text-sky-300">
+                <Sparkles className="h-3 w-3 shrink-0" /> MHT-CET 2026–27 · PCM &amp; PCB
               </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white/70 px-2.5 py-0.5 text-[10px] font-medium text-slate-600 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-400 sm:px-3 sm:py-1 sm:text-[11px]">
+              <span className="hidden items-center gap-1.5 rounded-full border border-slate-200 bg-white/75 px-3 py-1 text-[11px] font-medium text-slate-600 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-400 sm:inline-flex">
                 <span className="relative flex h-1.5 w-1.5">
-                  {apiHealthy && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />}
-                  <span className={`relative inline-flex h-1.5 w-1.5 rounded-full ${apiHealthy ? 'bg-emerald-500' : apiHealthy === false ? 'bg-amber-500' : 'bg-slate-400'}`} />
+                  {apiHealthy && (
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                  )}
+                  <span
+                    className={`relative inline-flex h-1.5 w-1.5 rounded-full ${
+                      apiHealthy ? 'bg-emerald-500' : apiHealthy === false ? 'bg-amber-500' : 'bg-slate-400'
+                    }`}
+                  />
                 </span>
                 {apiHealthy ? 'All systems operational' : apiHealthy === false ? 'Limited availability' : 'Connecting…'}
               </span>
             </motion.div>
 
-            <div className="mt-4 sm:mt-6"><Headline /></div>
+            <Headline />
 
             <motion.p
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.55, delay: 0.45, ease: EASE }}
-              className="mt-3 max-w-xl text-sm leading-relaxed text-slate-600 dark:text-slate-400 sm:mt-5 sm:text-base lg:text-lg"
+              transition={{ duration: 0.55, delay: 0.35, ease: EASE }}
+              className="max-w-xl text-[13px] leading-relaxed text-slate-600 dark:text-slate-400 sm:text-base lg:text-lg"
             >
-              Batch lectures, secure study notes, and an exam-grade CBT engine that tells you exactly
-              where you’re losing marks — all in one calm workspace.
+              HSC-aligned lectures, folder-organized chapter notes, and a CET-pattern CBT engine — built to push your
+              score past 99+ percentile.
             </motion.p>
 
             <motion.div
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.55, delay: 0.6, ease: EASE }}
-              className="mt-5 grid grid-cols-2 gap-2.5 sm:mt-8 sm:flex sm:flex-wrap sm:items-center sm:gap-3"
+              transition={{ duration: 0.55, delay: 0.45, ease: EASE }}
+              className="grid grid-cols-2 gap-2.5 pt-0.5 sm:flex sm:flex-wrap sm:items-center sm:gap-3"
             >
-              <MagneticWrap className="w-full sm:w-auto">
+              <MagneticWrap className="min-w-0 w-full sm:w-auto">
                 <Link
-                  href="/courses"
-                  className="group relative inline-flex w-full items-center justify-center gap-1.5 overflow-hidden rounded-xl bg-slate-900 px-3.5 py-2.5 text-xs font-semibold text-white shadow-lg shadow-slate-900/20 dark:bg-white dark:text-slate-900 sm:w-auto sm:gap-2 sm:px-6 sm:py-3.5 sm:text-sm"
+                  href="/notes"
+                  className="group relative inline-flex w-full items-center justify-center gap-1.5 overflow-hidden rounded-xl bg-slate-900 px-3 py-2.5 text-xs font-semibold text-white shadow-lg shadow-slate-900/15 dark:bg-white dark:text-slate-900 sm:w-auto sm:gap-2 sm:px-6 sm:py-3.5 sm:text-sm"
                 >
                   <span className="absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-white/25 to-transparent transition-transform duration-700 group-hover:translate-x-full" />
-                  Start learning
-                  <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5 sm:h-4 sm:w-4" />
+                  <span className="truncate">Start learning</span>
+                  <ArrowRight className="h-3.5 w-3.5 shrink-0 transition-transform group-hover:translate-x-0.5 sm:h-4 sm:w-4" />
                 </Link>
               </MagneticWrap>
-              <MagneticWrap strength={0.14} className="w-full sm:w-auto">
+              <MagneticWrap strength={0.14} className="min-w-0 w-full sm:w-auto">
                 <Link
                   href="/tests"
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white/70 px-3.5 py-2.5 text-xs font-semibold text-slate-800 backdrop-blur transition hover:border-slate-300 hover:bg-white dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-100 dark:hover:bg-white/[0.08] sm:w-auto sm:gap-2 sm:px-6 sm:py-3.5 sm:text-sm"
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white/90 px-3 py-2.5 text-xs font-semibold text-slate-800 backdrop-blur transition hover:border-slate-300 hover:bg-white dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-100 dark:hover:bg-white/[0.08] sm:w-auto sm:gap-2 sm:px-6 sm:py-3.5 sm:text-sm"
                 >
-                  <Target className="h-3.5 w-3.5 sm:h-4 sm:w-4" /> Free mock
+                  <Target className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                  <span className="truncate">Free mock</span>
                 </Link>
               </MagneticWrap>
             </motion.div>
@@ -816,31 +945,93 @@ export default function HomePage() {
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
-              transition={{ duration: 0.55, delay: 0.75 }}
-              className="mt-5 sm:mt-8"
+              transition={{ duration: 0.55, delay: 0.6 }}
+              className="pt-0.5"
             >
               <Countdown />
             </motion.div>
           </div>
 
+          {/* Desktop CBT Preview in right column */}
           <motion.div
             style={{ y: previewParallaxY }}
             initial={{ opacity: 0, y: 24, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{ duration: 0.8, delay: 0.25, ease: EASE }}
+            className="hidden min-w-0 lg:block"
           >
             <CbtPreview />
           </motion.div>
         </div>
-
-        {programmes.length > 0 && (
-          <div className="mt-6 sm:mt-10 lg:mt-14"><ProgrammeMarquee items={programmes} /></div>
-        )}
       </section>
+
+      {/* ================= CONTINUE LEARNING (Shown for logged-in students with purchases) ================= */}
+      {entitlements.length > 0 && (
+        <Reveal>
+          <section className="space-y-3">
+            <div className="flex items-center justify-between px-0.5">
+              <h2 className="text-base font-semibold tracking-tight text-slate-900 dark:text-white sm:text-lg">
+                Purchased Courses &amp; Notes
+              </h2>
+              <Link
+                href="/dashboard"
+                className="text-xs font-semibold text-sky-600 dark:text-sky-400"
+              >
+                See All →
+              </Link>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {entitlements.map((ent) => {
+                const href = getEntitlementTargetHref(ent);
+                return (
+                  <Link key={ent.id} href={href} className="block">
+                    <GlowCard className="p-4">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 to-indigo-600 text-white shadow-sm">
+                            <PlayCircle className="h-5 w-5" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                              {ent.products?.title || 'Active MHT-CET Material'}
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-emerald-600 dark:text-emerald-400">
+                              Active Access · Tap to resume
+                            </p>
+                          </div>
+                        </div>
+                        <span className="shrink-0 rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white">
+                          Start Learning
+                        </span>
+                      </div>
+                    </GlowCard>
+                  </Link>
+                );
+              })}
+            </div>
+          </section>
+        </Reveal>
+      )}
+
+      {/* ================= WHAT DO YOU WANT TO STUDY? (App-style quick grid) ================= */}
+      <StudyCategoryGrid />
+
+      {/* ================= MOBILE CBT PREVIEW ================= */}
+      <Reveal className="lg:hidden">
+        <div className="mb-2.5 flex items-center justify-between px-0.5">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-sky-600 dark:text-sky-400">
+            Live CET CBT Preview
+          </p>
+          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+            Zero negative marking
+          </span>
+        </div>
+        <CbtPreview />
+      </Reveal>
 
       {/* ================= STATS ================= */}
       <Reveal>
-        <section className="grid grid-cols-2 divide-x divide-y divide-slate-200/80 rounded-2xl border border-slate-200/80 bg-white/60 backdrop-blur dark:divide-white/10 dark:border-white/10 dark:bg-white/[0.02] md:grid-cols-4 md:divide-y-0">
+        <section className="grid grid-cols-2 divide-x divide-y divide-slate-200/80 rounded-2xl border border-slate-200/80 bg-white/75 backdrop-blur dark:divide-white/10 dark:border-white/10 dark:bg-white/[0.02] md:grid-cols-4 md:divide-y-0">
           {stats.map((s) => (
             <motion.div
               key={s.label}
@@ -848,7 +1039,7 @@ export default function HomePage() {
               transition={{ type: 'spring', stiffness: 300, damping: 22 }}
               className="group px-3 py-4 text-center sm:px-6 sm:py-7"
             >
-              <p className="text-2xl font-semibold tracking-tight text-slate-900 transition-colors group-hover:text-sky-600 dark:text-white dark:group-hover:text-sky-400 sm:text-3xl">
+              <p className="text-xl font-semibold tracking-tight text-slate-900 transition-colors group-hover:text-sky-600 dark:text-white dark:group-hover:text-sky-400 sm:text-3xl">
                 <CountUp value={s.value} suffix={s.suffix} />
               </p>
               <p className="mt-0.5 text-[10px] font-medium uppercase tracking-wider text-slate-500 sm:mt-1 sm:text-xs">
@@ -859,35 +1050,44 @@ export default function HomePage() {
         </section>
       </Reveal>
 
-      {/* ================= FEATURES (Bento) ================= */}
+      {/* ================= FEATURES ================= */}
       <section>
         <Reveal className="mx-auto max-w-2xl text-center">
           <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-sky-600 dark:text-sky-400 sm:text-xs">
-            Everything you need
+            Built for MHT-CET
           </p>
           <h2 className="mt-2 text-2xl font-semibold tracking-tight text-slate-900 dark:text-white sm:mt-3 sm:text-4xl">
-            Built for serious aspirants.
+            Everything you need for 99+ percentile.
           </h2>
           <p className="mt-2 text-xs text-slate-600 dark:text-slate-400 sm:mt-3 sm:text-base">
-            No clutter, no noise. Just the tools that actually move your rank.
+            Clean, fast, and aligned to Maharashtra State Board + CET Cell syllabus.
           </p>
         </Reveal>
 
-        <div className="mt-6 grid grid-cols-2 gap-2.5 sm:mt-10 sm:gap-4 md:grid-cols-3 lg:mt-12">
+        <div className="mt-6 grid grid-cols-1 gap-3 sm:mt-10 sm:gap-4 md:grid-cols-3 lg:mt-12">
           {features.map((f, i) => {
             const Icon = f.icon;
+            const isCompact = !f.visual;
             return (
               <Reveal key={f.title} delay={i * 0.06} className={f.span}>
-                <GlowCard className="h-full p-4 sm:p-7">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-sky-200/70 bg-gradient-to-b from-sky-50 to-white text-sky-600 shadow-sm transition-transform duration-300 group-hover:scale-105 group-hover:-rotate-3 dark:border-sky-400/20 dark:from-sky-400/10 dark:to-transparent dark:text-sky-300 sm:h-11 sm:w-11">
-                    <Icon className="h-4 w-4 sm:h-5 sm:w-5" />
+                <GlowCard className="h-full p-5 sm:p-7">
+                  <div className={isCompact ? 'flex items-start gap-3.5 sm:block' : ''}>
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-sky-200/70 bg-gradient-to-b from-sky-50 to-white text-sky-600 shadow-sm transition-transform duration-300 group-hover:scale-105 group-hover:-rotate-3 dark:border-sky-400/20 dark:from-sky-400/10 dark:to-transparent dark:text-sky-300 sm:h-11 sm:w-11">
+                      <Icon className="h-5 w-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <h3
+                        className={`text-base font-semibold text-slate-900 dark:text-white sm:text-lg ${
+                          isCompact ? 'sm:mt-5' : 'mt-4 sm:mt-5'
+                        }`}
+                      >
+                        {f.title}
+                      </h3>
+                      <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400 sm:mt-2 sm:text-sm">
+                        {f.desc}
+                      </p>
+                    </div>
                   </div>
-                  <h3 className="mt-3 text-sm font-semibold text-slate-900 dark:text-white sm:mt-5 sm:text-lg">
-                    {f.title}
-                  </h3>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400 sm:mt-2 sm:text-sm">
-                    {f.desc}
-                  </p>
                   {f.visual}
                 </GlowCard>
               </Reveal>
@@ -897,30 +1097,35 @@ export default function HomePage() {
       </section>
 
       {/* ================= CATALOG ================= */}
-      <section className="grid gap-6 sm:gap-8 lg:grid-cols-2 lg:gap-10">
+      <section className="grid gap-7 sm:gap-8 lg:grid-cols-2 lg:gap-10">
         {/* Courses */}
-        <Reveal className="space-y-3 sm:space-y-5">
+        <Reveal className="min-w-0 space-y-3.5 sm:space-y-5">
           <div className="flex items-end justify-between">
             <div>
               <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-500 sm:text-xs">Courses</p>
               <h2 className="mt-0.5 text-xl font-semibold tracking-tight text-slate-900 dark:text-white sm:mt-1 sm:text-2xl">
-                Latest batches
+                Latest CET batches
               </h2>
             </div>
-            <Link href="/courses" className="group inline-flex items-center gap-1 text-xs font-medium text-sky-600 dark:text-sky-400 sm:text-sm">
+            <Link
+              href="/courses"
+              className="group inline-flex items-center gap-1 text-xs font-medium text-sky-600 dark:text-sky-400 sm:text-sm"
+            >
               View all <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
             </Link>
           </div>
-          {loading ? <Skeleton /> : courses.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-300 p-5 text-center text-xs text-slate-500 dark:border-white/10 sm:p-8 sm:text-sm">
-              New batches are launching soon.
+          {loading ? (
+            <Skeleton />
+          ) : courses.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-300 p-6 text-center text-xs text-slate-500 dark:border-white/10 sm:p-8 sm:text-sm">
+              New MHT-CET batches are launching soon.
             </div>
           ) : (
-            <div className="space-y-2 sm:space-y-3">
+            <div className="space-y-2.5 sm:space-y-3">
               {courses.map((c, i) => (
                 <Reveal key={c.id} delay={i * 0.05} y={10}>
                   <Link href={`/courses/${c.id}`} className="block">
-                    <GlowCard className="p-3.5 sm:p-5">
+                    <GlowCard className="p-4 sm:p-5">
                       <div className="flex items-start justify-between gap-3 sm:gap-4">
                         <div className="min-w-0">
                           <p className="truncate text-sm font-semibold text-slate-900 transition-colors group-hover:text-sky-600 dark:text-white dark:group-hover:text-sky-400 sm:text-base">
@@ -943,7 +1148,9 @@ export default function HomePage() {
                                 ₹{c.products?.price_inr ?? 0}
                               </p>
                               {c.products?.mrp_inr && c.products.mrp_inr > c.products.price_inr && (
-                                <p className="text-[11px] text-slate-400 line-through sm:text-xs">₹{c.products.mrp_inr}</p>
+                                <p className="text-[11px] text-slate-400 line-through sm:text-xs">
+                                  ₹{c.products.mrp_inr}
+                                </p>
                               )}
                             </>
                           )}
@@ -958,46 +1165,65 @@ export default function HomePage() {
         </Reveal>
 
         {/* Notes */}
-        <Reveal delay={0.06} className="space-y-3 sm:space-y-5">
+        <Reveal delay={0.06} className="min-w-0 space-y-3.5 sm:space-y-5">
           <div className="flex items-end justify-between">
             <div>
-              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-500 sm:text-xs">Study notes</p>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-500 sm:text-xs">
+                Study notes
+              </p>
               <h2 className="mt-0.5 text-xl font-semibold tracking-tight text-slate-900 dark:text-white sm:mt-1 sm:text-2xl">
-                Featured notes
+                Featured CET notes
               </h2>
             </div>
-            <Link href="/notes" className="group inline-flex items-center gap-1 text-xs font-medium text-sky-600 dark:text-sky-400 sm:text-sm">
-              View all <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+            <Link
+              href="/notes"
+              className="group inline-flex items-center gap-1 text-xs font-medium text-sky-600 dark:text-sky-400 sm:text-sm"
+            >
+              Browse folders <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
             </Link>
           </div>
-          {loading ? <Skeleton /> : notes.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-300 p-5 text-center text-xs text-slate-500 dark:border-white/10 sm:p-8 sm:text-sm">
-              Fresh notes are being prepared.
+          {loading ? (
+            <Skeleton />
+          ) : notes.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-300 p-6 text-center text-xs text-slate-500 dark:border-white/10 sm:p-8 sm:text-sm">
+              Fresh MHT-CET notes are being prepared.
             </div>
           ) : (
-            <div className="space-y-2 sm:space-y-3">
+            <div className="space-y-2.5 sm:space-y-3">
               {notes.map((n, i) => (
                 <Reveal key={n.id} delay={i * 0.05} y={10}>
                   <Link href="/notes" className="block">
-                    <GlowCard className="p-3.5 sm:p-5">
+                    <GlowCard className="p-4 sm:p-5">
                       <div className="flex items-start justify-between gap-3 sm:gap-4">
-                        <div className="flex min-w-0 gap-2.5 sm:gap-3">
-                          <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sky-600 transition-transform duration-300 group-hover:scale-105 dark:bg-sky-400/10 dark:text-sky-300 sm:h-9 sm:w-9">
+                        <div className="flex min-w-0 gap-3">
+                          <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-rose-50 text-rose-600 transition-transform duration-300 group-hover:scale-105 dark:bg-rose-500/15 dark:text-rose-300">
                             <BookOpen className="h-4 w-4" />
                           </div>
                           <div className="min-w-0">
                             <p className="truncate text-sm font-semibold text-slate-900 transition-colors group-hover:text-sky-600 dark:text-white dark:group-hover:text-sky-400 sm:text-base">
                               {n.title}
                             </p>
-                            <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 sm:mt-1 sm:text-xs">
-                              {n.page_count} pages
-                              <span className="h-1 w-1 rounded-full bg-slate-300" />
-                              <ShieldCheck className="h-3 w-3" />
-                              {n.access_mode === 'VIEW_ONLY' ? 'View-only' : 'Secure PDF'}
+                            <p className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-slate-500 dark:text-slate-400 sm:mt-1 sm:text-xs">
+                              <span>{getBaseSubjectName(n)}</span>
+                              {n.chapters?.name && (
+                                <>
+                                  <span className="h-1 w-1 shrink-0 rounded-full bg-slate-300" />
+                                  <span className="truncate">{n.chapters.name}</span>
+                                </>
+                              )}
+                              <span className="h-1 w-1 shrink-0 rounded-full bg-slate-300" />
+                              <ShieldCheck className="h-3 w-3 shrink-0" />
+                              <span>{n.page_count}p</span>
                             </p>
                           </div>
                         </div>
-                        <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold sm:py-1 sm:text-xs ${n.is_free ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-400/10 dark:text-emerald-300' : 'bg-slate-100 text-slate-800 dark:bg-white/10 dark:text-white'}`}>
+                        <span
+                          className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold sm:py-1 sm:text-xs ${
+                            n.is_free
+                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-400/10 dark:text-emerald-300'
+                              : 'bg-slate-100 text-slate-800 dark:bg-white/10 dark:text-white'
+                          }`}
+                        >
                           {n.is_free ? 'Free' : `₹${n.products?.price_inr ?? 0}`}
                         </span>
                       </div>

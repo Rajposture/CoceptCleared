@@ -68,9 +68,9 @@ export default function TestsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">JEE CBT Test Series</h1>
+        <h1 className="text-2xl font-bold">MHT-CET CBT Test Series</h1>
         <p className="text-sm text-slate-500 dark:text-slate-400">
-          Server-authoritative timed tests with Single MCQ, Multiple MCQ, and Numerical questions.
+          Server-timed CET-pattern mock tests for PCM &amp; PCB with instant chapter-wise analytics.
         </p>
       </div>
 

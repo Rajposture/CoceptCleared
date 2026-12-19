@@ -22,7 +22,7 @@ purchasesRouter.get('/entitlements', requireAuth, async (req, res, next) => {
   try {
     const { data } = await supabaseAdmin
       .from('entitlements')
-      .select('*, products(title, product_type)')
+      .select('*, products(id, title, product_type, reference_id)')
       .eq('user_id', req.user!.id)
       .order('created_at', { ascending: false });
     return sendSuccess(res, data ?? []);

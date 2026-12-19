@@ -38,12 +38,21 @@ const safeFullNameSchema = z
   .max(120)
   .refine((val) => !/[<>]/.test(val), 'Full name contains disallowed characters');
 
+const targetExamSchema = z.enum([
+  'MHT_CET_PCM',
+  'MHT_CET_PCB',
+  'MHT_CET_PCMB',
+  'JEE_MAIN',
+  'JEE_ADVANCED',
+  'JEE_MAIN_AND_ADVANCED',
+]);
+
 export const registerSchema = z.object({
   email: normalizedEmailSchema,
   password: strongPasswordSchema,
   fullName: safeFullNameSchema,
   phone: z.string().trim().min(10).max(15).optional(),
-  targetExam: z.enum(['JEE_MAIN', 'JEE_ADVANCED', 'JEE_MAIN_AND_ADVANCED']).default('JEE_MAIN_AND_ADVANCED'),
+  targetExam: targetExamSchema.default('MHT_CET_PCM'),
   targetYear: z.coerce.number().int().min(2025).max(2035).optional(),
   batchId: z.string().uuid().optional(),
 });
@@ -75,7 +84,7 @@ export const registerDeviceSchema = z.object({
 export const updateProfileSchema = z.object({
   fullName: safeFullNameSchema.optional(),
   phone: z.string().trim().min(10).max(15).nullable().optional(),
-  targetExam: z.enum(['JEE_MAIN', 'JEE_ADVANCED', 'JEE_MAIN_AND_ADVANCED']).optional(),
+  targetExam: targetExamSchema.optional(),
   targetYear: z.coerce.number().int().min(2025).max(2035).nullable().optional(),
   avatarUrl: z.string().max(500000).nullable().optional(),
 });
