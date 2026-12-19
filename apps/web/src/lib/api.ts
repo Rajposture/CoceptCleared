@@ -284,29 +284,79 @@ export async function cachedApiRequest<T>(
   });
 }
 
-export async function fetchProtectedBlobUrl(path: string): Promise<string> {
-  const headers = new Headers();
-  const token = await getValidAccessToken();
-  const deviceToken = getStoredDeviceToken();
-  if (token) headers.set('Authorization', `Bearer ${token}`);
-  if (deviceToken) headers.set('X-Device-Token', deviceToken);
+export function isCapacitorNativeApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+  return Boolean(cap?.isNativePlatform?.());
+}
 
+export async function fetchAuthenticatedBlob(
+  path: string,
+  options: { method?: 'GET' | 'POST'; includeDeviceToken?: boolean } = {}
+): Promise<Blob> {
+  const { method = 'GET', includeDeviceToken = false } = options;
   const url = `${getApiBaseUrl()}/api/v1${path.startsWith('/') ? path : `/${path}`}`;
-  const response = await fetch(url, {
-    method: 'GET',
-    headers,
-    credentials: 'include',
-  });
+
+  const doFetch = async (overrideToken?: string | null) => {
+    const headers = new Headers();
+    const token = overrideToken !== undefined ? overrideToken : await getValidAccessToken();
+    const deviceToken = getStoredDeviceToken();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    if (includeDeviceToken && deviceToken) headers.set('X-Device-Token', deviceToken);
+    return fetch(url, { method, headers, credentials: 'include' });
+  };
+
+  let response = await doFetch();
+  if (response.status === 401 && getStoredRefreshToken()) {
+    const refreshed = await refreshAccessTokenSilently();
+    if (refreshed) {
+      response = await doFetch(refreshed);
+    }
+  }
 
   if (!response.ok) {
     const errJson = (await response.json().catch(() => null)) as ApiErrorResponse | null;
     throw new ApiClientError(
-      errJson?.error?.message || `Unable to load protected document (HTTP ${response.status})`,
+      errJson?.error?.message || `Unable to load document (HTTP ${response.status})`,
       response.status,
       errJson?.error?.code || 'DOCUMENT_ERROR'
     );
   }
 
-  const blob = await response.blob();
+  return response.blob();
+}
+
+export async function fetchProtectedBlobUrl(path: string): Promise<string> {
+  const blob = await fetchAuthenticatedBlob(path, { method: 'GET', includeDeviceToken: true });
   return URL.createObjectURL(blob);
+}
+
+/**
+ * Opens a PDF blob reliably across Desktop browsers, Mobile Safari/Chrome, and Capacitor Android WebView.
+ * Falls back to a direct file download when mobile popup blockers or Android WebView block `window.open(blob:)`.
+ */
+export function openPdfBlobCrossPlatform(blob: Blob, rawTitle: string): void {
+  const safeName = `${rawTitle.replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/\.pdf$/i, '') || 'ConceptCleared_Notes'}.pdf`;
+  const blobUrl = URL.createObjectURL(blob);
+
+  const isMobileUa =
+    typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+
+  if (!isCapacitorNativeApp() && !isMobileUa) {
+    const popup = window.open(blobUrl, '_blank', 'noopener,noreferrer');
+    if (popup) {
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+      return;
+    }
+  }
+
+  // Mobile / Android WebView / popup-blocked fallback: trigger direct download
+  const a = document.createElement('a');
+  a.href = blobUrl;
+  a.download = safeName;
+  a.rel = 'noopener noreferrer';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
 }

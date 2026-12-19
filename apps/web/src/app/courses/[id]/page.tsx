@@ -19,7 +19,13 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import { apiRequest, cachedApiRequest, ApiClientError, getApiBaseUrl, getStoredAccessToken } from '@/lib/api';
+import {
+  apiRequest,
+  cachedApiRequest,
+  ApiClientError,
+  fetchAuthenticatedBlob,
+  openPdfBlobCrossPlatform,
+} from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { UpiPaymentModal } from '@/components/UpiPaymentModal';
 import {
@@ -160,18 +166,9 @@ export default function CourseDetailPage() {
     }
     setError(null);
     try {
-      const token = getStoredAccessToken();
-      const resp = await fetch(`${getApiBaseUrl()}/api/v1/notes/${noteId}/access`, {
-        method: 'POST',
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        credentials: 'include',
-      });
-      if (!resp.ok) {
-        const body = await resp.json().catch(() => null);
-        throw new ApiClientError(body?.error?.message || 'Unable to open PDF', resp.status);
-      }
-      const blob = await resp.blob();
-      window.open(URL.createObjectURL(blob), '_blank', 'noopener,noreferrer');
+      const targetNote = (course?.related_notes ?? []).find((n) => n.id === noteId);
+      const blob = await fetchAuthenticatedBlob(`/notes/${noteId}/access`, { method: 'POST' });
+      openPdfBlobCrossPlatform(blob, targetNote?.title || 'ConceptCleared_Course_PDF');
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Unable to stream PDF');
     }

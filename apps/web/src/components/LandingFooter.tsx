@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   motion,
@@ -14,17 +14,22 @@ import {
   ArrowUp,
   ArrowUpRight,
   BookOpen,
+  Download,
   FileLock2,
   GraduationCap,
   MessageCircle,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Target,
 } from 'lucide-react';
 import { BrandLogo } from '@/components/BrandLogo';
 import { buildWhatsAppMaterialUrl } from '@/lib/whatsapp';
+import { isCapacitorNativeApp } from '@/lib/api';
 
 const EASE = [0.22, 1, 0.36, 1] as const;
+const APK_DOWNLOAD_URL =
+  process.env.NEXT_PUBLIC_APK_DOWNLOAD_URL || '/downloads/ConceptCleared.apk';
 
 interface LandingFooterProps {
   apiHealthy: boolean | null;
@@ -74,6 +79,11 @@ function FooterLink({ href, label }: { href: string; label: string }) {
 export function LandingFooter({ apiHealthy }: LandingFooterProps) {
   const reduce = useReducedMotion();
   const footerRef = useRef<HTMLElement>(null);
+  const [isNativeApp, setIsNativeApp] = useState(false);
+
+  useEffect(() => {
+    setIsNativeApp(isCapacitorNativeApp());
+  }, []);
 
   const mx = useMotionValue(-400);
   const my = useMotionValue(-400);
@@ -226,6 +236,25 @@ export function LandingFooter({ apiHealthy }: LandingFooterProps) {
                 );
               })}
             </div>
+
+            {/* Android APK Download Pill (hidden when already inside the installed Android APK) */}
+            {!isNativeApp && (
+              <div className="pt-0.5">
+                <a
+                  href={APK_DOWNLOAD_URL}
+                  download="ConceptCleared.apk"
+                  target={APK_DOWNLOAD_URL.startsWith('http') ? '_blank' : undefined}
+                  rel={APK_DOWNLOAD_URL.startsWith('http') ? 'noopener noreferrer' : undefined}
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-200/90 bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-slate-800 dark:border-white/15 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-100"
+                >
+                  <Smartphone className="h-3.5 w-3.5" />
+                  <span>Download Android App</span>
+                  <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300 dark:bg-emerald-600/15 dark:text-emerald-700">
+                    <Download className="h-2.5 w-2.5" /> APK
+                  </span>
+                </a>
+              </div>
+            )}
           </motion.div>
 
           {/* Cols 2 & 3 side-by-side on mobile */}

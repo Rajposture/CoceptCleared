@@ -16,7 +16,12 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { cachedApiRequest, ApiClientError, getApiBaseUrl, getStoredAccessToken } from '@/lib/api';
+import {
+  cachedApiRequest,
+  ApiClientError,
+  fetchAuthenticatedBlob,
+  openPdfBlobCrossPlatform,
+} from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { UpiPaymentModal } from '@/components/UpiPaymentModal';
 import { WhatsAppRequestCard } from '@/components/WhatsAppRequestCard';
@@ -209,19 +214,9 @@ export default function NotesPage() {
     }
     setError(null);
     try {
-      const token = getStoredAccessToken();
-      const resp = await fetch(`${getApiBaseUrl()}/api/v1/notes/${noteId}/access`, {
-        method: 'POST',
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        credentials: 'include',
-      });
-      if (!resp.ok) {
-        const body = await resp.json().catch(() => null);
-        throw new ApiClientError(body?.error?.message || 'Unable to open free note', resp.status);
-      }
-      const blob = await resp.blob();
-      const blobUrl = URL.createObjectURL(blob);
-      window.open(blobUrl, '_blank', 'noopener,noreferrer');
+      const targetNote = notes.find((n) => n.id === noteId);
+      const blob = await fetchAuthenticatedBlob(`/notes/${noteId}/access`, { method: 'POST' });
+      openPdfBlobCrossPlatform(blob, targetNote?.title || 'ConceptCleared_Notes');
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Unable to stream note');
     }

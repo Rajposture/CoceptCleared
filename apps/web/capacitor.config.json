@@ -5,7 +5,12 @@
   "server": {
     "url": "https://conceptcleared.vercel.app",
     "cleartext": false,
-    "androidScheme": "https"
+    "androidScheme": "https",
+    "allowNavigation": [
+      "conceptcleared.vercel.app",
+      "*.onrender.com",
+      "*.supabase.co"
+    ]
   },
   "android": {
     "allowMixedContent": false,
