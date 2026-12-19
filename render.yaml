@@ -1,0 +1,67 @@
+services:
+  - type: web
+    name: conceptcleared-pdf-processor
+    runtime: python
+    rootDir: services/pdf-processor
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: MAX_PDF_UPLOAD_MB
+        value: "50"
+      - key: MAX_PDF_PAGES
+        value: "500"
+      - key: SUPABASE_MASTERS_BUCKET
+        value: jee-platform-private-masters
+      - key: SUPABASE_GENERATED_BUCKET
+        value: generated-pdfs
+      - key: SUPABASE_TEMP_BUCKET
+        value: temp-files
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: PDF_PROCESSOR_SECRET
+        sync: false
+
+  - type: web
+    name: conceptcleared-api
+    runtime: node
+    buildCommand: npm install && npm run build:types && npm run build:api
+    startCommand: npm --workspace=apps/api run start
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SUPABASE_MASTERS_BUCKET
+        value: jee-platform-private-masters
+      - key: SUPABASE_GENERATED_BUCKET
+        value: generated-pdfs
+      - key: SUPABASE_TEMP_BUCKET
+        value: temp-files
+      - key: FRONTEND_URL
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: PDF_PROCESSOR_URL
+        sync: false
+      - key: PDF_PROCESSOR_SECRET
+        sync: false
+      - key: APP_ENCRYPTION_KEY
+        sync: false
+      - key: DEVICE_TOKEN_SECRET
+        sync: false
+      - key: JOB_SECRET
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false

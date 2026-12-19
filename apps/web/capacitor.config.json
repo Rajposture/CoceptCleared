@@ -1,0 +1,14 @@
+{
+  "appId": "com.conceptcleared.lms",
+  "appName": "ConceptCleared",
+  "webDir": "out",
+  "server": {
+    "url": "https://your-conceptcleared-app.vercel.app",
+    "cleartext": false,
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#030712"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "name": "jee-platform-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ConceptCleared \u2014 Production JEE Main & Advanced LMS, Notes & CBT Examination Platform",
+  "workspaces": [
+    "packages/shared-types",
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "build:types": "npm --workspace=packages/shared-types run build",
+    "build:api": "npm --workspace=apps/api run build",
+    "build:web": "npm --workspace=apps/web run build",
+    "build": "npm run build:types && npm run build:api && npm run build:web",
+    "dev:api": "npm --workspace=apps/api run dev",
+    "dev:web": "npm --workspace=apps/web run dev",
+    "typecheck": "npm --workspace=packages/shared-types run typecheck && npm --workspace=apps/api run typecheck && npm --workspace=apps/web run typecheck",
+    "lint": "npm --workspace=apps/api run lint && npm --workspace=apps/web run lint",
+    "test:api": "npm --workspace=apps/api run test",
+    "test:web": "npm --workspace=apps/web run test",
+    "test:pdf": "pytest services/pdf-processor/tests",
+    "test": "npm run test:api && npm run test:web"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  }
+}

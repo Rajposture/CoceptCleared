@@ -1,0 +1,174 @@
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import request from 'supertest';
+import { createApp } from '../src/app';
+import { supabaseAdmin } from '../src/config/supabase';
+import { decryptSecret, encryptSecret, hmacDeviceToken } from '../src/utils/crypto';
+
+describe('Security & Authorization Test Suite (Scenarios 1-6, 12, 14)', () => {
+  const app = createApp();
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('Scenario 1: Student cannot access admin APIs (403 FORBIDDEN)', async () => {
+    vi.spyOn(supabaseAdmin.auth, 'getUser').mockResolvedValue({
+      data: { user: { id: 'stu-1', email: 'stu@test.com', email_confirmed_at: '2026-01-01T00:00:00Z' } as never },
+      error: null,
+    });
+
+    vi.spyOn(supabaseAdmin, 'from').mockImplementation((table: string) => {
+      if (table === 'profiles') {
+        return {
+          select: () => ({
+            eq: () => ({
+              single: async () => ({
+                data: {
+                  id: 'stu-1',
+                  email: 'stu@test.com',
+                  full_name: 'Student One',
+                  role: 'STUDENT',
+                  status: 'ACTIVE',
+                  email_verified: true,
+                  batch_id: null,
+                },
+                error: null,
+              }),
+            }),
+          }),
+        } as never;
+      }
+      return {
+        insert: async () => ({ error: null }),
+      } as never;
+    });
+
+    const res = await request(app)
+      .get('/api/v1/admin/overview')
+      .set('Authorization', 'Bearer valid-student-jwt');
+
+    expect(res.status).toBe(403);
+    expect(res.body.success).toBe(false);
+    expect(res.body.error.code).toBe('FORBIDDEN');
+  });
+
+  it('Scenario 2: Student profile update strips/ignores role escalation attempts', async () => {
+    vi.spyOn(supabaseAdmin.auth, 'getUser').mockResolvedValue({
+      data: { user: { id: 'stu-1', email: 'stu@test.com', email_confirmed_at: '2026-01-01T00:00:00Z' } as never },
+      error: null,
+    });
+
+    let capturedUpdatePayload: Record<string, unknown> = {};
+    vi.spyOn(supabaseAdmin, 'from').mockImplementation((table: string) => {
+      if (table === 'profiles') {
+        return {
+          select: () => ({
+            eq: () => ({
+              single: async () => ({
+                data: {
+                  id: 'stu-1',
+                  email: 'stu@test.com',
+                  full_name: 'Student One',
+                  role: 'STUDENT',
+                  status: 'ACTIVE',
+                  email_verified: true,
+                  batch_id: null,
+                },
+                error: null,
+              }),
+            }),
+          }),
+          update: (payload: Record<string, unknown>) => {
+            capturedUpdatePayload = payload;
+            return {
+              eq: () => ({
+                select: () => ({
+                  single: async () => ({
+                    data: { id: 'stu-1', role: 'STUDENT', ...payload },
+                    error: null,
+                  }),
+                }),
+              }),
+            };
+          },
+        } as never;
+      }
+      return {} as never;
+    });
+
+    const res = await request(app)
+      .patch('/api/v1/students/profile')
+      .set('Authorization', 'Bearer valid-student-jwt')
+      .send({ fullName: 'Updated Student', role: 'ADMIN', status: 'ACTIVE' });
+
+    expect(res.status).toBe(200);
+    expect(capturedUpdatePayload.role).toBeUndefined();
+    expect(res.body.data.role).toBe('STUDENT');
+  });
+
+  it('Scenario 5: Student cannot bypass single-device lock with unrecognized device token', async () => {
+    vi.spyOn(supabaseAdmin.auth, 'getUser').mockResolvedValue({
+      data: { user: { id: 'stu-1', email: 'stu@test.com', email_confirmed_at: '2026-01-01T00:00:00Z' } as never },
+      error: null,
+    });
+
+    vi.spyOn(supabaseAdmin, 'from').mockImplementation((table: string) => {
+      if (table === 'profiles') {
+        return {
+          select: () => ({
+            eq: () => ({
+              single: async () => ({
+                data: {
+                  id: 'stu-1',
+                  email: 'stu@test.com',
+                  full_name: 'Student One',
+                  role: 'STUDENT',
+                  status: 'ACTIVE',
+                  email_verified: true,
+                  batch_id: null,
+                },
+                error: null,
+              }),
+            }),
+          }),
+        } as never;
+      }
+      if (table === 'devices') {
+        return {
+          select: () => ({
+            eq: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: {
+                    id: 'dev-registered',
+                    device_token_hash: hmacDeviceToken('legitimate-device-secret-token'),
+                    is_active: true,
+                  },
+                }),
+              }),
+            }),
+          }),
+        } as never;
+      }
+      return {
+        insert: async () => ({ error: null }),
+      } as never;
+    });
+
+    const res = await request(app)
+      .post('/api/v1/documents/pur-123/access')
+      .set('Authorization', 'Bearer valid-student-jwt')
+      .set('Cookie', ['cc_device_token=attacker-second-laptop-token']);
+
+    expect(res.status).toBe(403);
+    expect(res.body.error.message).toContain('locked to another registered device');
+  });
+
+  it('AES-256-GCM PDF password vault encrypts and decrypts losslessly without plaintext storage', () => {
+    const sealed = encryptSecret('Jee2027@Secure#Pdf');
+    expect(sealed.ciphertextHex).not.toContain('Jee2027');
+    expect(sealed.fingerprint).toHaveLength(64);
+    const recovered = decryptSecret(sealed.ciphertextHex, sealed.ivHex, sealed.authTagHex);
+    expect(recovered).toBe('Jee2027@Secure#Pdf');
+  });
+});

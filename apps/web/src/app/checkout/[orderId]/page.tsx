@@ -1,0 +1,294 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useParams } from 'next/navigation';
+import QRCode from 'qrcode';
+import {
+  CheckCircle2,
+  Clock,
+  Copy,
+  ExternalLink,
+  RefreshCw,
+  ShieldCheck,
+  XCircle,
+} from 'lucide-react';
+import { apiRequest, ApiClientError } from '@/lib/api';
+import { BrandLogo } from '@/components/BrandLogo';
+
+interface OrderQrPayload {
+  orderId: string;
+  orderNumber: string;
+  amountInr: number;
+  merchantUpiId: string;
+  merchantName: string;
+  upiUri: string;
+  status: 'PENDING_PAYMENT' | 'UNDER_REVIEW' | 'APPROVED' | 'REJECTED' | 'EXPIRED';
+  expiresAt: string;
+  product?: { title: string; product_type: string } | null;
+}
+
+export default function CheckoutVerificationPage() {
+  const params = useParams<{ orderId: string }>();
+  const [order, setOrder] = useState<OrderQrPayload | null>(null);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [utrNumber, setUtrNumber] = useState('');
+  const [payerVpa, setPayerVpa] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [secondsLeft, setSecondsLeft] = useState<number>(0);
+
+  const fetchOrder = useCallback(async () => {
+    try {
+      const res = await apiRequest<OrderQrPayload>(`/payments/orders/${params.orderId}/qr`, {
+        auth: true,
+      });
+      setOrder(res.data);
+      const diff = Math.max(0, Math.floor((new Date(res.data.expiresAt).getTime() - Date.now()) / 1000));
+      setSecondsLeft(diff);
+
+      if (res.data.upiUri) {
+        const dataUrl = await QRCode.toDataURL(res.data.upiUri, {
+          width: 240,
+          margin: 2,
+          color: { dark: '#0f172a', light: '#ffffff' },
+        });
+        setQrDataUrl(dataUrl);
+      }
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to load payment order');
+    }
+  }, [params.orderId]);
+
+  useEffect(() => {
+    void fetchOrder();
+  }, [fetchOrder]);
+
+  // Countdown timer while pending
+  useEffect(() => {
+    if (!order || order.status !== 'PENDING_PAYMENT') return;
+    const timer = window.setInterval(() => {
+      setSecondsLeft((s) => (s > 0 ? s - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [order]);
+
+  // Live poll every 5s while UNDER_REVIEW so student sees instant approval
+  useEffect(() => {
+    if (!order || order.status !== 'UNDER_REVIEW') return;
+    const poller = window.setInterval(() => {
+      void fetchOrder();
+    }, 5000);
+    return () => window.clearInterval(poller);
+  }, [order, fetchOrder]);
+
+  const handleCopyUpi = async () => {
+    if (!order) return;
+    await navigator.clipboard.writeText(order.merchantUpiId);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleSubmitUtr = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!order) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      await apiRequest(`/payments/orders/${order.orderId}/submit`, {
+        method: 'POST',
+        auth: true,
+        body: {
+          utrNumber: utrNumber.trim(),
+          ...(payerVpa.trim() ? { payerVpa: payerVpa.trim() } : {}),
+        },
+      });
+      await fetchOrder();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Failed to submit UTR');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (!order) {
+    return (
+      <div className="mx-auto max-w-lg rounded-3xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900">
+        {error || 'Loading ConceptCleared UPI Checkout...'}
+      </div>
+    );
+  }
+
+  const mins = Math.floor(secondsLeft / 60);
+  const secs = String(secondsLeft % 60).padStart(2, '0');
+
+  return (
+    <div className="mx-auto max-w-3xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900">
+      {/* Razorpay-style Branded Checkout Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4 bg-gradient-to-r from-slate-950 via-slate-900 to-baby-900 px-6 py-5 text-white">
+        <div className="flex items-center gap-3">
+          <BrandLogo size={38} />
+          <div>
+            <div className="text-xs font-medium text-baby-300">ConceptCleared Pay</div>
+            <div className="text-base font-bold">{order.product?.title || 'JEE Learning Order'}</div>
+          </div>
+        </div>
+        <div className="text-right">
+          <div className="text-xs text-slate-300">Order #{order.orderNumber}</div>
+          <div className="text-2xl font-bold tabular-nums">₹{order.amountInr}</div>
+        </div>
+      </div>
+
+      {error && (
+        <div className="mx-6 mt-5 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
+          {error}
+        </div>
+      )}
+
+      {order.status === 'PENDING_PAYMENT' ? (
+        <div className="grid gap-6 p-6 md:grid-cols-[260px_1fr]">
+          {/* Left: Scannable UPI QR */}
+          <div className="flex flex-col items-center rounded-2xl border border-slate-200 bg-slate-50 p-5 text-center dark:border-slate-800 dark:bg-slate-950">
+            <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Scan with any UPI App
+            </div>
+            {qrDataUrl && (
+              <img
+                src={qrDataUrl}
+                alt="UPI Payment QR Code"
+                className="mt-3 h-48 w-48 rounded-xl border border-slate-200 bg-white p-2 shadow-sm"
+              />
+            )}
+            <div className="mt-3 text-xs font-semibold text-slate-800 dark:text-slate-200">
+              {order.merchantName}
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleCopyUpi()}
+              className="mt-1 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+            >
+              <Copy className="h-3 w-3" />
+              {copied ? 'Copied UPI ID!' : order.merchantUpiId}
+            </button>
+            <a
+              href={order.upiUri}
+              className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-baby-500 px-3 py-2 text-xs font-semibold text-white hover:bg-baby-600"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              Pay via UPI App
+            </a>
+          </div>
+
+          {/* Right: UTR Verification Form */}
+          <form onSubmit={handleSubmitUtr} className="flex flex-col justify-between space-y-4">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-bold">Complete Payment Verification</h2>
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
+                  <Clock className="h-3.5 w-3.5" />
+                  {mins}:{secs}
+                </span>
+              </div>
+              <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                1. Scan the QR code using GPay, PhonePe, Paytm, or BHIM and pay exactly{' '}
+                <strong className="text-slate-800 dark:text-slate-200">₹{order.amountInr}</strong>.<br />
+                2. Enter your 12-digit UTR / Transaction Reference below to trigger instant verification.
+              </p>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  12-Digit UTR / Reference Number *
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={8}
+                  value={utrNumber}
+                  onChange={(e) => setUtrNumber(e.target.value)}
+                  placeholder="e.g. 432198765432"
+                  className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Your Payer UPI ID (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={payerVpa}
+                  onChange={(e) => setPayerVpa(e.target.value)}
+                  placeholder="student@oksbi"
+                  className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2 pt-2">
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full rounded-xl bg-emerald-600 py-3 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-60"
+              >
+                {submitting ? 'Submitting UTR...' : 'Verify & Submit Payment'}
+              </button>
+              <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
+                Secured by ConceptCleared Server Reconciliation
+              </div>
+            </div>
+          </form>
+        </div>
+      ) : (
+        /* Post-Payment Verification Status Page (Razorpay-style) */
+        <div className="p-8 text-center">
+          {order.status === 'APPROVED' ? (
+            <CheckCircle2 className="mx-auto h-14 w-14 text-emerald-500" />
+          ) : order.status === 'REJECTED' || order.status === 'EXPIRED' ? (
+            <XCircle className="mx-auto h-14 w-14 text-red-500" />
+          ) : (
+            <RefreshCw className="mx-auto h-14 w-14 animate-spin text-baby-500" />
+          )}
+
+          <h2 className="mt-4 text-xl font-bold">
+            {order.status === 'APPROVED'
+              ? 'Payment Verified & Access Activated'
+              : order.status === 'REJECTED'
+                ? 'Payment Verification Rejected'
+                : order.status === 'EXPIRED'
+                  ? 'Payment Order Expired'
+                  : 'Verifying Payment with Admin Bank Reconciliation...'}
+          </h2>
+
+          <p className="mx-auto mt-2 max-w-md text-sm text-slate-500 dark:text-slate-400">
+            {order.status === 'APPROVED'
+              ? 'Your purchase entitlement is now active. You can access your content immediately from your dashboard.'
+              : order.status === 'UNDER_REVIEW'
+                ? 'Your UTR has been received. This page refreshes automatically every 5 seconds once the admin approves it.'
+                : 'Please create a new payment order or contact support if your amount was debited.'}
+          </p>
+
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            {order.status === 'UNDER_REVIEW' && (
+              <button
+                type="button"
+                onClick={() => void fetchOrder()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Check Status Now
+              </button>
+            )}
+            <Link
+              href="/dashboard"
+              className="rounded-xl bg-baby-500 px-5 py-2.5 text-sm font-semibold text-white hover:bg-baby-600"
+            >
+              Go to Dashboard
+            </Link>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

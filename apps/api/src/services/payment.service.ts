@@ -1,0 +1,290 @@
+import crypto from 'crypto';
+import { supabaseAdmin } from '../config/supabase';
+import { Errors } from '../utils/errors';
+import { buildUpiPaymentUri } from '../utils/upi';
+import { recordAuditLog } from '../utils/audit';
+import { createInAppNotification } from './notification.service';
+import { sendTransactionalEmail } from './email.service';
+
+export async function getMerchantUpiConfig(): Promise<{ upiId: string; merchantName: string }> {
+  const { data } = await supabaseAdmin
+    .from('platform_settings')
+    .select('value')
+    .eq('key', 'merchant_upi')
+    .maybeSingle();
+
+  const val = (data?.value as { upiId?: string; merchantName?: string } | undefined) ?? {};
+  return {
+    upiId: val.upiId || 'conceptcleared@okaxis',
+    merchantName: val.merchantName || 'ConceptCleared Education',
+  };
+}
+
+export async function createManualUpiOrder(params: {
+  userId: string;
+  productId: string;
+  couponCode?: string;
+}) {
+  const { data: product, error: prodErr } = await supabaseAdmin
+    .from('products')
+    .select('*')
+    .eq('id', params.productId)
+    .eq('is_active', true)
+    .single();
+
+  if (prodErr || !product) {
+    throw Errors.notFound('Selected product is unavailable');
+  }
+
+  let couponId: string | null = null;
+  let discountAmount = 0;
+  const baseAmount = Number(product.price_inr);
+
+  if (params.couponCode) {
+    const { data: coupon } = await supabaseAdmin
+      .from('coupons')
+      .select('*')
+      .eq('code', params.couponCode.toUpperCase())
+      .eq('is_active', true)
+      .maybeSingle();
+
+    if (!coupon) {
+      throw Errors.badRequest('Invalid or inactive coupon code');
+    }
+    if (coupon.valid_until && new Date(coupon.valid_until) <= new Date()) {
+      throw Errors.badRequest('This coupon has expired');
+    }
+    if (coupon.usage_limit && coupon.used_count >= coupon.usage_limit) {
+      throw Errors.badRequest('Coupon redemption limit reached');
+    }
+    if (baseAmount < Number(coupon.min_order_inr)) {
+      throw Errors.badRequest(`Minimum order amount for this coupon is INR ${coupon.min_order_inr}`);
+    }
+
+    couponId = coupon.id;
+    if (coupon.discount_type === 'FLAT') {
+      discountAmount = Math.min(baseAmount, Number(coupon.discount_value));
+    } else {
+      const rawPct = (baseAmount * Number(coupon.discount_value)) / 100;
+      discountAmount = coupon.max_discount_inr
+        ? Math.min(baseAmount, rawPct, Number(coupon.max_discount_inr))
+        : Math.min(baseAmount, rawPct);
+    }
+  }
+
+  const finalAmount = Math.max(0, Number((baseAmount - discountAmount).toFixed(2)));
+  const merchant = await getMerchantUpiConfig();
+  const orderNumber = `ORD-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${crypto
+    .randomBytes(3)
+    .toString('hex')
+    .toUpperCase()}`;
+
+  const upiUri = buildUpiPaymentUri({
+    upiId: merchant.upiId,
+    merchantName: merchant.merchantName,
+    amountInr: finalAmount,
+    orderNumber,
+    note: product.title.slice(0, 40),
+  });
+
+  const { data: order, error: orderErr } = await supabaseAdmin
+    .from('payment_orders')
+    .insert({
+      order_number: orderNumber,
+      user_id: params.userId,
+      product_id: product.id,
+      coupon_id: couponId,
+      base_amount_inr: baseAmount,
+      discount_amount_inr: discountAmount,
+      final_amount_inr: finalAmount,
+      merchant_upi_id: merchant.upiId,
+      merchant_name: merchant.merchantName,
+      upi_uri: upiUri,
+      status: 'PENDING_PAYMENT',
+    })
+    .select('*')
+    .single();
+
+  if (orderErr || !order) {
+    throw new Error(`Failed to create payment order: ${orderErr?.message}`);
+  }
+
+  return order;
+}
+
+export async function submitOrderUtr(params: {
+  orderId: string;
+  userId: string;
+  utrNumber: string;
+  payerVpa?: string;
+}) {
+  const normalizedUtr = params.utrNumber.trim().toUpperCase();
+
+  const { data: order } = await supabaseAdmin
+    .from('payment_orders')
+    .select('*')
+    .eq('id', params.orderId)
+    .single();
+
+  if (!order) {
+    throw Errors.notFound('Payment order not found');
+  }
+  if (order.user_id !== params.userId) {
+    throw Errors.forbidden('You cannot submit payment details for another student order');
+  }
+  if (order.status !== 'PENDING_PAYMENT') {
+    throw Errors.badRequest(`Cannot submit UTR when order status is ${order.status}`);
+  }
+  if (new Date(order.expires_at) <= new Date()) {
+    await supabaseAdmin.from('payment_orders').update({ status: 'EXPIRED' }).eq('id', order.id);
+    throw Errors.badRequest('This payment order has expired. Please create a new order.');
+  }
+
+  // Check duplicate UTR across active/approved/under-review orders
+  const { data: duplicate } = await supabaseAdmin
+    .from('payment_orders')
+    .select('id, order_number')
+    .ilike('utr_number', normalizedUtr)
+    .in('status', ['UNDER_REVIEW', 'APPROVED'])
+    .neq('id', order.id)
+    .maybeSingle();
+
+  if (duplicate) {
+    throw Errors.conflict('This UTR / transaction reference has already been submitted for another order.');
+  }
+
+  const { data: updated, error } = await supabaseAdmin
+    .from('payment_orders')
+    .update({
+      utr_number: normalizedUtr,
+      payer_vpa: params.payerVpa ?? null,
+      status: 'UNDER_REVIEW',
+      submitted_at: new Date().toISOString(),
+    })
+    .eq('id', order.id)
+    .select('*')
+    .single();
+
+  if (error) {
+    if (error.code === '23505') {
+      throw Errors.conflict('Duplicate UTR reference number detected.');
+    }
+    throw new Error(`Failed to submit UTR: ${error.message}`);
+  }
+
+  await recordAuditLog({
+    actorId: params.userId,
+    actorRole: 'STUDENT',
+    action: 'PAYMENT_UTR_SUBMITTED',
+    entityType: 'PAYMENT_ORDER',
+    entityId: order.id,
+    metadata: { orderNumber: order.order_number, utrNumber: normalizedUtr },
+  });
+
+  return updated;
+}
+
+export async function adminApprovePaymentOrder(params: {
+  orderId: string;
+  adminId: string;
+  verifiedAmountInr: number;
+  notes?: string;
+}) {
+  const { data: order } = await supabaseAdmin
+    .from('payment_orders')
+    .select('id, order_number, user_id, final_amount_inr, status')
+    .eq('id', params.orderId)
+    .single();
+
+  if (!order) {
+    throw Errors.notFound('Payment order not found');
+  }
+  if (Number(params.verifiedAmountInr) !== Number(order.final_amount_inr)) {
+    throw Errors.badRequest(
+      `Verified amount (${params.verifiedAmountInr}) must match expected order amount (${order.final_amount_inr}).`
+    );
+  }
+
+  const { data: rpcResult, error } = await supabaseAdmin.rpc('verify_payment_and_grant_entitlement', {
+    p_order_id: params.orderId,
+    p_admin_id: params.adminId,
+    p_verified_amount: params.verifiedAmountInr,
+    p_notes: params.notes ?? null,
+  });
+
+  if (error) {
+    throw Errors.badRequest(error.message);
+  }
+
+  const { data: student } = await supabaseAdmin
+    .from('profiles')
+    .select('id, email, full_name')
+    .eq('id', order.user_id)
+    .single();
+
+  if (student) {
+    await sendTransactionalEmail({
+      userId: student.id,
+      to: student.email,
+      templateName: 'PAYMENT_APPROVED',
+      subject: `Payment Verified — Order ${order.order_number}`,
+      html: `<p>Hi ${student.full_name},</p><p>Your manual UPI payment for order <strong>${order.order_number}</strong> (INR ${order.final_amount_inr}) has been verified and your study entitlement is now active.</p>`,
+    });
+  }
+
+  return rpcResult;
+}
+
+export async function adminRejectPaymentOrder(params: {
+  orderId: string;
+  adminId: string;
+  rejectionReason: string;
+}) {
+  const { data: order } = await supabaseAdmin
+    .from('payment_orders')
+    .select('*')
+    .eq('id', params.orderId)
+    .single();
+
+  if (!order) {
+    throw Errors.notFound('Payment order not found');
+  }
+  if (order.status !== 'UNDER_REVIEW' && order.status !== 'PENDING_PAYMENT') {
+    throw Errors.badRequest(`Cannot reject order in status ${order.status}`);
+  }
+
+  await supabaseAdmin
+    .from('payment_orders')
+    .update({
+      status: 'REJECTED',
+      rejection_reason: params.rejectionReason,
+      verified_at: new Date().toISOString(),
+    })
+    .eq('id', order.id);
+
+  await supabaseAdmin.from('payment_verifications').insert({
+    payment_order_id: order.id,
+    verified_by: params.adminId,
+    decision: 'REJECTED',
+    bank_reference_matched: false,
+    verified_amount_inr: 0,
+    notes: params.rejectionReason,
+  });
+
+  await recordAuditLog({
+    actorId: params.adminId,
+    actorRole: 'ADMIN',
+    action: 'PAYMENT_REJECTED',
+    entityType: 'PAYMENT_ORDER',
+    entityId: order.id,
+    metadata: { orderNumber: order.order_number, reason: params.rejectionReason },
+  });
+
+  await createInAppNotification({
+    userId: order.user_id,
+    category: 'PAYMENT',
+    title: 'Payment Verification Rejected',
+    message: `Order ${order.order_number} was rejected: ${params.rejectionReason}`,
+    actionUrl: '/payments',
+  });
+}

@@ -1,0 +1,11 @@
+process.env.NODE_ENV = 'test';
+process.env.PORT = '4099';
+process.env.FRONTEND_URL = 'http://localhost:3000';
+process.env.SUPABASE_URL = 'https://example.supabase.co';
+process.env.SUPABASE_ANON_KEY = 'anon_test_key_12345678901234567890';
+process.env.SUPABASE_SERVICE_ROLE_KEY = 'service_role_test_key_12345678901234567890';
+process.env.PDF_PROCESSOR_URL = 'http://localhost:8001';
+process.env.PDF_PROCESSOR_SECRET = 'test_internal_secret_123456';
+process.env.APP_ENCRYPTION_KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+process.env.DEVICE_TOKEN_SECRET = 'test_device_token_secret_123456';
+process.env.JOB_SECRET = 'test_job_runner_secret_123456';

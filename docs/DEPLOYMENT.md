@@ -1,0 +1,59 @@
+# Deployment Guide — ConceptCleared JEE LMS (Render + Vercel + Android APK)
+
+## 1. Supabase Setup (Database + Private Storage)
+
+1. Run all SQL migrations in `supabase/migrations/` in order (`20260101000001` through `20260101000008`).
+   - Migration `20260101000008_supabase_storage_migration.sql` provisions the three private buckets (`public = false`):
+     - `jee-platform-private-masters`
+     - `generated-pdfs`
+     - `temp-files`
+   - Direct `anon`/`authenticated` reads on those buckets are blocked by RLS; all file access is mediated by `apps/api` and `services/pdf-processor`.
+2. Collect from **Supabase Dashboard -> Project Settings -> API**:
+   - `SUPABASE_URL`
+   - `SUPABASE_ANON_KEY` (publishable key)
+   - `SUPABASE_SERVICE_ROLE_KEY` (secret key — **backend & PDF processor only; never expose to Vercel/frontend**)
+3. Configure **Custom SMTP** in **Supabase Dashboard -> Authentication -> SMTP Settings** (e.g. Resend) for production signups without rate limits.
+
+## 2. Backend & PDF Processor on Render (Blueprint: `render.yaml`)
+
+This repository includes a ready-to-import [render.yaml](../render.yaml) Blueprint that deploys both services:
+1. **`conceptcleared-pdf-processor`** (`services/pdf-processor`, Python FastAPI, `/health`)
+2. **`conceptcleared-api`** (`apps/api`, Node/Express, `/api/v1/health`)
+
+Required Render environment variables for `conceptcleared-api`:
+- `FRONTEND_URL=https://your-conceptcleared-app.vercel.app`
+- `ALLOWED_ORIGINS=https://your-conceptcleared-app.vercel.app,capacitor://localhost,https://localhost`
+- `PDF_PROCESSOR_URL=https://conceptcleared-pdf-processor.onrender.com`
+- `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
+- `PDF_PROCESSOR_SECRET`, `APP_ENCRYPTION_KEY` (64-char hex), `DEVICE_TOKEN_SECRET`, `JOB_SECRET`
+- `RESEND_API_KEY`, `EMAIL_FROM`
+
+> **Low-Load Architecture:** `apps/api` uses an in-memory HTTP response cache + `ETag` (`304 Not Modified`) on public catalog routes (`/academics`, `/courses`, `/notes`, `/test-series`) with automatic invalidation on Admin writes, paired with client-side `localStorage` SWR caching and request deduplication in `apps/web` to keep Render CPU/RAM and Supabase DB load minimal.
+
+## 3. Frontend Web App on Vercel (`apps/web`)
+
+1. Import the repo in Vercel and set **Root Directory** to `apps/web` (uses `apps/web/vercel.json`).
+2. Add **public environment variables only**:
+   - `NEXT_PUBLIC_API_URL=https://conceptcleared-api.onrender.com`
+   - `NEXT_PUBLIC_SUPABASE_URL=https://your-project-ref.supabase.co`
+   - `NEXT_PUBLIC_SUPABASE_ANON_KEY=<publishable_key>`
+3. **Never** add `SUPABASE_SERVICE_ROLE_KEY`, `APP_ENCRYPTION_KEY`, `DEVICE_TOKEN_SECRET`, or `PDF_PROCESSOR_SECRET` to Vercel.
+
+## 4. Android APK Build (Capacitor)
+
+`apps/web/capacitor.config.json` is preconfigured for Android (`com.conceptcleared.lms`) and the web app includes a native-style bottom tab bar + safe-area viewport + PWA manifest.
+
+1. Update `server.url` in `apps/web/capacitor.config.json` to your live Vercel URL (`https://your-conceptcleared-app.vercel.app`).
+2. Inside `apps/web`, install Capacitor and add Android:
+   ```powershell
+   npm install @capacitor/core @capacitor/cli @capacitor/android
+   npx cap add android
+   npx cap sync android
+   npx cap open android
+   ```
+3. In Android Studio, choose **Build -> Generate Signed App Bundle / APK -> APK** to produce your release `.apk`.
+   - `apps/api` automatically allows `capacitor://localhost`, `https://localhost`, and `http://localhost` via CORS with credentials enabled.
+
+## 5. Background Cleanup Job
+
+Schedule a Render Cron Job calling `POST https://conceptcleared-api.onrender.com/api/v1/jobs/run` with header `X-Job-Secret: <JOB_SECRET>` to expire overdue entitlements and purge expired generated/temporary PDFs from Supabase Storage.

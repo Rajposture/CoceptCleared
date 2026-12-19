@@ -1,0 +1,19 @@
+name: Supabase Free-Tier Keepalive
+
+on:
+  schedule:
+    # Runs every 3 days at 06:00 UTC so Supabase Free never hits the 7-day inactivity pause
+    - cron: '0 6 */3 * *'
+  workflow_dispatch:
+
+jobs:
+  ping-database:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping API database health endpoint
+        run: |
+          if [ -z "${{ secrets.API_HEALTH_DB_URL }}" ]; then
+            echo "Set GitHub repository secret API_HEALTH_DB_URL (e.g. https://conceptcleared-api.onrender.com/api/v1/health/db)"
+            exit 0
+          fi
+          curl --fail --silent --show-error --max-time 60 "${{ secrets.API_HEALTH_DB_URL }}"

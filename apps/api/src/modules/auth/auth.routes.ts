@@ -1,0 +1,336 @@
+import { Router } from 'express';
+import { supabaseAdmin, supabasePublic } from '../../config/supabase';
+import { validateBody } from '../../middleware/validate';
+import { authRateLimiter } from '../../middleware/rateLimit';
+import { requireAuth } from '../../middleware/auth';
+import { DEVICE_COOKIE_NAME } from '../../middleware/device';
+import {
+  forgotPasswordSchema,
+  loginSchema,
+  registerDeviceSchema,
+  registerSchema,
+  resetPasswordSchema,
+} from '../../validators/auth.schema';
+import { sendSuccess } from '../../utils/response';
+import { Errors } from '../../utils/errors';
+import { generateRandomDeviceToken, hmacDeviceToken, sha256Hex } from '../../utils/crypto';
+import { recordAuditLog, recordSecurityEvent } from '../../utils/audit';
+import { env } from '../../config/env';
+
+export const authRouter = Router();
+
+authRouter.post('/register', authRateLimiter, validateBody(registerSchema), async (req, res, next) => {
+  try {
+    const { email, password, fullName, phone, targetExam, targetYear, batchId } = req.body;
+    let { data, error } = await supabasePublic.auth.signUp({
+      email,
+      password,
+      options: {
+        data: { full_name: fullName },
+        emailRedirectTo: `${env.FRONTEND_URL}/verify-email`,
+      },
+    });
+
+    // In local development, bypass Supabase's shared built-in email rate limit via Admin API
+    if (
+      env.NODE_ENV !== 'production' &&
+      error &&
+      error.message.toLowerCase().includes('rate limit')
+    ) {
+      const adminRes = await supabaseAdmin.auth.admin.createUser({
+        email,
+        password,
+        email_confirm: true,
+        user_metadata: { full_name: fullName },
+      });
+      data = { user: adminRes.data.user, session: null };
+      error = adminRes.error;
+    }
+
+    if (error || !data.user) {
+      return next(Errors.badRequest(error?.message || 'Registration failed'));
+    }
+
+    // Never allow client to set role; always STUDENT
+    await supabaseAdmin
+      .from('profiles')
+      .update({
+        full_name: fullName,
+        phone: phone ?? null,
+        target_exam: targetExam,
+        target_year: targetYear ?? null,
+        batch_id: batchId ?? null,
+        role: 'STUDENT',
+      })
+      .eq('id', data.user.id);
+
+    await recordAuditLog({
+      actorId: data.user.id,
+      actorRole: 'STUDENT',
+      action: 'STUDENT_REGISTERED',
+      entityType: 'PROFILE',
+      entityId: data.user.id,
+      ipAddress: req.ip,
+    });
+
+    return sendSuccess(
+      res,
+      {
+        userId: data.user.id,
+        email: data.user.email,
+        emailVerificationRequired: !data.user.email_confirmed_at,
+      },
+      'Registration successful. Please verify your email address.',
+      201
+    );
+  } catch (err) {
+    return next(err);
+  }
+});
+
+authRouter.post('/login', authRateLimiter, validateBody(loginSchema), async (req, res, next) => {
+  try {
+    const { email, password } = req.body;
+    const { data, error } = await supabasePublic.auth.signInWithPassword({ email, password });
+    if (error || !data.session || !data.user) {
+      await recordSecurityEvent({
+        eventType: 'LOGIN_FAILED',
+        severity: 'LOW',
+        description: `Failed login attempt for ${email}`,
+        ipAddress: req.ip,
+      });
+      return next(Errors.unauthorized('Invalid email or password'));
+    }
+
+    let { data: profile, error: profileErr } = await supabaseAdmin
+      .from('profiles')
+      .select('*')
+      .eq('id', data.user.id)
+      .maybeSingle();
+
+    if (profileErr) {
+      return next(profileErr);
+    }
+
+    if (!profile) {
+      const fallbackName =
+        (typeof data.user.user_metadata?.full_name === 'string' && data.user.user_metadata.full_name.trim()) ||
+        (data.user.email ? data.user.email.split('@')[0] : 'Student');
+      const { data: createdProfile, error: createErr } = await supabaseAdmin
+        .from('profiles')
+        .insert({
+          id: data.user.id,
+          email: data.user.email,
+          full_name: fallbackName.length >= 2 ? fallbackName : `${fallbackName} User`,
+          role: 'STUDENT',
+          status: 'ACTIVE',
+          email_verified: Boolean(data.user.email_confirmed_at),
+        })
+        .select('*')
+        .single();
+
+      if (createErr || !createdProfile) {
+        return next(createErr || Errors.forbidden('Profile could not be initialized'));
+      }
+      profile = createdProfile;
+    }
+
+    if (profile.status === 'SUSPENDED') {
+      return next(Errors.forbidden('Account is suspended or inactive'));
+    }
+
+    // Sync email_verified flag if confirmed in Supabase Auth
+    if (data.user.email_confirmed_at && !profile.email_verified) {
+      await supabaseAdmin.from('profiles').update({ email_verified: true }).eq('id', profile.id);
+      profile.email_verified = true;
+    }
+
+    return sendSuccess(res, {
+      accessToken: data.session.access_token,
+      refreshToken: data.session.refresh_token,
+      expiresAt: data.session.expires_at,
+      profile,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+authRouter.post('/refresh', async (req, res, next) => {
+  try {
+    const { refreshToken } = req.body as { refreshToken?: string };
+    if (!refreshToken || typeof refreshToken !== 'string') {
+      return next(Errors.unauthorized('Refresh token is required'));
+    }
+
+    const { data, error } = await supabasePublic.auth.refreshSession({
+      refresh_token: refreshToken,
+    });
+
+    if (error || !data.session) {
+      return next(Errors.unauthorized('Session expired. Please sign in again.'));
+    }
+
+    return sendSuccess(res, {
+      accessToken: data.session.access_token,
+      refreshToken: data.session.refresh_token,
+      expiresAt: data.session.expires_at,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+authRouter.post('/logout', requireAuth, async (req, res, next) => {
+  try {
+    await supabaseAdmin
+      .from('sessions')
+      .update({ is_revoked: true })
+      .eq('user_id', req.user!.id)
+      .eq('is_revoked', false);
+
+    return sendSuccess(res, { loggedOut: true }, 'Logged out successfully');
+  } catch (err) {
+    return next(err);
+  }
+});
+
+authRouter.get('/me', requireAuth, async (req, res, next) => {
+  try {
+    const [{ data: profile }, { data: activeDevice }] = await Promise.all([
+      supabaseAdmin.from('profiles').select('*').eq('id', req.user!.id).single(),
+      supabaseAdmin
+        .from('devices')
+        .select('id, device_label, user_agent_summary, is_active, registered_at, last_seen_at')
+        .eq('user_id', req.user!.id)
+        .eq('is_active', true)
+        .maybeSingle(),
+    ]);
+
+    return sendSuccess(res, {
+      profile,
+      activeDevice: activeDevice ?? null,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+authRouter.post('/verify-email', async (req, res, next) => {
+  try {
+    const { tokenHash, type } = req.body as { tokenHash?: string; type?: string };
+    if (!tokenHash) {
+      return next(Errors.badRequest('Verification tokenHash is required'));
+    }
+    const { data, error } = await supabasePublic.auth.verifyOtp({
+      token_hash: tokenHash,
+      type: (type as 'signup' | 'email') || 'email',
+    });
+    if (error || !data.user) {
+      return next(Errors.badRequest(error?.message || 'Email verification failed'));
+    }
+    await supabaseAdmin.from('profiles').update({ email_verified: true }).eq('id', data.user.id);
+    return sendSuccess(res, { verified: true, userId: data.user.id }, 'Email verified successfully');
+  } catch (err) {
+    return next(err);
+  }
+});
+
+authRouter.post('/forgot-password', authRateLimiter, validateBody(forgotPasswordSchema), async (req, res, next) => {
+  try {
+    await supabasePublic.auth.resetPasswordForEmail(req.body.email, {
+      redirectTo: `${env.FRONTEND_URL}/reset-password`,
+    });
+    return sendSuccess(res, { sent: true }, 'If an account exists for that email, a reset link has been sent.');
+  } catch (err) {
+    return next(err);
+  }
+});
+
+authRouter.post('/reset-password', authRateLimiter, validateBody(resetPasswordSchema), async (req, res, next) => {
+  try {
+    const { accessToken, newPassword } = req.body;
+    const { data: userData, error: userErr } = await supabaseAdmin.auth.getUser(accessToken);
+    if (userErr || !userData.user) {
+      return next(Errors.unauthorized('Invalid or expired recovery token'));
+    }
+    const { error } = await supabaseAdmin.auth.admin.updateUserById(userData.user.id, {
+      password: newPassword,
+    });
+    if (error) {
+      return next(Errors.badRequest(error.message));
+    }
+    await recordAuditLog({
+      actorId: userData.user.id,
+      action: 'PASSWORD_RESET_COMPLETED',
+      entityType: 'PROFILE',
+      entityId: userData.user.id,
+      ipAddress: req.ip,
+    });
+    return sendSuccess(res, { reset: true }, 'Password updated successfully');
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Single-device registration (sets HttpOnly, Secure, SameSite cookie)
+authRouter.post('/device/register', requireAuth, validateBody(registerDeviceSchema), async (req, res, next) => {
+  try {
+    const { data: existingActive } = await supabaseAdmin
+      .from('devices')
+      .select('id, device_label, registered_at')
+      .eq('user_id', req.user!.id)
+      .eq('is_active', true)
+      .maybeSingle();
+
+    if (existingActive) {
+      return next(
+        Errors.conflict(
+          `An active device ("${existingActive.device_label}") is already registered. Ask an administrator to reset your device binding if you switched devices.`
+        )
+      );
+    }
+
+    const rawToken = generateRandomDeviceToken();
+    const tokenHash = hmacDeviceToken(rawToken);
+    const uaSummary = String(req.headers['user-agent'] || 'Unknown Browser').slice(0, 180);
+
+    const { data: device, error } = await supabaseAdmin
+      .from('devices')
+      .insert({
+        user_id: req.user!.id,
+        device_token_hash: tokenHash,
+        device_label: req.body.deviceLabel,
+        user_agent_summary: uaSummary,
+        ip_hash: sha256Hex(req.ip || '0.0.0.0'),
+        is_active: true,
+      })
+      .select('id, device_label, registered_at')
+      .single();
+
+    if (error || !device) {
+      return next(Errors.conflict('Unable to register device; an active device may already exist.'));
+    }
+
+    res.cookie(DEVICE_COOKIE_NAME, rawToken, {
+      httpOnly: true,
+      secure: env.NODE_ENV === 'production',
+      sameSite: env.NODE_ENV === 'production' ? 'none' : 'lax',
+      maxAge: 365 * 24 * 60 * 60 * 1000,
+      path: '/',
+    });
+
+    await recordAuditLog({
+      actorId: req.user!.id,
+      actorRole: req.user!.role,
+      action: 'DEVICE_REGISTERED',
+      entityType: 'DEVICE',
+      entityId: device.id,
+      ipAddress: req.ip,
+    });
+
+    return sendSuccess(res, { device, deviceToken: rawToken }, 'Device registered successfully', 201);
+  } catch (err) {
+    return next(err);
+  }
+});

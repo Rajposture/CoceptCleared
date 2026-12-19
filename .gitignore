@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+.venv/
+services/pdf-processor/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Environment Secrets (NEVER commit live keys)
+.env
+.env.local
+.env.*.local
+apps/api/.env
+apps/web/.env.local
+services/pdf-processor/.env
+
+# Build Outputs
+.next/
+apps/web/.next/
+apps/web/out/
+dist/
+apps/api/dist/
+packages/shared-types/dist/
+*.tsbuildinfo
+
+# Android / Capacitor Build Artifacts
+apps/web/android/app/build/
+apps/web/android/.gradle/
+apps/web/android/local.properties
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.log
+npm-debug.log*
+.github/modernize/

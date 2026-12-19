@@ -1,0 +1,110 @@
+import { Router } from 'express';
+import { supabaseAdmin } from '../../config/supabase';
+import { requireAuth } from '../../middleware/auth';
+import { sendSuccess } from '../../utils/response';
+import { Errors } from '../../utils/errors';
+import { buildPaginationMeta, parsePagination } from '../../utils/pagination';
+
+export const coursesRouter = Router();
+
+coursesRouter.get('/', async (req, res, next) => {
+  try {
+    const { page, limit, from, to } = parsePagination(req.query);
+    let query = supabaseAdmin
+      .from('courses')
+      .select('*, academic_programmes(name, class_level)', { count: 'exact' })
+      .eq('status', 'PUBLISHED');
+
+    if (req.query.programmeId) query = query.eq('programme_id', String(req.query.programmeId));
+    if (req.query.search) query = query.ilike('title', `%${String(req.query.search)}%`);
+
+    const { data, count, error } = await query.order('created_at', { ascending: false }).range(from, to);
+    if (error) return next(error);
+
+    const productIds = (data ?? []).map((c) => c.product_id).filter((id): id is string => Boolean(id));
+    let productMap = new Map<string, { id: string; price_inr: number; mrp_inr: number }>();
+    if (productIds.length > 0) {
+      const { data: prods } = await supabaseAdmin
+        .from('products')
+        .select('id, price_inr, mrp_inr')
+        .in('id', productIds);
+      productMap = new Map((prods ?? []).map((p) => [p.id, p]));
+    }
+
+    const enriched = (data ?? []).map((c) => ({
+      ...c,
+      products: c.product_id ? productMap.get(c.product_id) ?? null : null,
+    }));
+
+    return sendSuccess(res, enriched, undefined, 200, buildPaginationMeta(page, limit, count ?? 0));
+  } catch (err) {
+    return next(err);
+  }
+});
+
+coursesRouter.get('/:id', async (req, res, next) => {
+  try {
+    const { data: course, error } = await supabaseAdmin
+      .from('courses')
+      .select(
+        '*, academic_programmes(name, class_level), course_modules(id, title, description, display_order, lessons(id, title, duration_seconds, is_free_preview, display_order, status))'
+      )
+      .eq('id', req.params.id)
+      .single();
+
+    if (error || !course) return next(Errors.notFound('Course not found'));
+    let product = null;
+    if (course.product_id) {
+      const { data: prod } = await supabaseAdmin
+        .from('products')
+        .select('id, price_inr, mrp_inr')
+        .eq('id', course.product_id)
+        .maybeSingle();
+      product = prod ?? null;
+    }
+    return sendSuccess(res, { ...course, products: product });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+coursesRouter.post('/:id/enroll', requireAuth, async (req, res, next) => {
+  try {
+    const { data: course } = await supabaseAdmin
+      .from('courses')
+      .select('id, title, is_free, status, programme_id, academic_programmes(default_validity_days)')
+      .eq('id', req.params.id)
+      .eq('status', 'PUBLISHED')
+      .single();
+
+    if (!course) return next(Errors.notFound('Course not found'));
+    if (!course.is_free) {
+      return next(Errors.forbidden('Paid courses require verified UPI payment activation'));
+    }
+
+    const prog = Array.isArray(course.academic_programmes)
+      ? course.academic_programmes[0]
+      : (course.academic_programmes as { default_validity_days?: number } | null);
+    const days = prog?.default_validity_days ?? 365;
+    const expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
+
+    const { data: enrollment, error } = await supabaseAdmin
+      .from('enrollments')
+      .upsert(
+        {
+          user_id: req.user!.id,
+          course_id: course.id,
+          status: 'ACTIVE',
+          expires_at: expiresAt,
+        },
+        { onConflict: 'user_id,course_id' }
+      )
+      .select('*')
+      .single();
+
+    if (error) return next(error);
+    return sendSuccess(res, enrollment, 'Enrolled in free course', 201);
+  } catch (err) {
+    return next(err);
+  }
+});
