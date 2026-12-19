@@ -13,12 +13,34 @@ export const generalRateLimiter = rateLimit({
 
 export const authRateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 25,
+  max: 12,
   standardHeaders: true,
   legacyHeaders: false,
   message: {
     success: false,
     error: { code: 'RATE_LIMITED', message: 'Too many authentication attempts. Try again in 15 minutes.' },
+  },
+});
+
+export const registerRateLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: { code: 'RATE_LIMITED', message: 'Too many accounts created from this IP. Try again later.' },
+  },
+});
+
+export const refreshRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: { code: 'RATE_LIMITED', message: 'Too many token refresh requests. Try again shortly.' },
   },
 });
 

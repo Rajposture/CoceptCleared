@@ -1,14 +1,17 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
+// @ts-expect-error -- supertest ships without TypeScript declarations
 import request from 'supertest';
 import { createApp } from '../src/app';
-import { supabaseAdmin } from '../src/config/supabase';
+import { supabaseAdmin, supabasePublic } from '../src/config/supabase';
 import { decryptSecret, encryptSecret, hmacDeviceToken } from '../src/utils/crypto';
+import { resetAllLoginAttemptsForTests } from '../src/utils/loginGuard';
 
 describe('Security & Authorization Test Suite (Scenarios 1-6, 12, 14)', () => {
   const app = createApp();
 
   beforeEach(() => {
     vi.restoreAllMocks();
+    resetAllLoginAttemptsForTests();
   });
 
   it('Scenario 1: Student cannot access admin APIs (403 FORBIDDEN)', async () => {
@@ -170,5 +173,41 @@ describe('Security & Authorization Test Suite (Scenarios 1-6, 12, 14)', () => {
     expect(sealed.fingerprint).toHaveLength(64);
     const recovered = decryptSecret(sealed.ciphertextHex, sealed.ivHex, sealed.authTagHex);
     expect(recovered).toBe('Jee2027@Secure#Pdf');
+  });
+
+  it('Rejects weak signup passwords (422) and sets Cache-Control: no-store on auth responses', async () => {
+    const res = await request(app).post('/api/v1/auth/register').send({
+      email: 'weakpass@example.com',
+      password: 'password123',
+      fullName: 'Test Student',
+    });
+
+    expect(res.status).toBe(422);
+    expect(res.headers['cache-control']).toContain('no-store');
+  });
+
+  it('Locks account with 429 after 5 consecutive failed login attempts (brute-force protection)', async () => {
+    vi.spyOn(supabasePublic.auth, 'signInWithPassword').mockResolvedValue({
+      data: { user: null, session: null },
+      error: { message: 'Invalid login credentials' } as never,
+    } as never);
+    vi.spyOn(supabaseAdmin, 'from').mockReturnValue({
+      insert: async () => ({ error: null }),
+    } as never);
+
+    for (let i = 0; i < 4; i += 1) {
+      const attempt = await request(app).post('/api/v1/auth/login').send({
+        email: 'victim@example.com',
+        password: 'WrongPassword!1',
+      });
+      expect(attempt.status).toBe(401);
+    }
+
+    const fifth = await request(app).post('/api/v1/auth/login').send({
+      email: 'victim@example.com',
+      password: 'WrongPassword!1',
+    });
+    expect(fifth.status).toBe(429);
+    expect(fifth.headers['retry-after']).toBeTruthy();
   });
 });

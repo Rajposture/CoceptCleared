@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { supabaseAdmin, supabasePublic } from '../../config/supabase';
 import { validateBody } from '../../middleware/validate';
-import { authRateLimiter } from '../../middleware/rateLimit';
+import { authRateLimiter, refreshRateLimiter, registerRateLimiter } from '../../middleware/rateLimit';
 import { requireAuth } from '../../middleware/auth';
 import { DEVICE_COOKIE_NAME } from '../../middleware/device';
 import {
@@ -15,11 +15,19 @@ import { sendSuccess } from '../../utils/response';
 import { Errors } from '../../utils/errors';
 import { generateRandomDeviceToken, hmacDeviceToken, sha256Hex } from '../../utils/crypto';
 import { recordAuditLog, recordSecurityEvent } from '../../utils/audit';
+import { checkLoginLockout, clearLoginAttempts, recordFailedLoginAttempt } from '../../utils/loginGuard';
 import { env } from '../../config/env';
 
 export const authRouter = Router();
 
-authRouter.post('/register', authRateLimiter, validateBody(registerSchema), async (req, res, next) => {
+// Strictly prevent browsers/proxies from ever caching auth tokens or credentials
+authRouter.use((_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+  next();
+});
+
+authRouter.post('/register', registerRateLimiter, validateBody(registerSchema), async (req, res, next) => {
   try {
     const { email, password, fullName, phone, targetExam, targetYear, batchId } = req.body;
     let { data, error } = await supabasePublic.auth.signUp({
@@ -91,16 +99,39 @@ authRouter.post('/register', authRateLimiter, validateBody(registerSchema), asyn
 authRouter.post('/login', authRateLimiter, validateBody(loginSchema), async (req, res, next) => {
   try {
     const { email, password } = req.body;
+
+    // Per-account brute-force lockout protection
+    const lockout = checkLoginLockout(email);
+    if (lockout.locked) {
+      res.setHeader('Retry-After', String(lockout.retryAfterSeconds));
+      return next(
+        Errors.tooManyRequests(
+          `Account temporarily locked due to repeated failed attempts. Try again in ${Math.ceil(lockout.retryAfterSeconds / 60)} minute(s).`
+        )
+      );
+    }
+
     const { data, error } = await supabasePublic.auth.signInWithPassword({ email, password });
     if (error || !data.session || !data.user) {
+      const failStatus = recordFailedLoginAttempt(email);
       await recordSecurityEvent({
-        eventType: 'LOGIN_FAILED',
-        severity: 'LOW',
-        description: `Failed login attempt for ${email}`,
+        eventType: failStatus.newlyLocked ? 'BRUTE_FORCE_LOCKOUT' : 'LOGIN_FAILED',
+        severity: failStatus.newlyLocked ? 'HIGH' : 'LOW',
+        description: failStatus.newlyLocked
+          ? `Account locked after ${failStatus.failures} consecutive failed login attempts for ${email}`
+          : `Failed login attempt (${failStatus.failures}/5) for ${email}`,
         ipAddress: req.ip,
       });
+      if (failStatus.newlyLocked) {
+        res.setHeader('Retry-After', String(failStatus.retryAfterSeconds));
+        return next(
+          Errors.tooManyRequests('Too many failed login attempts. Account locked for 15 minutes.')
+        );
+      }
       return next(Errors.unauthorized('Invalid email or password'));
     }
+
+    clearLoginAttempts(email);
 
     let { data: profile, error: profileErr } = await supabaseAdmin
       .from('profiles')
@@ -145,6 +176,15 @@ authRouter.post('/login', authRateLimiter, validateBody(loginSchema), async (req
       profile.email_verified = true;
     }
 
+    await recordAuditLog({
+      actorId: profile.id,
+      actorRole: profile.role,
+      action: 'LOGIN_SUCCESS',
+      entityType: 'PROFILE',
+      entityId: profile.id,
+      ipAddress: req.ip,
+    });
+
     return sendSuccess(res, {
       accessToken: data.session.access_token,
       refreshToken: data.session.refresh_token,
@@ -156,7 +196,7 @@ authRouter.post('/login', authRateLimiter, validateBody(loginSchema), async (req
   }
 });
 
-authRouter.post('/refresh', async (req, res, next) => {
+authRouter.post('/refresh', refreshRateLimiter, async (req, res, next) => {
   try {
     const { refreshToken } = req.body as { refreshToken?: string };
     if (!refreshToken || typeof refreshToken !== 'string') {

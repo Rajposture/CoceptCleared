@@ -1,14 +1,17 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { UserPlus } from 'lucide-react';
+import { Check, Eye, EyeOff, ShieldCheck, UserPlus, X } from 'lucide-react';
 import { apiRequest, ApiClientError } from '@/lib/api';
+import { SpotlightCard } from '@/components/motion/SpotlightCard';
 
 export default function RegisterPage() {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [targetExam, setTargetExam] = useState<'JEE_MAIN' | 'JEE_ADVANCED' | 'JEE_MAIN_AND_ADVANCED'>(
     'JEE_MAIN_AND_ADVANCED'
   );
@@ -17,16 +20,40 @@ export default function RegisterPage() {
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
+  const checks = useMemo(
+    () => [
+      { label: 'At least 10 characters', ok: password.length >= 10 },
+      { label: 'Uppercase letter (A-Z)', ok: /[A-Z]/.test(password) },
+      { label: 'Lowercase letter (a-z)', ok: /[a-z]/.test(password) },
+      { label: 'Number (0-9)', ok: /[0-9]/.test(password) },
+      { label: 'Special character (!@#$...)', ok: /[^A-Za-z0-9]/.test(password) },
+    ],
+    [password]
+  );
+
+  const passedCount = checks.filter((c) => c.ok).length;
+  const passwordValid = passedCount === checks.length;
+  const passwordsMatch = confirmPassword.length > 0 && password === confirmPassword;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!passwordValid) {
+      setError('Please meet all password strength requirements before continuing.');
+      return;
+    }
+    if (!passwordsMatch) {
+      setError('Passwords do not match.');
+      return;
+    }
+
     setLoading(true);
     setError(null);
     try {
       const res = await apiRequest('/auth/register', {
         method: 'POST',
         body: {
-          fullName,
-          email,
+          fullName: fullName.trim(),
+          email: email.trim().toLowerCase(),
           password,
           targetExam,
           targetYear: Number(targetYear),
@@ -41,7 +68,7 @@ export default function RegisterPage() {
   };
 
   return (
-    <div className="mx-auto max-w-md rounded-3xl border border-baby-200/80 bg-white p-8 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+    <SpotlightCard className="mx-auto max-w-md rounded-3xl p-8">
       <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-baby-100 text-baby-600 dark:bg-baby-700/30 dark:text-baby-300">
         <UserPlus className="h-5 w-5" />
       </div>
@@ -74,6 +101,7 @@ export default function RegisterPage() {
               type="text"
               required
               minLength={2}
+              autoComplete="name"
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
               placeholder="Aarav Sharma"
@@ -85,6 +113,7 @@ export default function RegisterPage() {
             <input
               type="email"
               required
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="aarav@example.com"
@@ -92,16 +121,76 @@ export default function RegisterPage() {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">Password (min 8 chars)</label>
+            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">Strong Password</label>
+            <div className="relative mt-1">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                required
+                minLength={10}
+                maxLength={72}
+                autoComplete="new-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Min 10 chars, upper, lower, number, symbol"
+                className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-3.5 pr-10 text-sm dark:border-slate-700 dark:bg-slate-950"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((s) => !s)}
+                aria-label="Toggle password visibility"
+                className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600"
+              >
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+
+            {/* Password Strength Bar & Checklist */}
+            {password.length > 0 && (
+              <div className="mt-2.5 space-y-2">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                  <div
+                    className={`h-full rounded-full transition-all ${
+                      passedCount <= 2
+                        ? 'bg-red-500'
+                        : passedCount <= 4
+                          ? 'bg-amber-500'
+                          : 'bg-emerald-500'
+                    }`}
+                    style={{ width: `${(passedCount / checks.length) * 100}%` }}
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-1 text-[11px]">
+                  {checks.map((c) => (
+                    <span
+                      key={c.label}
+                      className={`inline-flex items-center gap-1 ${
+                        c.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'
+                      }`}
+                    >
+                      {c.ok ? <Check className="h-3 w-3" /> : <X className="h-3 w-3" />}
+                      {c.label}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">Confirm Password</label>
             <input
-              type="password"
+              type={showPassword ? 'text' : 'password'}
               required
-              minLength={8}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="new-password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
               className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
             />
+            {confirmPassword.length > 0 && !passwordsMatch && (
+              <p className="mt-1 text-[11px] text-red-500">Passwords do not match</p>
+            )}
           </div>
+
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">Target Exam</label>
@@ -127,15 +216,21 @@ export default function RegisterPage() {
               />
             </div>
           </div>
+
           <button
             type="submit"
-            disabled={loading}
-            className="w-full rounded-xl bg-baby-500 py-2.5 text-sm font-semibold text-white hover:bg-baby-600 disabled:opacity-60"
+            disabled={loading || !passwordValid || !passwordsMatch}
+            className="w-full rounded-xl bg-gradient-to-r from-baby-500 to-baby-600 py-2.5 text-sm font-semibold text-white shadow-sm hover:opacity-95 disabled:opacity-50"
           >
-            {loading ? 'Creating account...' : 'Create Account'}
+            {loading ? 'Creating account...' : 'Create Secure Account'}
           </button>
+
+          <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
+            Protected by brute-force lockout, RLS &amp; single-device binding
+          </div>
         </form>
       )}
-    </div>
+    </SpotlightCard>
   );
 }
