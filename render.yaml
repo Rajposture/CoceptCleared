@@ -29,7 +29,7 @@ services:
   - type: web
     name: conceptcleared-api
     runtime: node
-    buildCommand: npm install && npm run build:types && npm run build:api
+    buildCommand: npm install --include=dev && npm run build:types && npm run build:api
     startCommand: npm --workspace=apps/api run start
     healthCheckPath: /api/v1/health
     envVars:

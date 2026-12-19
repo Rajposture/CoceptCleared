@@ -3,7 +3,7 @@
   "appName": "ConceptCleared",
   "webDir": "out",
   "server": {
-    "url": "https://your-conceptcleared-app.vercel.app",
+    "url": "https://conceptcleared.vercel.app",
     "cleartext": false,
     "androidScheme": "https"
   },
