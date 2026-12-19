@@ -2,7 +2,7 @@
   "name": "jee-platform-monorepo",
   "version": "1.0.0",
   "private": true,
-  "description": "ConceptCleared \u2014 Production JEE Main & Advanced LMS, Notes & CBT Examination Platform",
+  "description": "ConceptCleared — Production JEE Main & Advanced LMS, Notes & CBT Examination Platform",
   "workspaces": [
     "packages/shared-types",
     "apps/api",
@@ -25,5 +25,8 @@
   "engines": {
     "node": ">=20.0.0",
     "npm": ">=10.0.0"
+  },
+  "dependencies": {
+    "framer-motion": "^15.0.3"
   }
 }

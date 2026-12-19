@@ -1,8 +1,12 @@
 'use client';
 
-import React from 'react';
+import React, { useId } from 'react';
 
 export function BrandLogo({ size = 36 }: { size?: number }) {
+  const uid = useId().replace(/:/g, '');
+  const mainGradId = `cc-grad-main-${uid}`;
+  const accentGradId = `cc-grad-accent-${uid}`;
+
   return (
     <svg
       width={size}
@@ -14,17 +18,17 @@ export function BrandLogo({ size = 36 }: { size?: number }) {
       className="shrink-0"
     >
       <defs>
-        <linearGradient id="cc-grad-main" x1="4" y1="4" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+        <linearGradient id={mainGradId} x1="4" y1="4" x2="36" y2="36" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stopColor="#38BDF8" />
           <stop offset="55%" stopColor="#0EA5E9" />
           <stop offset="100%" stopColor="#0369A1" />
         </linearGradient>
-        <linearGradient id="cc-grad-accent" x1="12" y1="10" x2="30" y2="30" gradientUnits="userSpaceOnUse">
+        <linearGradient id={accentGradId} x1="12" y1="10" x2="30" y2="30" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stopColor="#E0F2FE" />
           <stop offset="100%" stopColor="#7DD3FC" />
         </linearGradient>
       </defs>
-      <rect x="2" y="2" width="36" height="36" rx="10" fill="url(#cc-grad-main)" />
+      <rect x="2" y="2" width="36" height="36" rx="10" fill={`url(#${mainGradId})`} />
       <rect x="2.75" y="2.75" width="34.5" height="34.5" rx="9.25" stroke="white" strokeOpacity="0.22" strokeWidth="1.5" />
       {/* Outer precision C-arc */}
       <path
@@ -36,7 +40,7 @@ export function BrandLogo({ size = 36 }: { size?: number }) {
       {/* Inner prism C-arc */}
       <path
         d="M24.2 16.2C23.1 15.1 21.6 14.5 20 14.5C16.962 14.5 14.5 16.962 14.5 20C14.5 23.038 16.962 25.5 20 25.5C21.6 25.5 23.1 24.9 24.2 23.8"
-        stroke="url(#cc-grad-accent)"
+        stroke={`url(#${accentGradId})`}
         strokeWidth="2.4"
         strokeLinecap="round"
       />
