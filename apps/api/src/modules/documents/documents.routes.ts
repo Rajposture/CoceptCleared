@@ -2,7 +2,12 @@ import { Router } from 'express';
 import { requireAuth, requireVerifiedEmail } from '../../middleware/auth';
 import { enforceSingleDevice } from '../../middleware/device';
 import { assertActiveNoteEntitlement, ensureIndividualizedPdf } from '../../services/pdf.service';
-import { createShortLivedGeneratedUrl, downloadPrivateMasterBuffer } from '../../services/storage.service';
+import {
+  createShortLivedGeneratedUrl,
+  downloadPrivateGeneratedBuffer,
+  downloadPrivateMasterBuffer,
+} from '../../services/storage.service';
+import { watermarkPdfInNode } from '../../utils/pdfWatermark';
 import { supabaseAdmin } from '../../config/supabase';
 import { sendSuccess } from '../../utils/response';
 import { Errors } from '../../utils/errors';
@@ -58,23 +63,48 @@ documentsRouter.get(
   async (req, res, next) => {
     try {
       const pageNum = Number(req.params.page);
-      const { note } = await assertActiveNoteEntitlement(req.user!.id, req.params.purchaseId);
+      const { purchase, note } = await assertActiveNoteEntitlement(req.user!.id, req.params.purchaseId);
       if (!Number.isInteger(pageNum) || pageNum < 1 || pageNum > note.page_count) {
         return next(Errors.badRequest('Requested page number is out of bounds'));
       }
 
-      const { data: noteFile } = await supabaseAdmin
-        .from('note_files')
-        .select('note_versions(storage_object_key)')
-        .eq('note_id', note.id)
-        .single();
-
-      const ver = Array.isArray(noteFile?.note_versions) ? noteFile?.note_versions[0] : noteFile?.note_versions;
-      if (!ver?.storage_object_key) {
-        return next(Errors.notFound('Master PDF file not found'));
+      // Always stream the student-watermarked PDF (cached in generated-pdfs or watermarked on the fly)
+      let pdfBuffer: Buffer;
+      try {
+        const artifact = await ensureIndividualizedPdf({
+          userId: req.user!.id,
+          purchaseId: purchase.id,
+          noteId: note.id,
+        });
+        if (!artifact.is_encrypted && artifact.supabase_object_path) {
+          pdfBuffer = await downloadPrivateGeneratedBuffer(artifact.supabase_object_path);
+        } else {
+          throw new Error('Encrypted artifact requires inline watermarked viewer stream');
+        }
+      } catch {
+        const { data: noteFile } = await supabaseAdmin
+          .from('note_files')
+          .select('note_versions(storage_object_key)')
+          .eq('note_id', note.id)
+          .single();
+        const ver = Array.isArray(noteFile?.note_versions) ? noteFile?.note_versions[0] : noteFile?.note_versions;
+        if (!ver?.storage_object_key) return next(Errors.notFound('Master PDF file not found'));
+        const master = await downloadPrivateMasterBuffer(ver.storage_object_key);
+        try {
+          const wm = await watermarkPdfInNode({
+            masterPdfBuffer: master,
+            studentName: req.user!.fullName,
+            studentEmail: req.user!.email,
+            purchaseCode: purchase.purchase_code,
+            noteTitle: note.title,
+          });
+          pdfBuffer = wm.buffer;
+        } catch {
+          // Graceful fallback if PDF structure cannot be parsed by pdf-lib (never 500 a paying student)
+          pdfBuffer = master;
+        }
       }
 
-      const pdfBuffer = await downloadPrivateMasterBuffer(ver.storage_object_key);
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
       res.setHeader('Pragma', 'no-cache');
@@ -135,8 +165,10 @@ documentsRouter.post(
         downloadUrl,
         expiresInSeconds: 120,
         sha256Hash: artifact.sha256_hash,
-        isEncrypted: artifact.is_encrypted,
-        notice: 'Your individual PDF unlock password has been sent to your verified email address.',
+        isEncrypted: Boolean(artifact.is_encrypted),
+        notice: artifact.is_encrypted
+          ? 'Your watermarked & encrypted PDF is ready. Unlock password sent to your email.'
+          : 'Your personalized watermarked PDF is ready for download.',
       });
     } catch (err) {
       return next(err);

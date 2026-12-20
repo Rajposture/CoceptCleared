@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
-import { Download, KeyRound, Laptop, ShieldAlert } from 'lucide-react';
+import { Download, FileText, KeyRound, Laptop, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { apiRequest, ApiClientError, fetchProtectedBlobUrl, getStoredDeviceToken } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 
@@ -23,6 +23,8 @@ export default function ProtectedViewerPage() {
   const [meta, setMeta] = useState<DocumentAccessMeta | null>(null);
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
   const [downloadStatus, setDownloadStatus] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const [isEncryptedDownload, setIsEncryptedDownload] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -72,10 +74,11 @@ export default function ProtectedViewerPage() {
   };
 
   const handleDownloadWatermarked = async () => {
-    setDownloadStatus('Generating watermarked & AES-256 encrypted PDF...');
+    setDownloading(true);
+    setDownloadStatus('Preparing your personalized watermarked PDF...');
     setError(null);
     try {
-      const res = await apiRequest<{ downloadUrl: string; notice: string }>(
+      const res = await apiRequest<{ downloadUrl: string; isEncrypted?: boolean; notice: string }>(
         `/documents/${params.purchaseId}/download`,
         {
           method: 'POST',
@@ -83,11 +86,32 @@ export default function ProtectedViewerPage() {
           includeDeviceToken: true,
         }
       );
-      setDownloadStatus(res.data.notice);
-      window.open(res.data.downloadUrl, '_blank', 'noopener,noreferrer');
+      setIsEncryptedDownload(Boolean(res.data.isEncrypted));
+      setDownloadStatus(res.data.notice || 'Your watermarked PDF is downloading.');
+
+      const a = document.createElement('a');
+      a.href = res.data.downloadUrl;
+      a.download = `${(meta?.title || 'ConceptCleared_Notes').replace(/[^a-zA-Z0-9._-]+/g, '_')}.pdf`;
+      a.rel = 'noopener noreferrer';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
     } catch (err) {
-      setDownloadStatus(null);
-      setError(err instanceof ApiClientError ? err.message : 'Download failed');
+      // Fallback: if signed download URL fails for any reason, still allow saving the already-watermarked stream blob
+      if (pdfBlobUrl) {
+        const a = document.createElement('a');
+        a.href = pdfBlobUrl;
+        a.download = `${(meta?.title || 'ConceptCleared_Notes').replace(/[^a-zA-Z0-9._-]+/g, '_')}.pdf`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setDownloadStatus('Watermarked PDF downloaded directly.');
+      } else {
+        setDownloadStatus(null);
+        setError(err instanceof ApiClientError ? err.message : 'Download failed');
+      }
+    } finally {
+      setDownloading(false);
     }
   };
 
@@ -132,20 +156,23 @@ export default function ProtectedViewerPage() {
             <>
               <button
                 type="button"
+                disabled={downloading}
                 onClick={handleDownloadWatermarked}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-baby-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-baby-600"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-baby-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-baby-600 disabled:opacity-60"
               >
                 <Download className="h-4 w-4" />
-                Download Encrypted PDF
+                {downloading ? 'Preparing PDF...' : 'Download Watermarked PDF'}
               </button>
-              <button
-                type="button"
-                onClick={handleResendPassword}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-medium dark:border-slate-700"
-              >
-                <KeyRound className="h-4 w-4" />
-                Resend PDF Password
-              </button>
+              {isEncryptedDownload && (
+                <button
+                  type="button"
+                  onClick={handleResendPassword}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-medium dark:border-slate-700"
+                >
+                  <KeyRound className="h-4 w-4" />
+                  Resend PDF Password
+                </button>
+              )}
             </>
           )}
         </div>
@@ -186,18 +213,43 @@ export default function ProtectedViewerPage() {
               Licensed View: {meta.watermarkBanner}
             </div>
           )}
-          {/* Mobile / Android WebView direct fallback (WebView iframes do not include desktop PDF plugin) */}
-          <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 text-xs dark:border-slate-800 dark:bg-slate-900 md:hidden">
-            <span className="text-slate-600 dark:text-slate-300">On Android / Mobile? Open directly:</span>
-            <a
-              href={pdfBlobUrl}
-              download={`${(meta?.title || 'ConceptCleared_Document').replace(/[^a-zA-Z0-9._-]+/g, '_')}.pdf`}
-              className="shrink-0 rounded-xl bg-baby-500 px-3 py-1.5 font-semibold text-white"
-            >
-              Open / Save PDF
-            </a>
+          {/* Clean Mobile PDF Card (Android/iOS browsers don't embed PDF plugins in iframes) */}
+          <div className="flex flex-col items-center justify-center bg-white px-5 py-8 text-center dark:bg-slate-900 md:hidden">
+            <div className="flex h-16 w-16 flex-col items-center justify-center rounded-2xl bg-rose-50 text-rose-600 ring-1 ring-rose-200 dark:bg-rose-500/15 dark:text-rose-400 dark:ring-rose-500/30">
+              <FileText className="h-8 w-8" />
+              <span className="mt-0.5 text-[9px] font-extrabold tracking-wider">PDF</span>
+            </div>
+            <h2 className="mt-4 text-base font-bold text-slate-900 dark:text-white">
+              {meta?.title || 'Study Material PDF'}
+            </h2>
+            <p className="mt-1 flex items-center justify-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
+              Watermarked for your account • {meta?.pageCount ?? 1} page{(meta?.pageCount ?? 1) === 1 ? '' : 's'}
+            </p>
+            <div className="mt-5 flex w-full max-w-xs flex-col gap-2.5">
+              {meta && meta.accessMode !== 'VIEW_ONLY' && (
+                <button
+                  type="button"
+                  disabled={downloading}
+                  onClick={handleDownloadWatermarked}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-sky-600 px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-sky-500 disabled:opacity-60"
+                >
+                  <Download className="h-4 w-4" />
+                  {downloading ? 'Preparing PDF...' : 'Download Watermarked PDF'}
+                </button>
+              )}
+              <a
+                href={pdfBlobUrl}
+                download={`${(meta?.title || 'ConceptCleared_Document').replace(/[^a-zA-Z0-9._-]+/g, '_')}.pdf`}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-slate-100"
+              >
+                Open / Save Watermarked Copy
+              </a>
+            </div>
           </div>
-          <iframe src={pdfBlobUrl} title={meta?.title || 'Protected PDF'} className="h-[68dvh] w-full sm:h-[78vh]" />
+
+          {/* Desktop embedded PDF viewer */}
+          <iframe src={pdfBlobUrl} title={meta?.title || 'Protected PDF'} className="hidden h-[78vh] w-full md:block" />
         </div>
       ) : null}
     </div>

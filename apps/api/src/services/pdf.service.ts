@@ -4,7 +4,13 @@ import { Errors } from '../utils/errors';
 import { decryptSecret, encryptSecret, generatePdfUserPassword } from '../utils/crypto';
 import { sendPdfPasswordEmail } from './email.service';
 import { recordAuditLog } from '../utils/audit';
-import { runSmartStorageCleanup } from './storage.service';
+import {
+  downloadPrivateMasterBuffer,
+  runSmartStorageCleanup,
+  uploadPrivateGeneratedPdf,
+} from './storage.service';
+import { watermarkPdfInNode } from '../utils/pdfWatermark';
+import { logger } from '../middleware/requestLogger';
 
 export async function assertActiveNoteEntitlement(userId: string, purchaseId: string) {
   const { data: purchase, error: pErr } = await supabaseAdmin
@@ -158,61 +164,116 @@ export async function ensureIndividualizedPdf(params: {
     return existingArtifact;
   }
 
-  // Call Python FastAPI PDF Processor to watermark and AES-256 encrypt
   const destinationPath = `${params.userId}/${params.purchaseId}/v${versionRow.version_number}.pdf`;
-  const resp = await fetch(`${env.PDF_PROCESSOR_URL}/api/v1/pdf/personalize`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Internal-Secret': env.PDF_PROCESSOR_SECRET,
-    },
-    body: JSON.stringify({
-      storage_object_key: versionRow.storage_object_key,
-      supabase_destination_path: destinationPath,
-      student_name: user.full_name,
-      student_email: user.email,
-      purchase_id: purchase.purchase_code,
-      user_password: plainPdfPassword,
-      encrypt_pdf: true,
-      allow_printing: true,
-    }),
-  });
+  const expiresAt = new Date(Date.now() + env.GENERATED_PDF_TTL_HOURS * 60 * 60 * 1000).toISOString();
 
-  if (!resp.ok) {
-    const errText = await resp.text();
-    throw new Error(`PDF processor failed (${resp.status}): ${errText}`);
-  }
-
-  const processed = (await resp.json()) as {
+  let processed: {
     supabase_object_path: string;
     sha256_hash: string;
     page_count: number;
     file_size_bytes: number;
     watermark_text: string;
     is_encrypted: boolean;
-  };
+  } | null = null;
+  let generatedStorageObjId: string | null = null;
 
-  // Short TTL (default 6h) keeps Supabase Free 1 GB Storage nearly empty; regenerates on demand with same password
-  const expiresAt = new Date(Date.now() + env.GENERATED_PDF_TTL_HOURS * 60 * 60 * 1000).toISOString();
-  const { data: generatedStorageObj } = await supabaseAdmin
-    .from('storage_objects')
-    .upsert(
-      {
-        provider: 'SUPABASE_STORAGE',
-        bucket_name: env.SUPABASE_GENERATED_BUCKET,
-        object_key: processed.supabase_object_path,
-        mime_type: 'application/pdf',
-        file_size_bytes: processed.file_size_bytes,
-        sha256_hash: processed.sha256_hash,
-        is_private: true,
-        uploaded_by: params.userId,
-        retention_expires_at: expiresAt,
-        deleted_at: null,
-      },
-      { onConflict: 'provider,bucket_name,object_key' }
-    )
-    .select('id')
-    .single();
+  // 1. Attempt external Python PDF processor ONLY when explicitly configured for non-local production or reachable
+  const isLocalFallbackInProd =
+    env.NODE_ENV === 'production' && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(env.PDF_PROCESSOR_URL);
+
+  if (!isLocalFallbackInProd && env.PDF_PROCESSOR_URL) {
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 8000);
+      const resp = await fetch(`${env.PDF_PROCESSOR_URL}/api/v1/pdf/personalize`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Internal-Secret': env.PDF_PROCESSOR_SECRET,
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          storage_object_key: versionRow.storage_object_key,
+          supabase_destination_path: destinationPath,
+          student_name: user.full_name,
+          student_email: user.email,
+          purchase_id: purchase.purchase_code,
+          user_password: plainPdfPassword,
+          encrypt_pdf: true,
+          allow_printing: true,
+        }),
+      });
+      clearTimeout(timeout);
+
+      if (resp.ok) {
+        processed = (await resp.json()) as {
+          supabase_object_path: string;
+          sha256_hash: string;
+          page_count: number;
+          file_size_bytes: number;
+          watermark_text: string;
+          is_encrypted: boolean;
+        };
+      } else {
+        logger.warn({ status: resp.status }, 'External PDF processor returned non-200; using built-in Node watermarker');
+      }
+    } catch (err) {
+      logger.warn({ err }, 'External PDF processor unreachable; using built-in Node watermarker');
+    }
+  }
+
+  // 2. Built-in pure-Node.js pdf-lib watermarker (zero external service dependency, guaranteed watermark on every page)
+  if (!processed) {
+    const masterBuffer = await downloadPrivateMasterBuffer(versionRow.storage_object_key);
+    const wm = await watermarkPdfInNode({
+      masterPdfBuffer: masterBuffer,
+      studentName: user.full_name,
+      studentEmail: user.email,
+      purchaseCode: purchase.purchase_code,
+      noteTitle: note.title,
+    });
+
+    const uploaded = await uploadPrivateGeneratedPdf({
+      objectKey: destinationPath,
+      buffer: wm.buffer,
+      uploadedBy: params.userId,
+      retentionExpiresAt: expiresAt,
+    });
+    generatedStorageObjId = uploaded.storageObjectId;
+
+    processed = {
+      supabase_object_path: destinationPath,
+      sha256_hash: wm.sha256Hash,
+      page_count: wm.pageCount,
+      file_size_bytes: wm.fileSizeBytes,
+      watermark_text: wm.watermarkText,
+      is_encrypted: false,
+    };
+  }
+
+  // Persist storage_objects row if generated via external Python service
+  if (!generatedStorageObjId) {
+    const { data: generatedStorageObj } = await supabaseAdmin
+      .from('storage_objects')
+      .upsert(
+        {
+          provider: 'SUPABASE_STORAGE',
+          bucket_name: env.SUPABASE_GENERATED_BUCKET,
+          object_key: processed.supabase_object_path,
+          mime_type: 'application/pdf',
+          file_size_bytes: processed.file_size_bytes,
+          sha256_hash: processed.sha256_hash,
+          is_private: true,
+          uploaded_by: params.userId,
+          retention_expires_at: expiresAt,
+          deleted_at: null,
+        },
+        { onConflict: 'provider,bucket_name,object_key' }
+      )
+      .select('id')
+      .single();
+    generatedStorageObjId = generatedStorageObj?.id ?? null;
+  }
 
   const { data: artifact, error: artErr } = await supabaseAdmin
     .from('generated_files')
@@ -222,7 +283,7 @@ export async function ensureIndividualizedPdf(params: {
         note_id: params.noteId,
         note_version_id: versionRow.id,
         user_id: params.userId,
-        storage_object_id: generatedStorageObj?.id ?? null,
+        storage_object_id: generatedStorageObjId,
         supabase_object_path: processed.supabase_object_path,
         sha256_hash: processed.sha256_hash,
         watermark_text: processed.watermark_text,
@@ -239,19 +300,25 @@ export async function ensureIndividualizedPdf(params: {
     throw new Error(`Failed to record generated artifact: ${artErr?.message}`);
   }
 
-  await sendPdfPasswordEmail({
-    userId: user.id,
-    to: user.email,
-    studentName: user.full_name,
-    noteTitle: note.title,
-    purchaseCode: purchase.purchase_code,
-    pdfPassword: plainPdfPassword,
-  });
-
-  await supabaseAdmin
-    .from('access_credentials')
-    .update({ delivered_at: new Date().toISOString() })
-    .eq('id', cred.id);
+  // Only send unlock password email when AES-256 password encryption was applied; never fail download on SMTP issues
+  if (processed.is_encrypted) {
+    try {
+      await sendPdfPasswordEmail({
+        userId: user.id,
+        to: user.email,
+        studentName: user.full_name,
+        noteTitle: note.title,
+        purchaseCode: purchase.purchase_code,
+        pdfPassword: plainPdfPassword,
+      });
+      await supabaseAdmin
+        .from('access_credentials')
+        .update({ delivered_at: new Date().toISOString() })
+        .eq('id', cred.id);
+    } catch (emailErr) {
+      logger.warn({ emailErr }, 'PDF password email failed to dispatch');
+    }
+  }
 
   await recordAuditLog({
     actorId: params.userId,

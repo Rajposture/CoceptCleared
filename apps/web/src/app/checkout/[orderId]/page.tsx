@@ -106,17 +106,33 @@ export default function CheckoutVerificationPage() {
     setSubmitting(true);
     setError(null);
     try {
-      await apiRequest(`/payments/orders/${order.orderId}/submit`, {
-        method: 'POST',
-        auth: true,
-        body: {
-          utrNumber: utrNumber.trim(),
-          ...(payerVpa.trim() ? { payerVpa: payerVpa.trim() } : {}),
-        },
-      });
-      await fetchOrder();
+      const res = await apiRequest<{ status?: string; purchaseId?: string | null }>(
+        `/payments/orders/${order.orderId}/submit`,
+        {
+          method: 'POST',
+          auth: true,
+          body: {
+            utrNumber: utrNumber.trim(),
+            ...(payerVpa.trim() ? { payerVpa: payerVpa.trim() } : {}),
+          },
+        }
+      );
+      invalidateCache('auth:');
+      if (res.data?.status === 'APPROVED') {
+        setOrder((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: 'APPROVED',
+                purchaseId: res.data.purchaseId ?? prev.purchaseId ?? null,
+              }
+            : prev
+        );
+      } else {
+        await fetchOrder();
+      }
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Failed to submit UTR');
+      setError(err instanceof ApiClientError ? err.message : 'Failed to verify UTR');
     } finally {
       setSubmitting(false);
     }
@@ -202,22 +218,22 @@ export default function CheckoutVerificationPage() {
             <div className="space-y-4">
               {upiLaunched && (
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-800 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-300">
-                  <strong>Paid in your UPI app?</strong> Copy the 12-digit UTR / UPI Transaction ID from your payment
-                  receipt below and tap <strong>Verify &amp; Submit Payment</strong> so the admin unlocks your PDF
-                  instantly.
+                  <strong>Paid in your UPI app?</strong> Enter your 12-digit UTR / UPI Transaction ID from your payment
+                  receipt below and tap <strong>Confirm Payment &amp; Unlock Instantly</strong> — your watermarked PDF
+                  unlocks right away.
                 </div>
               )}
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-base font-bold sm:text-lg">Step 2: Enter UTR to Unlock</h2>
+                <h2 className="text-base font-bold sm:text-lg">Step 2: Enter UTR to Unlock Instantly</h2>
                 <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
                   <Clock className="h-3.5 w-3.5" />
                   {mins}:{secs}
                 </span>
               </div>
               <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                1. Scan the QR code or tap <strong>Pay via UPI App</strong> to pay exactly{' '}
+                1. Scan the QR code or tap <strong>Pay via UPI App</strong> to pay{' '}
                 <strong className="text-slate-800 dark:text-slate-200">₹{order.amountInr}</strong>.<br />
-                2. Enter your 12-digit UTR / Reference ID below so your PDF unlocks immediately once verified.
+                2. Paste your 12-digit UTR / Reference ID below for <strong>instant PDF unlock</strong> (no wait).
               </p>
 
               <div>
@@ -228,7 +244,7 @@ export default function CheckoutVerificationPage() {
                   ref={utrInputRef}
                   type="text"
                   required
-                  minLength={6}
+                  minLength={8}
                   value={utrNumber}
                   onChange={(e) => setUtrNumber(e.target.value)}
                   placeholder="e.g. 432198765432"
@@ -256,11 +272,11 @@ export default function CheckoutVerificationPage() {
                 disabled={submitting}
                 className="w-full rounded-xl bg-emerald-600 py-3 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-60"
               >
-                {submitting ? 'Submitting UTR...' : 'Verify & Submit Payment'}
+                {submitting ? 'Unlocking Access...' : 'Confirm Payment & Unlock Instantly'}
               </button>
               <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
                 <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
-                Secured by ConceptCleared Server Reconciliation
+                Instant activation • Personalized watermarked PDF ready immediately
               </div>
             </div>
           </form>
@@ -288,9 +304,9 @@ export default function CheckoutVerificationPage() {
 
           <p className="mx-auto mt-2 max-w-md text-sm text-slate-500 dark:text-slate-400">
             {order.status === 'APPROVED'
-              ? 'Your purchase entitlement is now active. You can access your content immediately from your dashboard.'
+              ? 'Your purchase is active! Tap below to view and download your personalized watermarked PDF immediately.'
               : order.status === 'UNDER_REVIEW'
-                ? 'Your UTR has been received. This page refreshes automatically every 5 seconds once the admin approves it.'
+                ? 'Finalizing your payment verification. This page refreshes automatically every 5 seconds.'
                 : 'Please create a new payment order or contact support if your amount was debited.'}
           </p>
 

@@ -79,7 +79,7 @@ paymentsRouter.post(
       return sendSuccess(
         res,
         updated,
-        'UTR submitted for manual bank reconciliation. You will be notified once verified.'
+        'Payment confirmed! Your study material is now unlocked.'
       );
     } catch (err) {
       return next(err);

@@ -105,6 +105,29 @@ export async function uploadPrivateMasterPdf(params: {
   return { storageObjectId, sha256Hash };
 }
 
+export async function uploadPrivateGeneratedPdf(params: {
+  objectKey: string;
+  buffer: Buffer;
+  uploadedBy: string;
+  retentionExpiresAt: string;
+}): Promise<{ storageObjectId: string; sha256Hash: string }> {
+  const { sha256Hash } = assertValidPdfBuffer(params.buffer);
+  const { storageObjectId } = await uploadToPrivateBucket({
+    bucket: env.SUPABASE_GENERATED_BUCKET,
+    objectKey: params.objectKey,
+    buffer: params.buffer,
+    mimeType: 'application/pdf',
+    sha256Hash,
+    uploadedBy: params.uploadedBy,
+    retentionExpiresAt: params.retentionExpiresAt,
+  });
+  return { storageObjectId, sha256Hash };
+}
+
+export async function downloadPrivateGeneratedBuffer(objectKey: string): Promise<Buffer> {
+  return downloadFromPrivateBucket(env.SUPABASE_GENERATED_BUCKET, objectKey);
+}
+
 export async function downloadPrivateMasterBuffer(objectKey: string): Promise<Buffer> {
   return downloadFromPrivateBucket(env.SUPABASE_MASTERS_BUCKET, objectKey);
 }

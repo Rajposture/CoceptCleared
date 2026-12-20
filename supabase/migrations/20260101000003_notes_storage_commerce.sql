@@ -16,12 +16,12 @@ CREATE TABLE public.storage_objects (
   UNIQUE(provider, bucket_name, object_key)
 );
 
-CREATE INDEX idx_storage_objects_retention ON public.storage_objects(retention_expires_at) WHERE deleted_at IS NULL;
+CREATE INDEX idx_storage_objects_retention ON public.storage_objects(retention_expires_at, deleted_at);
 
 CREATE TABLE public.notes (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   product_id UUID NULL,
-  programme_id UUID NOT NULL REFERENCES public.academic_programmes(id) ON DELETE RESTRICT,
+  programme_id UUID NOT NULL,
   subject_id UUID NOT NULL REFERENCES public.subjects(id) ON DELETE RESTRICT,
   chapter_id UUID REFERENCES public.chapters(id) ON DELETE SET NULL,
   topic_id UUID REFERENCES public.topics(id) ON DELETE SET NULL,
