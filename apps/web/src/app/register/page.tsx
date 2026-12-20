@@ -1,12 +1,17 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { Check, Eye, EyeOff, ShieldCheck, UserPlus, X } from 'lucide-react';
 import { apiRequest, ApiClientError } from '@/lib/api';
+import { useAuth } from '@/lib/auth-context';
 import { SpotlightCard } from '@/components/motion/SpotlightCard';
+import { GoogleSignInButton } from '@/components/auth/GoogleSignInButton';
 
 export default function RegisterPage() {
+  const router = useRouter();
+  const { loginWithGoogle } = useAuth();
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -17,8 +22,14 @@ export default function RegisterPage() {
   >('MHT_CET_PCM');
   const [targetYear, setTargetYear] = useState('2027');
   const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [mounted, setMounted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   const checks = useMemo(
     () => [
@@ -67,6 +78,22 @@ export default function RegisterPage() {
     }
   };
 
+  const handleGoogleSignUp = async () => {
+    setGoogleLoading(true);
+    setError(null);
+    try {
+      const prof = await loginWithGoogle({
+        targetExam,
+        targetYear: Number(targetYear),
+      });
+      router.push(prof.role === 'ADMIN' ? '/admin' : '/dashboard');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Google Sign-Up failed');
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
+
   return (
     <SpotlightCard className="mx-auto max-w-md rounded-3xl p-5 sm:p-8">
       <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-baby-100 text-baby-600 dark:bg-baby-700/30 dark:text-baby-300">
@@ -94,7 +121,24 @@ export default function RegisterPage() {
           </Link>
         </div>
       ) : (
-        <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+        <>
+          <div className="mt-5">
+            <GoogleSignInButton
+              label="Sign up with Google"
+              loading={googleLoading}
+              disabled={loading}
+              onClick={handleGoogleSignUp}
+            />
+          </div>
+
+          <div className="my-5 flex items-center gap-3 text-[11px] font-medium uppercase tracking-wider text-slate-400">
+            <span className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
+            <span>or create with email</span>
+            <span className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
+          </div>
+
+          {mounted ? (
+            <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">Full Name</label>
             <input
@@ -232,6 +276,14 @@ export default function RegisterPage() {
             Protected by brute-force lockout, RLS &amp; single-device binding
           </div>
         </form>
+          ) : (
+            <div className="space-y-4" aria-hidden="true">
+              <div className="h-14 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800/60" />
+              <div className="h-14 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800/60" />
+              <div className="h-14 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800/60" />
+            </div>
+          )}
+        </>
       )}
     </SpotlightCard>
   );

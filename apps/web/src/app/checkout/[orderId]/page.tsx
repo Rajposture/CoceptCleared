@@ -244,10 +244,11 @@ export default function CheckoutVerificationPage() {
                   ref={utrInputRef}
                   type="text"
                   required
-                  minLength={8}
+                  minLength={12}
+                  maxLength={30}
                   value={utrNumber}
                   onChange={(e) => setUtrNumber(e.target.value)}
-                  placeholder="e.g. 432198765432"
+                  placeholder="e.g. 435512987654"
                   className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
                 />
               </div>

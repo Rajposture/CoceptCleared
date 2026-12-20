@@ -2,9 +2,11 @@ import crypto from 'crypto';
 import { supabaseAdmin } from '../config/supabase';
 import { Errors } from '../utils/errors';
 import { buildUpiPaymentUri } from '../utils/upi';
-import { recordAuditLog } from '../utils/audit';
+import { recordAuditLog, recordSecurityEvent } from '../utils/audit';
+import { escapeHtml, validateUpiUtr } from '../utils/sanitize';
 import { createInAppNotification } from './notification.service';
 import { sendTransactionalEmail } from './email.service';
+import { deleteSupabaseGeneratedFile } from './storage.service';
 
 export async function getMerchantUpiConfig(): Promise<{ upiId: string; merchantName: string }> {
   const { data } = await supabaseAdmin
@@ -118,7 +120,11 @@ export async function submitOrderUtr(params: {
   utrNumber: string;
   payerVpa?: string;
 }) {
-  const normalizedUtr = params.utrNumber.trim().toUpperCase();
+  const utrCheck = validateUpiUtr(params.utrNumber);
+  if (!utrCheck.valid) {
+    throw Errors.badRequest(utrCheck.reason || 'Invalid UPI UTR reference number');
+  }
+  const normalizedUtr = utrCheck.normalized;
 
   const { data: order } = await supabaseAdmin
     .from('payment_orders')
@@ -150,7 +156,50 @@ export async function submitOrderUtr(params: {
     .maybeSingle();
 
   if (duplicate) {
+    await recordSecurityEvent({
+      userId: params.userId,
+      eventType: 'DUPLICATE_UTR_ATTEMPT',
+      severity: 'HIGH',
+      description: `Student attempted to reuse already-claimed UTR ${normalizedUtr} on order ${order.order_number}.`,
+    });
     throw Errors.conflict('This UTR / transaction reference has already been submitted for another order.');
+  }
+
+  // Anti-fraud repeat-offender protection: if user has >= 2 previously rejected/revoked orders, hold for manual admin review
+  const { count: priorRejectedCount } = await supabaseAdmin
+    .from('payment_orders')
+    .select('id', { count: 'exact', head: true })
+    .eq('user_id', params.userId)
+    .eq('status', 'REJECTED');
+
+  if ((priorRejectedCount ?? 0) >= 2) {
+    const nowIso = new Date().toISOString();
+    const { data: heldOrder } = await supabaseAdmin
+      .from('payment_orders')
+      .update({
+        utr_number: normalizedUtr,
+        payer_vpa: params.payerVpa || null,
+        status: 'UNDER_REVIEW',
+        submitted_at: nowIso,
+      })
+      .eq('id', order.id)
+      .select('*')
+      .single();
+
+    await recordSecurityEvent({
+      userId: params.userId,
+      eventType: 'REPEAT_PAYMENT_FRAUD_REVIEW',
+      severity: 'HIGH',
+      description: `Held order ${order.order_number} (UTR ${normalizedUtr}) for manual admin check due to ${priorRejectedCount} prior rejected orders.`,
+    });
+
+    return {
+      ...(heldOrder ?? order),
+      purchaseId: null,
+      purchaseCode: null,
+      entitlementId: null,
+      expiresAt: null,
+    };
   }
 
   const { data: product, error: prodErr } = await supabaseAdmin
@@ -389,7 +438,7 @@ export async function adminApprovePaymentOrder(params: {
       to: student.email,
       templateName: 'PAYMENT_APPROVED',
       subject: `Payment Verified — Order ${order.order_number}`,
-      html: `<p>Hi ${student.full_name},</p><p>Your manual UPI payment for order <strong>${order.order_number}</strong> (INR ${order.final_amount_inr}) has been verified and your study entitlement is now active.</p>`,
+      html: `<p>Hi ${escapeHtml(student.full_name)},</p><p>Your manual UPI payment for order <strong>${escapeHtml(order.order_number)}</strong> (INR ${order.final_amount_inr}) has been verified and your study entitlement is now active.</p>`,
     });
   }
 
@@ -410,18 +459,73 @@ export async function adminRejectPaymentOrder(params: {
   if (!order) {
     throw Errors.notFound('Payment order not found');
   }
-  if (order.status !== 'UNDER_REVIEW' && order.status !== 'PENDING_PAYMENT') {
-    throw Errors.badRequest(`Cannot reject order in status ${order.status}`);
+  if (order.status !== 'UNDER_REVIEW' && order.status !== 'PENDING_PAYMENT' && order.status !== 'APPROVED') {
+    throw Errors.badRequest(`Cannot reject or revoke order in status ${order.status}`);
   }
+
+  const wasApproved = order.status === 'APPROVED';
+  const nowIso = new Date().toISOString();
 
   await supabaseAdmin
     .from('payment_orders')
     .update({
       status: 'REJECTED',
       rejection_reason: params.rejectionReason,
-      verified_at: new Date().toISOString(),
+      verified_at: nowIso,
     })
     .eq('id', order.id);
+
+  // If this order was already instant-unlocked (APPROVED), immediately revoke entitlements, enrollments, and purge generated PDFs
+  if (wasApproved) {
+    const { data: purchase } = await supabaseAdmin
+      .from('purchases')
+      .select('id')
+      .eq('payment_order_id', order.id)
+      .maybeSingle();
+
+    if (purchase) {
+      const { data: revokedEnts } = await supabaseAdmin
+        .from('entitlements')
+        .update({
+          status: 'REVOKED',
+          revoked_by: params.adminId,
+          revoked_reason: params.rejectionReason,
+        })
+        .eq('purchase_id', purchase.id)
+        .select('id');
+
+      const entIds = (revokedEnts ?? []).map((e) => e.id);
+      if (entIds.length > 0) {
+        await supabaseAdmin
+          .from('enrollments')
+          .update({ status: 'REVOKED' })
+          .in('entitlement_id', entIds);
+      }
+
+      // Immediately purge any cached watermarked PDF copies for this revoked purchase
+      const { data: genFiles } = await supabaseAdmin
+        .from('generated_files')
+        .select('id, supabase_object_path')
+        .eq('purchase_id', purchase.id)
+        .is('purged_at', null);
+
+      for (const file of genFiles ?? []) {
+        try {
+          await deleteSupabaseGeneratedFile(file.supabase_object_path);
+          await supabaseAdmin.from('generated_files').update({ purged_at: nowIso }).eq('id', file.id);
+        } catch {
+          // Continue purging remaining artifacts
+        }
+      }
+    }
+
+    await recordSecurityEvent({
+      userId: order.user_id,
+      eventType: 'PAYMENT_FRAUD_REVOKED',
+      severity: 'HIGH',
+      description: `Admin revoked instant-unlocked order ${order.order_number} (UTR: ${order.utr_number || 'N/A'}): ${params.rejectionReason}`,
+    });
+  }
 
   await supabaseAdmin.from('payment_verifications').insert({
     payment_order_id: order.id,
@@ -435,17 +539,17 @@ export async function adminRejectPaymentOrder(params: {
   await recordAuditLog({
     actorId: params.adminId,
     actorRole: 'ADMIN',
-    action: 'PAYMENT_REJECTED',
+    action: wasApproved ? 'PAYMENT_REVOKED_AFTER_APPROVAL' : 'PAYMENT_REJECTED',
     entityType: 'PAYMENT_ORDER',
     entityId: order.id,
-    metadata: { orderNumber: order.order_number, reason: params.rejectionReason },
+    metadata: { orderNumber: order.order_number, utrNumber: order.utr_number, reason: params.rejectionReason },
   });
 
   await createInAppNotification({
     userId: order.user_id,
     category: 'PAYMENT',
-    title: 'Payment Verification Rejected',
-    message: `Order ${order.order_number} was rejected: ${params.rejectionReason}`,
+    title: wasApproved ? 'Access Revoked — Payment Not Verified' : 'Payment Verification Rejected',
+    message: `Order ${order.order_number} was ${wasApproved ? 'revoked' : 'rejected'}: ${params.rejectionReason}`,
     actionUrl: '/dashboard',
   });
 }

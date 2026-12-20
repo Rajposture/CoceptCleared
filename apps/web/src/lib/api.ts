@@ -93,7 +93,7 @@ async function refreshAccessTokenSilently(): Promise<string | null> {
   return activeRefreshPromise;
 }
 
-async function getValidAccessToken(): Promise<string | null> {
+export async function getValidAccessToken(): Promise<string | null> {
   const token = getStoredAccessToken();
   if (!token) return null;
 

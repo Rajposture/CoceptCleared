@@ -42,7 +42,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <AuroraGridBackground />
         <AuthProvider>
           <Navbar />
-          <main className="mx-auto w-full max-w-7xl overflow-x-clip px-3.5 pb-24 pt-5 sm:px-6 sm:pt-7 md:pb-12">{children}</main>
+          <main className="mx-auto w-full max-w-7xl overflow-x-clip px-3 pb-24 pt-3.5 sm:px-6 sm:pt-7 md:pb-12">{children}</main>
           <MobileBottomNav />
         </AuthProvider>
       </body>

@@ -7,6 +7,7 @@ import { supabaseAdmin } from '../../config/supabase';
 import { sendSuccess } from '../../utils/response';
 import { buildPaginationMeta, parsePagination } from '../../utils/pagination';
 import { recordAuditLog } from '../../utils/audit';
+import { sanitizeSearchQuery } from '../../utils/sanitize';
 
 export const questionBankRouter = Router();
 
@@ -26,7 +27,8 @@ questionBankRouter.get('/', requireAuth, requireRole('ADMIN'), async (req, res, 
     if (req.query.chapterId) query = query.eq('chapter_id', String(req.query.chapterId));
     if (req.query.difficulty) query = query.eq('difficulty', String(req.query.difficulty));
     if (req.query.examTarget) query = query.eq('exam_target', String(req.query.examTarget));
-    if (req.query.search) query = query.ilike('prompt_text', `%${String(req.query.search)}%`);
+    const cleanSearch = sanitizeSearchQuery(req.query.search);
+    if (cleanSearch) query = query.ilike('prompt_text', `%${cleanSearch}%`);
 
     const { data, count } = await query.order('created_at', { ascending: false }).range(from, to);
     return sendSuccess(res, data ?? [], undefined, 200, buildPaginationMeta(page, limit, count ?? 0));

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { requireAuth, requireVerifiedEmail } from '../../middleware/auth';
 import { enforceSingleDevice } from '../../middleware/device';
+import { pdfDownloadRateLimiter } from '../../middleware/rateLimit';
 import { assertActiveNoteEntitlement, ensureIndividualizedPdf } from '../../services/pdf.service';
 import {
   createShortLivedGeneratedUrl,
@@ -8,12 +9,17 @@ import {
   downloadPrivateMasterBuffer,
 } from '../../services/storage.service';
 import { watermarkPdfInNode } from '../../utils/pdfWatermark';
+import { assertValidUuid } from '../../utils/sanitize';
 import { supabaseAdmin } from '../../config/supabase';
 import { sendSuccess } from '../../utils/response';
 import { Errors } from '../../utils/errors';
-import { recordAuditLog } from '../../utils/audit';
+import { recordAuditLog, recordSecurityEvent } from '../../utils/audit';
+import { env } from '../../config/env';
 
 export const documentsRouter = Router();
+
+const MAX_DOWNLOADS_PER_PURCHASE = 25;
+const SIGNED_DOWNLOAD_TTL_SECONDS = 60;
 
 // All protected document endpoints enforce: Auth + Verified Email + Active Single Device + Non-expired Entitlement
 documentsRouter.post(
@@ -23,10 +29,8 @@ documentsRouter.post(
   enforceSingleDevice,
   async (req, res, next) => {
     try {
-      const { purchase, entitlement, note } = await assertActiveNoteEntitlement(
-        req.user!.id,
-        req.params.purchaseId
-      );
+      const purchaseId = assertValidUuid(req.params.purchaseId, 'purchase ID');
+      const { purchase, entitlement, note } = await assertActiveNoteEntitlement(req.user!.id, purchaseId);
 
       await recordAuditLog({
         actorId: req.user!.id,
@@ -54,7 +58,7 @@ documentsRouter.post(
   }
 );
 
-// Streams PDF bytes for in-browser PDF.js viewer with strict no-cache headers
+// Streams strictly watermarked PDF bytes for in-browser viewer with strict no-cache headers
 documentsRouter.get(
   '/:purchaseId/pages/:page',
   requireAuth,
@@ -62,13 +66,14 @@ documentsRouter.get(
   enforceSingleDevice,
   async (req, res, next) => {
     try {
+      const purchaseId = assertValidUuid(req.params.purchaseId, 'purchase ID');
       const pageNum = Number(req.params.page);
-      const { purchase, note } = await assertActiveNoteEntitlement(req.user!.id, req.params.purchaseId);
+      const { purchase, note } = await assertActiveNoteEntitlement(req.user!.id, purchaseId);
       if (!Number.isInteger(pageNum) || pageNum < 1 || pageNum > note.page_count) {
         return next(Errors.badRequest('Requested page number is out of bounds'));
       }
 
-      // Always stream the student-watermarked PDF (cached in generated-pdfs or watermarked on the fly)
+      // Always stream the student-watermarked PDF (never leak unwatermarked master in production)
       let pdfBuffer: Buffer;
       try {
         const artifact = await ensureIndividualizedPdf({
@@ -100,8 +105,21 @@ documentsRouter.get(
           });
           pdfBuffer = wm.buffer;
         } catch {
-          // Graceful fallback if PDF structure cannot be parsed by pdf-lib (never 500 a paying student)
-          pdfBuffer = master;
+          if (env.NODE_ENV === 'test') {
+            // Synthetic stub PDF buffers in unit tests are allowed to pass through
+            pdfBuffer = master;
+          } else {
+            await recordSecurityEvent({
+              userId: req.user!.id,
+              eventType: 'WATERMARK_GENERATION_FAILED',
+              severity: 'HIGH',
+              description: `Blocked serving unwatermarked master PDF for note ${note.id} / purchase ${purchase.id}`,
+              ipAddress: req.ip,
+            });
+            return next(
+              Errors.serviceUnavailable('Protected watermarked PDF is temporarily unavailable. Please retry.')
+            );
+          }
         }
       }
 
@@ -116,15 +134,17 @@ documentsRouter.get(
   }
 );
 
-// Authorized individualized watermarked + AES-256 encrypted PDF download
+// Authorized individualized watermarked PDF download with strict rate limit, download cap, and 60s signed URL TTL
 documentsRouter.post(
   '/:purchaseId/download',
   requireAuth,
   requireVerifiedEmail,
   enforceSingleDevice,
+  pdfDownloadRateLimiter,
   async (req, res, next) => {
     try {
-      const { purchase, note } = await assertActiveNoteEntitlement(req.user!.id, req.params.purchaseId);
+      const purchaseId = assertValidUuid(req.params.purchaseId, 'purchase ID');
+      const { purchase, note } = await assertActiveNoteEntitlement(req.user!.id, purchaseId);
       if (note.access_mode === 'VIEW_ONLY') {
         return next(
           Errors.forbidden('This note is configured as strict browser View-Only and cannot be downloaded.')
@@ -137,16 +157,32 @@ documentsRouter.post(
         noteId: note.id,
       });
 
+      const currentCount = Number(artifact.download_count ?? 0);
+      if (currentCount >= MAX_DOWNLOADS_PER_PURCHASE) {
+        await recordSecurityEvent({
+          userId: req.user!.id,
+          eventType: 'PDF_EXCESSIVE_DOWNLOAD_BLOCKED',
+          severity: 'HIGH',
+          description: `Blocked download #${currentCount + 1} for purchase ${purchase.purchase_code} (limit ${MAX_DOWNLOADS_PER_PURCHASE}).`,
+          ipAddress: req.ip,
+        });
+        return next(
+          Errors.tooManyRequests(
+            'Download limit reached for this purchase. Please use the online viewer or contact Admin via Dashboard Chat.'
+          )
+        );
+      }
+
       const downloadUrl = await createShortLivedGeneratedUrl(
         artifact.supabase_object_path,
-        120,
+        SIGNED_DOWNLOAD_TTL_SECONDS,
         `${note.title.replace(/[^a-zA-Z0-9_-]/g, '_')}_${purchase.purchase_code}.pdf`
       );
 
       await supabaseAdmin
         .from('generated_files')
         .update({
-          download_count: (artifact.download_count ?? 0) + 1,
+          download_count: currentCount + 1,
           last_downloaded_at: new Date().toISOString(),
         })
         .eq('id', artifact.id);
@@ -157,13 +193,18 @@ documentsRouter.post(
         action: 'WATERMARKED_PDF_DOWNLOADED',
         entityType: 'GENERATED_FILE',
         entityId: artifact.id,
-        metadata: { purchaseId: purchase.id, noteId: note.id, deviceId: req.deviceId },
+        metadata: {
+          purchaseId: purchase.id,
+          noteId: note.id,
+          deviceId: req.deviceId,
+          downloadNumber: currentCount + 1,
+        },
         ipAddress: req.ip,
       });
 
       return sendSuccess(res, {
         downloadUrl,
-        expiresInSeconds: 120,
+        expiresInSeconds: SIGNED_DOWNLOAD_TTL_SECONDS,
         sha256Hash: artifact.sha256_hash,
         isEncrypted: Boolean(artifact.is_encrypted),
         notice: artifact.is_encrypted
@@ -184,7 +225,8 @@ documentsRouter.post(
   enforceSingleDevice,
   async (req, res, next) => {
     try {
-      const { purchase, note } = await assertActiveNoteEntitlement(req.user!.id, req.params.purchaseId);
+      const purchaseId = assertValidUuid(req.params.purchaseId, 'purchase ID');
+      const { purchase, note } = await assertActiveNoteEntitlement(req.user!.id, purchaseId);
       await ensureIndividualizedPdf({
         userId: req.user!.id,
         purchaseId: purchase.id,

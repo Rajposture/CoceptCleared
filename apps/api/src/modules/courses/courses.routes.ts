@@ -4,6 +4,7 @@ import { requireAuth } from '../../middleware/auth';
 import { sendSuccess } from '../../utils/response';
 import { Errors } from '../../utils/errors';
 import { buildPaginationMeta, parsePagination } from '../../utils/pagination';
+import { assertValidUuid, sanitizeSearchQuery } from '../../utils/sanitize';
 
 export const coursesRouter = Router();
 
@@ -15,8 +16,9 @@ coursesRouter.get('/', async (req, res, next) => {
       .select('*, academic_programmes(name, class_level)', { count: 'exact' })
       .eq('status', 'PUBLISHED');
 
-    if (req.query.programmeId) query = query.eq('programme_id', String(req.query.programmeId));
-    if (req.query.search) query = query.ilike('title', `%${String(req.query.search)}%`);
+    if (req.query.programmeId) query = query.eq('programme_id', assertValidUuid(req.query.programmeId, 'programmeId'));
+    const cleanSearch = sanitizeSearchQuery(req.query.search);
+    if (cleanSearch) query = query.ilike('title', `%${cleanSearch}%`);
 
     const { data, count, error } = await query.order('created_at', { ascending: false }).range(from, to);
     if (error) return next(error);
@@ -44,12 +46,14 @@ coursesRouter.get('/', async (req, res, next) => {
 
 coursesRouter.get('/:id', async (req, res, next) => {
   try {
+    const courseId = assertValidUuid(req.params.id, 'course ID');
     const { data: course, error } = await supabaseAdmin
       .from('courses')
       .select(
         '*, academic_programmes(name, class_level), course_modules(id, title, description, display_order, lessons(id, title, duration_seconds, is_free_preview, display_order, status))'
       )
-      .eq('id', req.params.id)
+      .eq('id', courseId)
+      .eq('status', 'PUBLISHED')
       .single();
 
     if (error || !course) return next(Errors.notFound('Course not found'));
@@ -102,10 +106,11 @@ coursesRouter.get('/:id', async (req, res, next) => {
 
 coursesRouter.post('/:id/enroll', requireAuth, async (req, res, next) => {
   try {
+    const courseId = assertValidUuid(req.params.id, 'course ID');
     const { data: course } = await supabaseAdmin
       .from('courses')
       .select('id, title, is_free, status, programme_id, academic_programmes(default_validity_days)')
-      .eq('id', req.params.id)
+      .eq('id', courseId)
       .eq('status', 'PUBLISHED')
       .single();
 

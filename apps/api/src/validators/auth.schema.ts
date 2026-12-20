@@ -62,6 +62,13 @@ export const loginSchema = z.object({
   password: z.string().min(1, 'Password is required').max(72),
 });
 
+export const firebaseAuthSchema = z.object({
+  idToken: z.string().min(50, 'Valid Firebase ID token is required').max(8192),
+  googleAccessToken: z.string().min(10).max(4096).optional(),
+  targetExam: targetExamSchema.optional(),
+  targetYear: z.coerce.number().int().min(2025).max(2035).optional(),
+});
+
 export const forgotPasswordSchema = z.object({
   email: normalizedEmailSchema,
 });
@@ -81,10 +88,22 @@ export const registerDeviceSchema = z.object({
     .default('Primary Browser'),
 });
 
+const safeAvatarUrlSchema = z
+  .string()
+  .max(500000)
+  .refine((val) => {
+    const trimmed = val.trim();
+    if (/^https:\/\/[^\s<>"]+$/i.test(trimmed) && trimmed.length <= 2000) {
+      return true;
+    }
+    // Allow strictly raster base64 data URLs only (blocks SVG XSS & javascript: URLs)
+    return /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed);
+  }, 'Avatar must be a valid HTTPS image URL or PNG/JPEG/WebP image');
+
 export const updateProfileSchema = z.object({
   fullName: safeFullNameSchema.optional(),
   phone: z.string().trim().min(10).max(15).nullable().optional(),
   targetExam: targetExamSchema.optional(),
   targetYear: z.coerce.number().int().min(2025).max(2035).nullable().optional(),
-  avatarUrl: z.string().max(500000).nullable().optional(),
+  avatarUrl: safeAvatarUrlSchema.nullable().optional(),
 });

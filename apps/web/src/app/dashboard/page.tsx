@@ -5,16 +5,19 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   AlertTriangle,
+  ArrowLeft,
   Award,
   Bell,
   BookOpen,
   Check,
+  ChevronRight,
   ClipboardList,
   CreditCard,
   GraduationCap,
   LayoutDashboard,
   Lock,
   Megaphone,
+  MessageSquare,
   ShieldCheck,
   TrendingUp,
 } from 'lucide-react';
@@ -26,6 +29,7 @@ import { CountUpNumber, FadeInView } from '@/components/motion/MotionPrimitives'
 import { WhatsAppRequestCard } from '@/components/WhatsAppRequestCard';
 import { ScoreTrendChart, SubjectAccuracyList } from '@/components/dashboard/AnalyticsCharts';
 import { SecurityProfileTab, type DeviceHistoryRow } from '@/components/dashboard/SecurityProfileTab';
+import { StudentChatPanel } from '@/components/dashboard/StudentChatPanel';
 import {
   AssignmentsTab,
   PaymentsTab,
@@ -33,7 +37,7 @@ import {
   type PaymentOrderRow,
 } from '@/components/dashboard/AssignmentsAndPayments';
 
-type DashboardTab = 'overview' | 'library' | 'assignments' | 'payments' | 'notifications' | 'security';
+type DashboardTab = 'overview' | 'library' | 'chat' | 'assignments' | 'payments' | 'notifications' | 'security';
 
 interface StudentProfileDetail {
   academic_batches?: {
@@ -102,15 +106,32 @@ export default function DashboardPage() {
   const [notifications, setNotifications] = useState<NotificationRow[]>([]);
   const [announcements, setAnnouncements] = useState<AnnouncementRow[]>([]);
   const [devices, setDevices] = useState<DeviceHistoryRow[]>([]);
+  const [chatUnread, setChatUnread] = useState(0);
   const [loadingData, setLoadingData] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const requestedTab = params.get('tab');
+    if (
+      requestedTab === 'chat' ||
+      requestedTab === 'library' ||
+      requestedTab === 'assignments' ||
+      requestedTab === 'payments' ||
+      requestedTab === 'notifications' ||
+      requestedTab === 'security'
+    ) {
+      setTab(requestedTab);
+    }
+  }, []);
 
   const loadDashboard = useCallback(async (forceRefresh = false) => {
     if (!profile) return;
     setLoadingData(true);
     try {
       const opts = { auth: true, ttlMs: 60_000, forceRefresh };
-      const [profRes, aRes, progRes, entRes, payRes, assRes, notRes, annRes, devRes] = await Promise.allSettled([
+      const [profRes, aRes, progRes, entRes, payRes, assRes, notRes, annRes, devRes, chatRes] = await Promise.allSettled([
         cachedApiRequest<StudentProfileDetail>('/students/profile', opts),
         cachedApiRequest<StudentAnalyticsOverview>('/analytics/overview', opts),
         cachedApiRequest<ProgressPayload>('/students/progress', opts),
@@ -120,6 +141,7 @@ export default function DashboardPage() {
         cachedApiRequest<NotificationRow[]>('/notifications', opts),
         cachedApiRequest<AnnouncementRow[]>('/notifications/announcements', { ...opts, ttlMs: 180_000 }),
         cachedApiRequest<DeviceHistoryRow[]>('/security/devices', opts),
+        apiRequest<{ unreadCount: number }>('/chat/unread-count', { auth: true }),
       ]);
 
       if (profRes.status === 'fulfilled') setBatchInfo(profRes.value.data.academic_batches ?? null);
@@ -131,6 +153,7 @@ export default function DashboardPage() {
       if (notRes.status === 'fulfilled') setNotifications(notRes.value.data);
       if (annRes.status === 'fulfilled') setAnnouncements(annRes.value.data);
       if (devRes.status === 'fulfilled') setDevices(devRes.value.data);
+      if (chatRes.status === 'fulfilled') setChatUnread(chatRes.value.data.unreadCount);
     } finally {
       setLoadingData(false);
     }
@@ -143,6 +166,18 @@ export default function DashboardPage() {
     }
     void loadDashboard();
   }, [authLoading, profile, router, loadDashboard]);
+
+  // Keep chat unread badge fresh even while student browses other dashboard tabs
+  useEffect(() => {
+    if (!profile || profile.role === 'ADMIN' || tab === 'chat') return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      void apiRequest<{ unreadCount: number }>('/chat/unread-count', { auth: true })
+        .then((res) => setChatUnread(res.data.unreadCount))
+        .catch(() => undefined);
+    }, 20_000);
+    return () => window.clearInterval(id);
+  }, [profile, tab]);
 
   if (authLoading || profile?.role === 'ADMIN') {
     return (
@@ -186,6 +221,7 @@ export default function DashboardPage() {
   }> = [
     { id: 'overview', label: 'Overview', shortLabel: 'Overview', icon: LayoutDashboard },
     { id: 'library', label: 'My Library', shortLabel: 'Library', icon: BookOpen, badge: entitlements.filter((e) => e.status === 'ACTIVE').length },
+    { id: 'chat', label: 'Admin Chat', shortLabel: 'Chat', icon: MessageSquare, badge: chatUnread },
     { id: 'assignments', label: 'Assignments', shortLabel: 'Tasks', icon: ClipboardList },
     { id: 'payments', label: 'Payments', shortLabel: 'Payments', icon: CreditCard },
     { id: 'notifications', label: 'Alerts', shortLabel: 'Alerts', icon: Bell, badge: unreadCount },
@@ -201,10 +237,184 @@ export default function DashboardPage() {
     }
   };
 
+  const activeTabMeta = navTabs.find((t) => t.id === tab) ?? navTabs[0];
+
+  const mobileQuickTiles: Array<{
+    id: DashboardTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    tint: string;
+    badge?: number;
+  }> = [
+    {
+      id: 'library',
+      label: 'My Library',
+      icon: BookOpen,
+      tint: 'bg-sky-50 text-sky-600 dark:bg-sky-950/60 dark:text-sky-300',
+      badge: entitlements.filter((e) => e.status === 'ACTIVE').length,
+    },
+    {
+      id: 'chat',
+      label: 'Admin Chat',
+      icon: MessageSquare,
+      tint: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-300',
+      badge: chatUnread,
+    },
+    {
+      id: 'assignments',
+      label: 'Tasks',
+      icon: ClipboardList,
+      tint: 'bg-violet-50 text-violet-600 dark:bg-violet-950/60 dark:text-violet-300',
+    },
+    {
+      id: 'payments',
+      label: 'Payments',
+      icon: CreditCard,
+      tint: 'bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-300',
+    },
+    {
+      id: 'notifications',
+      label: 'Alerts',
+      icon: Bell,
+      tint: 'bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-300',
+      badge: unreadCount,
+    },
+    {
+      id: 'security',
+      label: 'Profile',
+      icon: ShieldCheck,
+      tint: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
+    },
+  ];
+
   return (
-    <div className="space-y-6">
-      {/* Top Identity & Security Header */}
-      <div className="rounded-3xl border border-baby-200/80 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+    <div className="space-y-4 lg:space-y-6">
+      {/* Mobile Native Android Sub-Screen Header (shown ONLY when drilled into a sub-screen like Library/Payments/Profile) */}
+      {tab !== 'overview' && tab !== 'chat' && (
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-3 py-2.5 shadow-2xs dark:border-slate-800 dark:bg-slate-900 lg:hidden">
+          <button
+            type="button"
+            onClick={() => setTab('overview')}
+            className="inline-flex items-center gap-1.5 rounded-xl px-2 py-1 text-xs font-semibold text-baby-600 active:bg-baby-50 dark:text-baby-400"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Home
+          </button>
+          <span className="truncate text-sm font-bold text-slate-900 dark:text-slate-100">
+            {activeTabMeta.label}
+          </span>
+          <span className="w-12" />
+        </div>
+      )}
+
+      {/* Mobile Native Android Home Greeting Strip (compact 1-row, ONLY on Overview) */}
+      {tab === 'overview' && (
+        <div className="space-y-3 lg:hidden">
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-3.5 py-3 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+            <button
+              type="button"
+              onClick={() => setTab('security')}
+              className="flex min-w-0 items-center gap-3 text-left"
+            >
+              {profile.avatar_url ? (
+                <img
+                  src={profile.avatar_url}
+                  alt={profile.full_name}
+                  className="h-11 w-11 shrink-0 rounded-full border border-baby-200 object-cover"
+                />
+              ) : (
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-baby-400 to-baby-600 text-sm font-bold text-white">
+                  {profile.full_name.charAt(0).toUpperCase()}
+                </div>
+              )}
+              <div className="min-w-0">
+                <h1 className="truncate text-base font-bold leading-tight text-slate-900 dark:text-slate-100">
+                  Hi, {profile.full_name.split(' ')[0]}
+                </h1>
+                <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
+                  {(profile.target_exam || 'MHT_CET_PCM').replace(/_/g, ' ')}
+                  {profile.target_year ? ` • ${profile.target_year}` : ''}
+                </p>
+              </div>
+            </button>
+
+            {activeDevice ? (
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                <ShieldCheck className="h-3.5 w-3.5" />
+                Verified
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={async () => {
+                  setError(null);
+                  try {
+                    await registerDevice('Primary Study Device');
+                    await loadDashboard();
+                  } catch (err) {
+                    setError(err instanceof ApiClientError ? err.message : 'Device registration failed');
+                  }
+                }}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500 px-2.5 py-1 text-[10px] font-semibold text-white active:scale-95"
+              >
+                Bind
+              </button>
+            )}
+          </div>
+
+          {/* Native Android 3x2 App Launcher Grid */}
+          <div className="grid grid-cols-3 gap-2">
+            {mobileQuickTiles.map((tile) => {
+              const Icon = tile.icon;
+              return (
+                <button
+                  key={tile.id}
+                  type="button"
+                  onClick={() => setTab(tile.id)}
+                  className="relative flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-slate-200/80 bg-white px-2 py-3 text-center shadow-2xs transition active:scale-[0.97] dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <span className={`flex h-10 w-10 items-center justify-center rounded-2xl ${tile.tint}`}>
+                    <Icon className="h-5 w-5" />
+                  </span>
+                  <span className="text-[11px] font-semibold text-slate-800 dark:text-slate-200">
+                    {tile.label}
+                  </span>
+                  {tile.badge !== undefined && tile.badge > 0 && (
+                    <span className="absolute right-2 top-2 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-baby-500 px-1 text-[9px] font-bold text-white shadow-xs">
+                      {tile.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 1-Tap Direct Chat Banner */}
+          <button
+            type="button"
+            onClick={() => setTab('chat')}
+            className="flex w-full items-center justify-between gap-3 rounded-2xl border border-emerald-200/80 bg-gradient-to-r from-emerald-50 to-sky-50 px-3.5 py-2.5 text-left transition active:scale-[0.99] dark:border-emerald-900/40 dark:from-emerald-950/40 dark:to-slate-900"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-white">
+                <MessageSquare className="h-4 w-4" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                  Have a doubt? Chat with Admin
+                </p>
+                <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                  Send text or question screenshots in real time
+                </p>
+              </div>
+            </div>
+            <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+          </button>
+        </div>
+      )}
+
+      {/* Desktop Top Identity & Security Header */}
+      <div className="hidden rounded-3xl border border-baby-200/80 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900 lg:block">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             {profile.avatar_url ? (
@@ -278,9 +488,9 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* Workspace Layout: Mobile 3x2 Clean Tile Grid + Desktop Left Rail */}
+      {/* Workspace Layout: Desktop Left Rail + Full-Width Mobile Sub-Screens */}
       <div className="grid gap-5 lg:grid-cols-[230px_1fr] lg:gap-6">
-        <aside className="grid grid-cols-3 gap-1.5 rounded-2xl border border-slate-200/80 bg-white/85 p-1.5 shadow-xs backdrop-blur-xl dark:border-white/10 dark:bg-slate-900/80 lg:flex lg:flex-col lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none lg:backdrop-blur-none">
+        <aside className="hidden lg:flex lg:flex-col lg:gap-1.5">
           {navTabs.map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
@@ -289,21 +499,20 @@ export default function DashboardPage() {
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`relative flex flex-col items-center justify-center gap-1 rounded-xl px-2 py-2.5 text-center text-[11px] font-semibold transition active:scale-[0.98] lg:flex-row lg:justify-between lg:px-3.5 lg:py-2.5 lg:text-left lg:text-sm lg:font-medium ${
+                className={`relative flex items-center justify-between rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition active:scale-[0.98] ${
                   active
                     ? 'bg-baby-500 text-white shadow-sm'
-                    : 'text-slate-700 hover:bg-slate-100/80 dark:text-slate-300 dark:hover:bg-slate-800 lg:bg-white lg:hover:bg-baby-50 lg:dark:bg-slate-900'
+                    : 'bg-white text-slate-700 hover:bg-baby-50 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
                 }`}
               >
-                <span className="flex flex-col items-center gap-1 lg:flex-row lg:gap-2.5">
+                <span className="flex items-center gap-2.5">
                   <Icon className="h-4 w-4 shrink-0" />
-                  <span className="truncate lg:hidden">{item.shortLabel}</span>
-                  <span className="hidden truncate lg:inline">{item.label}</span>
+                  <span className="truncate">{item.label}</span>
                 </span>
                 {item.badge !== undefined && item.badge > 0 && (
                   <span
-                    className={`absolute right-1.5 top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[9px] font-bold lg:static lg:h-auto lg:min-w-0 lg:px-2 lg:py-0.5 lg:text-[10px] ${
-                      active ? 'bg-white text-baby-600 lg:bg-white/20 lg:text-white' : 'bg-baby-500 text-white lg:bg-baby-100 lg:text-baby-700 lg:dark:bg-slate-800 lg:dark:text-baby-300'
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      active ? 'bg-white/20 text-white' : 'bg-baby-100 text-baby-700 dark:bg-slate-800 dark:text-baby-300'
                     }`}
                   >
                     {item.badge}
@@ -565,6 +774,11 @@ export default function DashboardPage() {
                 ))
               )}
             </div>
+          ) : tab === 'chat' ? (
+            <StudentChatPanel
+              onUnreadCleared={() => setChatUnread(0)}
+              onBack={() => setTab('overview')}
+            />
           ) : (
             <SecurityProfileTab
               profile={profile}

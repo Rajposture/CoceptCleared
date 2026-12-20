@@ -11,9 +11,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Ping API database health endpoint
+        env:
+          API_HEALTH_DB_URL: "https://conceptcleared-api.onrender.com/api/v1/health/db"
         run: |
-          if [ -z "${{ secrets.API_HEALTH_DB_URL }}" ]; then
+          if [ -z "$API_HEALTH_DB_URL" ]; then
             echo "Set GitHub repository secret API_HEALTH_DB_URL (e.g. https://conceptcleared-api.onrender.com/api/v1/health/db)"
             exit 0
           fi
-          curl --fail --silent --show-error --max-time 60 "${{ secrets.API_HEALTH_DB_URL }}"
+          curl --fail --silent --show-error --max-time 60 "$API_HEALTH_DB_URL"

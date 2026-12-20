@@ -78,7 +78,8 @@ describe('Manual UPI Payment Verification & Integrity Tests (Scenarios 6, 7, 8)'
             eq: () => ({
               single: async () => ({
                 data: {
-                  id: 'ord-2',
+                  id: '00000000-0000-4000-8000-000000000002',
+                  order_number: 'ORD-TEST-2',
                   user_id: 'stu-1',
                   status: 'PENDING_PAYMENT',
                   expires_at: new Date(Date.now() + 3600_000).toISOString(),
@@ -89,7 +90,7 @@ describe('Manual UPI Payment Verification & Integrity Tests (Scenarios 6, 7, 8)'
               in: () => ({
                 neq: () => ({
                   maybeSingle: async () => ({
-                    data: { id: 'ord-1', order_number: 'ORD-EXISTING' },
+                    data: { id: '00000000-0000-4000-8000-000000000001', order_number: 'ORD-EXISTING' },
                   }),
                 }),
               }),
@@ -97,13 +98,16 @@ describe('Manual UPI Payment Verification & Integrity Tests (Scenarios 6, 7, 8)'
           }),
         } as never;
       }
+      if (table === 'security_events') {
+        return { insert: async () => ({ error: null }) } as never;
+      }
       return {} as never;
     });
 
     const res = await request(app)
-      .post('/api/v1/payments/orders/ord-2/submit')
+      .post('/api/v1/payments/orders/00000000-0000-4000-8000-000000000002/submit')
       .set('Authorization', 'Bearer student-jwt')
-      .send({ utrNumber: '412345678901' });
+      .send({ utrNumber: '435512987654' });
 
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe('CONFLICT');

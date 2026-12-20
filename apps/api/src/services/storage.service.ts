@@ -147,6 +147,82 @@ export async function deletePrivateMasterObject(objectKey: string): Promise<void
   await deleteFromPrivateBucket(env.SUPABASE_MASTERS_BUCKET, objectKey);
 }
 
+const MAX_CHAT_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
+
+export function assertValidChatImageBuffer(buffer: Buffer): {
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
+  ext: 'png' | 'jpg' | 'webp';
+  sha256Hash: string;
+} {
+  if (!buffer || buffer.length < 12) {
+    throw Errors.badRequest('Image file is empty or corrupted');
+  }
+  if (buffer.length > MAX_CHAT_IMAGE_BYTES) {
+    throw Errors.badRequest('Image exceeds maximum 5 MB limit');
+  }
+
+  let mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | null = null;
+  let ext: 'png' | 'jpg' | 'webp' | null = null;
+
+  // Magic-byte verification (blocks spoofed MIME types, SVG XSS, and executables)
+  if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) {
+    mimeType = 'image/png';
+    ext = 'png';
+  } else if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    mimeType = 'image/jpeg';
+    ext = 'jpg';
+  } else if (
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    mimeType = 'image/webp';
+    ext = 'webp';
+  }
+
+  if (!mimeType || !ext) {
+    throw Errors.badRequest('Only PNG, JPEG, and WebP images or screenshots are supported');
+  }
+
+  return { mimeType, ext, sha256Hash: sha256Hex(buffer) };
+}
+
+export async function uploadPrivateChatImage(params: {
+  threadId: string;
+  buffer: Buffer;
+  uploadedBy: string;
+}): Promise<{ objectKey: string; mimeType: string; sha256Hash: string; storageObjectId: string }> {
+  const { mimeType, ext, sha256Hash } = assertValidChatImageBuffer(params.buffer);
+  const objectKey = `chat/${params.threadId}/${Date.now()}-${sha256Hash.slice(0, 12)}.${ext}`;
+  // Auto-expire chat attachments after 30 days to keep Supabase Free 1 GB tier clean
+  const retentionExpiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+
+  const { storageObjectId } = await uploadToPrivateBucket({
+    bucket: env.SUPABASE_TEMP_BUCKET,
+    objectKey,
+    buffer: params.buffer,
+    mimeType,
+    sha256Hash,
+    uploadedBy: params.uploadedBy,
+    retentionExpiresAt,
+  });
+
+  return { objectKey, mimeType, sha256Hash, storageObjectId };
+}
+
+export async function createSignedChatImageUrl(
+  objectKey: string,
+  expiresInSeconds = 3600
+): Promise<string | null> {
+  const { data, error } = await supabaseAdmin.storage
+    .from(env.SUPABASE_TEMP_BUCKET)
+    .createSignedUrl(objectKey, expiresInSeconds);
+
+  if (error || !data?.signedUrl) {
+    return null;
+  }
+  return data.signedUrl;
+}
+
 export async function createShortLivedGeneratedUrl(
   objectPath: string,
   expiresInSeconds = 120,

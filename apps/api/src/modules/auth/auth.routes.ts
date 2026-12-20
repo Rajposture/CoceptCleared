@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Router } from 'express';
 import { supabaseAdmin, supabasePublic } from '../../config/supabase';
 import { validateBody } from '../../middleware/validate';
@@ -5,6 +6,7 @@ import { authRateLimiter, refreshRateLimiter, registerRateLimiter } from '../../
 import { requireAuth } from '../../middleware/auth';
 import { DEVICE_COOKIE_NAME } from '../../middleware/device';
 import {
+  firebaseAuthSchema,
   forgotPasswordSchema,
   loginSchema,
   registerDeviceSchema,
@@ -16,6 +18,7 @@ import { Errors } from '../../utils/errors';
 import { generateRandomDeviceToken, hmacDeviceToken, sha256Hex } from '../../utils/crypto';
 import { recordAuditLog, recordSecurityEvent } from '../../utils/audit';
 import { checkLoginLockout, clearLoginAttempts, recordFailedLoginAttempt } from '../../utils/loginGuard';
+import { verifyFirebaseIdToken } from '../../utils/firebaseAuth';
 import { env } from '../../config/env';
 
 export const authRouter = Router();
@@ -190,6 +193,166 @@ authRouter.post('/login', authRateLimiter, validateBody(loginSchema), async (req
       refreshToken: data.session.refresh_token,
       expiresAt: data.session.expires_at,
       profile,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Firebase Auth (Google Sign-In / Sign-Up) bridged cleanly to Supabase JWT sessions
+authRouter.post('/firebase', authRateLimiter, validateBody(firebaseAuthSchema), async (req, res, next) => {
+  try {
+    if (!env.FIREBASE_PROJECT_ID) {
+      return next(
+        Errors.serviceUnavailable(
+          'Google Sign-In is not configured on the server yet. Add FIREBASE_PROJECT_ID in environment variables.'
+        )
+      );
+    }
+
+    const { idToken, googleAccessToken, targetExam, targetYear } = req.body as {
+      idToken: string;
+      googleAccessToken?: string;
+      targetExam?: string;
+      targetYear?: number;
+    };
+
+    const verified = await verifyFirebaseIdToken(idToken, env.FIREBASE_PROJECT_ID, {
+      googleAccessToken,
+    });
+
+    // 1. Check if a profile already exists for this verified Google email
+    let { data: profile, error: profileErr } = await supabaseAdmin
+      .from('profiles')
+      .select('*')
+      .ilike('email', verified.email)
+      .maybeSingle();
+
+    if (profileErr) {
+      return next(profileErr);
+    }
+
+    let isNewUser = false;
+
+    // 2. If no account exists yet, provision a verified Supabase Auth user seamlessly
+    if (!profile) {
+      const { data: createdAuth, error: createAuthErr } = await supabaseAdmin.auth.admin.createUser({
+        email: verified.email,
+        password: crypto.randomBytes(24).toString('base64url'),
+        email_confirm: true,
+        user_metadata: {
+          full_name: verified.fullName,
+          avatar_url: verified.avatarUrl,
+          firebase_uid: verified.uid,
+          auth_provider: verified.signInProvider,
+        },
+      });
+
+      if (createAuthErr && !/already\s*(been\s*)?registered|exists/i.test(createAuthErr.message)) {
+        return next(Errors.badRequest(createAuthErr.message || 'Could not create student account via Google'));
+      }
+
+      if (createdAuth?.user) {
+        isNewUser = true;
+      }
+    }
+
+    // 3. Mint a real Supabase session (access + refresh tokens) without modifying any existing password
+    const { data: linkData, error: linkErr } = await supabaseAdmin.auth.admin.generateLink({
+      type: 'magiclink',
+      email: verified.email,
+    });
+
+    const hashedToken = linkData?.properties?.hashed_token;
+    if (linkErr || !hashedToken || !linkData.user) {
+      return next(Errors.unauthorized('Could not initialize authenticated session for Google account'));
+    }
+
+    const { data: otpData, error: otpErr } = await supabasePublic.auth.verifyOtp({
+      token_hash: hashedToken,
+      type: 'magiclink',
+    });
+
+    if (otpErr || !otpData.session || !otpData.user) {
+      return next(Errors.unauthorized(otpErr?.message || 'Google session verification failed'));
+    }
+
+    const authUser = otpData.user;
+
+    // 4. Re-read or initialize profile row, NEVER altering an existing ADMIN role
+    const { data: existingById } = await supabaseAdmin
+      .from('profiles')
+      .select('*')
+      .eq('id', authUser.id)
+      .maybeSingle();
+
+    profile = existingById ?? profile;
+
+    if (!profile) {
+      isNewUser = true;
+      const { data: insertedProfile, error: insErr } = await supabaseAdmin
+        .from('profiles')
+        .insert({
+          id: authUser.id,
+          email: verified.email,
+          full_name: verified.fullName,
+          avatar_url: verified.avatarUrl,
+          role: 'STUDENT',
+          status: 'ACTIVE',
+          email_verified: true,
+          target_exam: targetExam || 'MHT_CET_PCM',
+          target_year: targetYear ?? 2027,
+        })
+        .select('*')
+        .single();
+
+      if (insErr || !insertedProfile) {
+        return next(insErr || Errors.forbidden('Profile could not be initialized'));
+      }
+      profile = insertedProfile;
+    } else {
+      if (profile.status === 'SUSPENDED') {
+        return next(Errors.forbidden('Account is suspended or inactive'));
+      }
+
+      const patch: Record<string, unknown> = {};
+      if (!profile.email_verified) patch.email_verified = true;
+      if (!profile.avatar_url && verified.avatarUrl) patch.avatar_url = verified.avatarUrl;
+      if ((!profile.full_name || profile.full_name.trim().length < 2) && verified.fullName) {
+        patch.full_name = verified.fullName;
+      }
+      if (isNewUser && targetExam) patch.target_exam = targetExam;
+      if (isNewUser && targetYear) patch.target_year = targetYear;
+
+      if (Object.keys(patch).length > 0) {
+        const { data: updatedProfile } = await supabaseAdmin
+          .from('profiles')
+          .update(patch)
+          .eq('id', profile.id)
+          .select('*')
+          .single();
+        if (updatedProfile) profile = updatedProfile;
+      }
+    }
+
+    clearLoginAttempts(verified.email);
+
+    await recordAuditLog({
+      actorId: profile.id,
+      actorRole: profile.role,
+      action: isNewUser ? 'FIREBASE_GOOGLE_REGISTERED' : 'FIREBASE_GOOGLE_LOGIN',
+      entityType: 'PROFILE',
+      entityId: profile.id,
+      metadata: { provider: verified.signInProvider, firebaseUid: verified.uid },
+      ipAddress: req.ip,
+    });
+
+    return sendSuccess(res, {
+      accessToken: otpData.session.access_token,
+      refreshToken: otpData.session.refresh_token,
+      expiresAt: otpData.session.expires_at,
+      profile,
+      isNewUser,
     });
   } catch (err) {
     return next(err);

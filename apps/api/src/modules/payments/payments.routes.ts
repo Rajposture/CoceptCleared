@@ -7,6 +7,7 @@ import { createManualUpiOrder, submitOrderUtr } from '../../services/payment.ser
 import { supabaseAdmin } from '../../config/supabase';
 import { sendSuccess } from '../../utils/response';
 import { Errors } from '../../utils/errors';
+import { assertValidUuid } from '../../utils/sanitize';
 
 export const paymentsRouter = Router();
 
@@ -25,10 +26,11 @@ paymentsRouter.post('/orders', requireAuth, validateBody(createPaymentOrderSchem
 
 paymentsRouter.get('/orders/:id/qr', requireAuth, async (req, res, next) => {
   try {
+    const orderId = assertValidUuid(req.params.id, 'order ID');
     const { data: order } = await supabaseAdmin
       .from('payment_orders')
       .select('*, products(id, title, product_type, reference_id)')
-      .eq('id', req.params.id)
+      .eq('id', orderId)
       .single();
 
     if (!order) return next(Errors.notFound('Order not found'));
@@ -70,16 +72,19 @@ paymentsRouter.post(
   validateBody(submitUtrSchema),
   async (req, res, next) => {
     try {
+      const orderId = assertValidUuid(req.params.id, 'order ID');
       const updated = await submitOrderUtr({
-        orderId: req.params.id,
+        orderId,
         userId: req.user!.id,
         utrNumber: req.body.utrNumber,
-        payerVpa: req.body.payerVpa,
+        payerVpa: req.body.payerVpa || undefined,
       });
       return sendSuccess(
         res,
         updated,
-        'Payment confirmed! Your study material is now unlocked.'
+        updated.status === 'UNDER_REVIEW'
+          ? 'UTR submitted and queued for quick Admin verification.'
+          : 'Payment confirmed! Your study material is now unlocked.'
       );
     } catch (err) {
       return next(err);

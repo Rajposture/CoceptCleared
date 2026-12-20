@@ -192,7 +192,7 @@ describe('Supabase Storage Replacement & Document Security Tests', () => {
     } as never);
 
     const res = await request(app)
-      .get('/api/v1/documents/pur-1/pages/1')
+      .get('/api/v1/documents/00000000-0000-4000-8000-000000000011/pages/1')
       .set('Authorization', 'Bearer valid-jwt')
       .set('Cookie', [`cc_device_token=${rawDeviceToken}`]);
 
@@ -397,7 +397,7 @@ describe('Supabase Storage Replacement & Document Security Tests', () => {
     } as never);
 
     const res = await request(app)
-      .post('/api/v1/documents/pur-1/download')
+      .post('/api/v1/documents/00000000-0000-4000-8000-000000000011/download')
       .set('Authorization', 'Bearer valid-jwt')
       .set('Cookie', [`cc_device_token=${rawDeviceToken}`]);
 
@@ -412,7 +412,7 @@ describe('Supabase Storage Replacement & Document Security Tests', () => {
       })
     );
     expect(storageFromSpy).toHaveBeenCalledWith('generated-pdfs');
-    expect(createSignedUrlMock).toHaveBeenCalledWith('stu-1/pur-1/v1.pdf', 120, {
+    expect(createSignedUrlMock).toHaveBeenCalledWith('stu-1/pur-1/v1.pdf', 60, {
       download: 'Rotational_Motion_PUR-001.pdf',
     });
   });

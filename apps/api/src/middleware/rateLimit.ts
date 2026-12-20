@@ -54,3 +54,28 @@ export const paymentSubmitRateLimiter = rateLimit({
     error: { code: 'RATE_LIMITED', message: 'Too many payment submissions. Please wait before retrying.' },
   },
 });
+
+export const chatSendRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: { code: 'RATE_LIMITED', message: 'You are sending messages too quickly. Please wait a moment.' },
+  },
+});
+
+export const pdfDownloadRateLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 12,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: {
+      code: 'RATE_LIMITED',
+      message: 'Too many PDF download requests. Please wait a few minutes before downloading again.',
+    },
+  },
+});

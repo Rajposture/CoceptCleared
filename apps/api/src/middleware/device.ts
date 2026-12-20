@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { NextFunction, Request, Response } from 'express';
 import { supabaseAdmin } from '../config/supabase';
 import { hmacDeviceToken } from '../utils/crypto';
@@ -39,7 +40,12 @@ export async function enforceSingleDevice(req: Request, _res: Response, next: Ne
       );
     }
 
-    if (activeDevice.device_token_hash !== tokenHash) {
+    const expectedBuf = Buffer.from(activeDevice.device_token_hash, 'utf8');
+    const actualBuf = Buffer.from(tokenHash, 'utf8');
+    const tokensMatch =
+      expectedBuf.length === actualBuf.length && crypto.timingSafeEqual(expectedBuf, actualBuf);
+
+    if (!tokensMatch) {
       await recordSecurityEvent({
         userId: req.user.id,
         eventType: 'DEVICE_MISMATCH_BLOCKED',

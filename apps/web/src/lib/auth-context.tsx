@@ -8,6 +8,7 @@ import {
   setStoredSessionTokens,
 } from './api';
 import { invalidateCache, readCache, writeCache } from './cache';
+import { signInWithGooglePopup, signOutFirebaseQuietly } from './firebase';
 
 export interface AuthProfile {
   id: string;
@@ -44,6 +45,7 @@ interface AuthContextValue {
   loading: boolean;
   refreshMe: (force?: boolean) => Promise<void>;
   login: (email: string, password: string) => Promise<AuthProfile>;
+  loginWithGoogle: (options?: { targetExam?: string; targetYear?: number }) => Promise<AuthProfile>;
   logout: () => Promise<void>;
   registerDevice: (deviceLabel?: string) => Promise<ActiveDevice>;
 }
@@ -123,11 +125,43 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [refreshMe]
   );
 
+  const loginWithGoogle = useCallback(
+    async (options?: { targetExam?: string; targetYear?: number }) => {
+      const { idToken, googleAccessToken } = await signInWithGooglePopup();
+      const res = await apiRequest<{
+        accessToken: string;
+        refreshToken: string;
+        expiresAt: number;
+        profile: AuthProfile;
+      }>('/auth/firebase', {
+        method: 'POST',
+        body: {
+          idToken,
+          ...(googleAccessToken ? { googleAccessToken } : {}),
+          ...(options?.targetExam ? { targetExam: options.targetExam } : {}),
+          ...(options?.targetYear ? { targetYear: options.targetYear } : {}),
+        },
+      });
+      invalidateCache('auth:');
+      setStoredSessionTokens({
+        accessToken: res.data.accessToken,
+        refreshToken: res.data.refreshToken,
+        expiresAt: res.data.expiresAt,
+      });
+      setProfile(res.data.profile);
+      writeCache(AUTH_CACHE_KEY, { profile: res.data.profile, activeDevice: null }, AUTH_FRESH_TTL_MS, true);
+      await refreshMe(true);
+      return res.data.profile;
+    },
+    [refreshMe]
+  );
+
   const logout = useCallback(async () => {
     try {
       if (getStoredAccessToken()) {
         await apiRequest('/auth/logout', { method: 'POST', auth: true });
       }
+      await signOutFirebaseQuietly();
     } catch {
       // Clear local session even if server token already expired
     } finally {
@@ -156,7 +190,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <AuthContext.Provider value={{ profile, activeDevice, loading, refreshMe, login, logout, registerDevice }}>
+    <AuthContext.Provider
+      value={{ profile, activeDevice, loading, refreshMe, login, loginWithGoogle, logout, registerDevice }}
+    >
       {children}
     </AuthContext.Provider>
   );

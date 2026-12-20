@@ -3,21 +3,28 @@
 @tailwind utilities;
 
 :root {
-  --card: rgba(255, 255, 255, 0.85);
+  --card: rgba(255, 255, 255, 0.88);
 }
 
 .dark {
-  --card: rgba(15, 23, 42, 0.78);
+  --card: rgba(15, 23, 42, 0.82);
 }
 
 html {
   scroll-behavior: smooth;
   -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
 }
 
 body {
   background-color: transparent;
   overflow-x: hidden;
+  overscroll-behavior-y: none;
+}
+
+button,
+a {
+  touch-action: manipulation;
 }
 
 .glass-card {

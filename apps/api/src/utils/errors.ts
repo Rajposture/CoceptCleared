@@ -20,4 +20,5 @@ export const Errors = {
   badRequest: (msg = 'Invalid request', details?: unknown) => new AppError(400, 'BAD_REQUEST', msg, details),
   unprocessable: (msg = 'Validation failed', details?: unknown) => new AppError(422, 'VALIDATION_ERROR', msg, details),
   tooManyRequests: (msg = 'Too many requests, please try again later') => new AppError(429, 'RATE_LIMITED', msg),
+  serviceUnavailable: (msg = 'Service temporarily unavailable') => new AppError(503, 'SERVICE_UNAVAILABLE', msg),
 };

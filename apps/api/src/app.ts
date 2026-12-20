@@ -21,12 +21,18 @@ export function createApp() {
     .map((o) => o.trim().replace(/\/+$/, ''))
     .filter(Boolean);
 
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
   app.use(
     helmet({
       crossOriginResourcePolicy: { policy: 'cross-origin' },
+      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
     })
   );
+  app.use((_req, res, next) => {
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+    next();
+  });
   app.use(
     cors({
       origin: (origin, callback) => {

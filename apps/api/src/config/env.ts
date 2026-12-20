@@ -27,6 +27,9 @@ const envSchema = z.object({
   APP_ENCRYPTION_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/, 'APP_ENCRYPTION_KEY must be a 64-char hex string (32 bytes)'),
   DEVICE_TOKEN_SECRET: z.string().min(16),
   JOB_SECRET: z.string().min(16),
+
+  // Optional Firebase Auth (Google Sign-In) verification — only Project ID is needed to cryptographically verify Firebase ID tokens
+  FIREBASE_PROJECT_ID: z.string().min(3).optional(),
 });
 
 const parsed = envSchema.safeParse(process.env);

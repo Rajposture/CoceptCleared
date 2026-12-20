@@ -67,8 +67,8 @@ export function Navbar() {
   };
 
   return (
-    <header className="sticky top-0 z-40 border-b border-slate-200/75 bg-white/75 backdrop-blur-2xl dark:border-slate-800/80 dark:bg-slate-950/80">
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-3.5 py-2.5 sm:gap-4 sm:px-6 sm:py-3">
+    <header className="sticky top-0 z-40 select-none border-b border-slate-200/75 bg-white/85 pt-[env(safe-area-inset-top)] backdrop-blur-2xl dark:border-slate-800/80 dark:bg-slate-950/85">
+      <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-3 sm:h-16 sm:gap-4 sm:px-6">
         <Link href="/" className="group flex min-w-0 items-center gap-2.5 sm:gap-3">
           <div className="shrink-0 transition-transform duration-200 group-hover:scale-105">
             <BrandLogo size={34} />
@@ -121,6 +121,7 @@ export function Navbar() {
         <div className="flex items-center gap-2">
           <button
             type="button"
+            suppressHydrationWarning
             onClick={toggleTheme}
             aria-label="Toggle color theme"
             className="rounded-xl border border-slate-200 bg-white/90 p-2 text-slate-600 transition hover:border-baby-300 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"

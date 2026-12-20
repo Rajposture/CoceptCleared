@@ -19,6 +19,7 @@ import { notificationsRouter } from '../modules/notifications/notifications.rout
 import { securityRouter } from '../modules/security/security.routes';
 import { jobsRouter } from '../modules/jobs/jobs.routes';
 import { adminRouter } from '../modules/admin/admin.routes';
+import { chatRouter } from '../modules/chat/chat.routes';
 import { invalidateCatalogOnAdminWrite, publicResponseCache } from '../middleware/cache';
 import { supabaseAdmin } from '../config/supabase';
 
@@ -66,4 +67,5 @@ apiV1Router.use('/analytics', analyticsRouter);
 apiV1Router.use('/notifications', notificationsRouter);
 apiV1Router.use('/security', securityRouter);
 apiV1Router.use('/jobs', jobsRouter);
+apiV1Router.use('/chat', chatRouter);
 apiV1Router.use('/admin', invalidateCatalogOnAdminWrite, adminRouter);

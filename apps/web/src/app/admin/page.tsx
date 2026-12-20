@@ -3,12 +3,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
+  ArrowLeft,
   BellRing,
   Check,
   CreditCard,
   FileText,
   GraduationCap,
   HardDrive,
+  MessageSquare,
   RefreshCw,
   Save,
   ShieldAlert,
@@ -26,8 +28,9 @@ import { SpotlightCard } from '@/components/motion/SpotlightCard';
 import { CountUpNumber } from '@/components/motion/MotionPrimitives';
 import { AdminCoursesTab } from '@/components/admin/AdminCoursesTab';
 import { AdminTestsTab } from '@/components/admin/AdminTestsTab';
+import { AdminChatPanel } from '@/components/admin/AdminChatPanel';
 
-type AdminTab = 'overview' | 'courses' | 'tests' | 'notes' | 'payments' | 'students' | 'security';
+type AdminTab = 'overview' | 'courses' | 'tests' | 'notes' | 'payments' | 'chat' | 'students' | 'security';
 
 interface OverviewStats {
   totalStudents: number;
@@ -120,6 +123,7 @@ export default function AdminConsolePage() {
   const [programmes, setProgrammes] = useState<OptionItem[]>([]);
   const [subjects, setSubjects] = useState<OptionItem[]>([]);
   const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
+  const [chatUnread, setChatUnread] = useState(0);
   const [cleaningStorage, setCleaningStorage] = useState(false);
   const [merchantUpiId, setMerchantUpiId] = useState('conceptcleared@okaxis');
   const [merchantName, setMerchantName] = useState('ConceptCleared Education');
@@ -143,7 +147,7 @@ export default function AdminConsolePage() {
 
   const loadData = useCallback(async () => {
     try {
-      const [ov, pay, stu, nRes, aud, sec, prog, subj, settingsRes, storageRes] = await Promise.all([
+      const [ov, pay, stu, nRes, aud, sec, prog, subj, settingsRes, storageRes, chatUnreadRes] = await Promise.all([
         apiRequest<OverviewStats>('/admin/overview', { auth: true }),
         apiRequest<AdminPaymentRow[]>('/admin/payments', { auth: true }),
         apiRequest<AdminStudentRow[]>('/admin/students', { auth: true }),
@@ -156,8 +160,12 @@ export default function AdminConsolePage() {
           auth: true,
         }),
         apiRequest<StorageStats>('/admin/storage/stats', { auth: true }),
+        apiRequest<{ unreadCount: number }>('/chat/unread-count', { auth: true }).catch(() => ({
+          data: { unreadCount: 0 },
+        })),
       ]);
       setOverview(ov.data);
+      setChatUnread(chatUnreadRes.data.unreadCount);
       setPayments(pay.data);
       setStudents(stu.data);
       setNotes(nRes.data);
@@ -207,6 +215,18 @@ export default function AdminConsolePage() {
       })
       .catch(() => setChapters([]));
   }, [subjectId]);
+
+  // Keep Admin Chat unread badge fresh while managing other admin tabs
+  useEffect(() => {
+    if (!profile || profile.role !== 'ADMIN' || tab === 'chat') return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      void apiRequest<{ unreadCount: number }>('/chat/unread-count', { auth: true })
+        .then((res) => setChatUnread(res.data.unreadCount))
+        .catch(() => undefined);
+    }, 20_000);
+    return () => window.clearInterval(id);
+  }, [profile, tab]);
 
   if (authLoading) {
     return <div className="h-48 animate-pulse rounded-2xl bg-slate-200/70 dark:bg-slate-800/70" />;
@@ -421,29 +441,62 @@ export default function AdminConsolePage() {
     { id: 'tests', label: 'CBT Tests', shortLabel: 'Tests', icon: Trophy },
     { id: 'notes', label: 'Master PDFs', shortLabel: 'PDFs', icon: FileText },
     { id: 'payments', label: 'UPI Payments', shortLabel: 'Payments', icon: CreditCard, badge: pendingReviewCount },
+    { id: 'chat', label: 'Student Chat', shortLabel: 'Chat', icon: MessageSquare, badge: chatUnread },
     { id: 'students', label: 'Students & Devices', shortLabel: 'Students', icon: Users },
     { id: 'security', label: 'Audit & Security', shortLabel: 'Security', icon: ShieldAlert },
   ];
 
+  const activeAdminTab = tabs.find((t) => t.id === tab) ?? tabs[0];
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+    <div className="space-y-4 md:space-y-6">
+      {/* Mobile Native Android Sub-Screen Top Bar (shown when drilled into Courses/Tests/PDFs/Payments/Students/Security) */}
+      {tab !== 'overview' && tab !== 'chat' && (
+        <div className="flex items-center justify-between gap-2 rounded-2xl border border-slate-200/80 bg-white px-3 py-2.5 shadow-2xs dark:border-slate-800 dark:bg-slate-900 md:hidden">
+          <button
+            type="button"
+            onClick={() => setTab('overview')}
+            className="inline-flex items-center gap-1.5 rounded-xl px-2 py-1 text-xs font-semibold text-baby-600 active:bg-baby-50 dark:text-baby-400"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Admin
+          </button>
+          <span className="truncate text-sm font-bold text-slate-900 dark:text-slate-100">
+            {activeAdminTab.label}
+          </span>
+          <button
+            type="button"
+            onClick={() => void loadData()}
+            aria-label="Refresh data"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-slate-500 active:bg-slate-100 dark:text-slate-300 dark:active:bg-slate-800"
+          >
+            <RefreshCw className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Desktop Header + Mobile Overview Compact Header */}
+      <div
+        className={`flex items-center justify-between gap-3 sm:gap-4 ${
+          tab !== 'overview' ? 'hidden md:flex' : 'flex'
+        }`}
+      >
         <div className="min-w-0">
-          <h1 className="flex items-center gap-2 text-xl font-bold sm:text-2xl">
+          <h1 className="flex items-center gap-2 text-lg font-bold sm:text-2xl">
             <ShieldCheck className="h-5 w-5 shrink-0 text-baby-500 sm:h-6 sm:w-6" />
-            Admin Operations Console
+            Admin Console
           </h1>
-          <p className="text-xs text-slate-500 sm:text-sm">
-            Private Supabase Storage PDFs, manual UPI verification, student device resets, and audit logs.
+          <p className="hidden text-xs text-slate-500 sm:block sm:text-sm">
+            Private Supabase Storage PDFs, instant UPI ledger, real-time student chat, device controls, and audit logs.
           </p>
         </div>
         <button
           type="button"
           onClick={() => void loadData()}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900"
         >
           <RefreshCw className="h-3.5 w-3.5" />
-          Refresh Data
+          <span className="hidden sm:inline">Refresh Data</span>
         </button>
       </div>
 
@@ -479,37 +532,32 @@ export default function AdminConsolePage() {
         </div>
       )}
 
-      {/* Mobile: Clean zero-scrollbar 4-col native tile grid (all 7 tabs visible, 1 tap) */}
-      <div className="grid grid-cols-4 gap-1.5 rounded-2xl border border-slate-200/80 bg-white/85 p-1.5 shadow-xs backdrop-blur-xl dark:border-white/10 dark:bg-slate-900/80 md:hidden">
-        {tabs.map((t) => {
-          const Icon = t.icon;
-          const active = tab === t.id;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              className={`relative flex flex-col items-center justify-center gap-1 rounded-xl px-1.5 py-2.5 text-[11px] font-semibold transition-all active:scale-[0.97] ${
-                active
-                  ? 'bg-baby-500 text-white shadow-sm'
-                  : 'text-slate-600 hover:bg-slate-100/80 dark:text-slate-300 dark:hover:bg-white/5'
-              }`}
-            >
-              <Icon className="h-4 w-4 shrink-0" />
-              <span className="truncate">{t.shortLabel}</span>
-              {t.badge !== undefined && t.badge > 0 && (
-                <span
-                  className={`absolute right-1.5 top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[9px] font-bold ${
-                    active ? 'bg-white text-baby-600' : 'bg-amber-500 text-white'
-                  }`}
-                >
-                  {t.badge}
+      {/* Mobile: Native Android 4x2 App Launcher Grid (shown ONLY on Overview so sub-screens get 100% height) */}
+      {tab === 'overview' && (
+        <div className="grid grid-cols-4 gap-2 md:hidden">
+          {tabs.filter((t) => t.id !== 'overview').map((t) => {
+            const Icon = t.icon;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className="relative flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-slate-200/80 bg-white px-1.5 py-3 text-[11px] font-semibold text-slate-800 shadow-2xs transition active:scale-[0.96] dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
+              >
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-baby-50 text-baby-600 dark:bg-baby-950/60 dark:text-baby-300">
+                  <Icon className="h-4 w-4 shrink-0" />
                 </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
+                <span className="truncate">{t.shortLabel}</span>
+                {t.badge !== undefined && t.badge > 0 && (
+                  <span className="absolute right-1.5 top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-bold text-white">
+                    {t.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Desktop: Single-row pill navigation */}
       <div className="hidden flex-wrap gap-1.5 md:flex">
@@ -911,6 +959,16 @@ export default function AdminConsolePage() {
                     </button>
                   </div>
                 )}
+                {ord.status === 'APPROVED' && (
+                  <button
+                    type="button"
+                    onClick={() => void handleRejectPayment(ord)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 font-semibold text-red-700 hover:bg-red-100 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    Revoke Access
+                  </button>
+                )}
               </div>
             ))
           )}
@@ -960,6 +1018,14 @@ export default function AdminConsolePage() {
             );
           })}
         </div>
+      )}
+
+      {tab === 'chat' && (
+        <AdminChatPanel
+          students={students}
+          onUnreadChange={setChatUnread}
+          onBack={() => setTab('overview')}
+        />
       )}
 
       {tab === 'security' && (

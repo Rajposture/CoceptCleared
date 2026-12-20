@@ -1,10 +1,16 @@
 import { Router } from 'express';
 import { supabaseAdmin } from '../../config/supabase';
 import { requireAuth } from '../../middleware/auth';
+import { enforceSingleDevice } from '../../middleware/device';
+import { pdfDownloadRateLimiter } from '../../middleware/rateLimit';
 import { sendSuccess } from '../../utils/response';
 import { Errors } from '../../utils/errors';
 import { buildPaginationMeta, parsePagination } from '../../utils/pagination';
 import { downloadPrivateMasterBuffer } from '../../services/storage.service';
+import { watermarkPdfInNode } from '../../utils/pdfWatermark';
+import { assertValidUuid, sanitizeSearchQuery } from '../../utils/sanitize';
+import { recordAuditLog } from '../../utils/audit';
+import { env } from '../../config/env';
 
 export const notesRouter = Router();
 
@@ -19,10 +25,11 @@ notesRouter.get('/', async (req, res, next) => {
       )
       .eq('status', 'PUBLISHED');
 
-    if (req.query.programmeId) query = query.eq('programme_id', String(req.query.programmeId));
-    if (req.query.subjectId) query = query.eq('subject_id', String(req.query.subjectId));
-    if (req.query.chapterId) query = query.eq('chapter_id', String(req.query.chapterId));
-    if (req.query.search) query = query.ilike('title', `%${String(req.query.search)}%`);
+    if (req.query.programmeId) query = query.eq('programme_id', assertValidUuid(req.query.programmeId, 'programmeId'));
+    if (req.query.subjectId) query = query.eq('subject_id', assertValidUuid(req.query.subjectId, 'subjectId'));
+    if (req.query.chapterId) query = query.eq('chapter_id', assertValidUuid(req.query.chapterId, 'chapterId'));
+    const cleanSearch = sanitizeSearchQuery(req.query.search);
+    if (cleanSearch) query = query.ilike('title', `%${cleanSearch}%`);
 
     const { data, count, error } = await query.order('created_at', { ascending: false }).range(from, to);
     if (error) return next(error);
@@ -50,12 +57,14 @@ notesRouter.get('/', async (req, res, next) => {
 
 notesRouter.get('/:id', async (req, res, next) => {
   try {
+    const noteId = assertValidUuid(req.params.id, 'note ID');
     const { data: note, error } = await supabaseAdmin
       .from('notes')
       .select(
         'id, product_id, programme_id, subject_id, chapter_id, topic_id, title, slug, summary, is_free, access_mode, page_count, current_version, status, created_at, academic_programmes(name, class_level), subjects(name, code), chapters(name)'
       )
-      .eq('id', req.params.id)
+      .eq('id', noteId)
+      .eq('status', 'PUBLISHED')
       .single();
 
     if (error || !note) return next(Errors.notFound('Study note not found'));
@@ -74,62 +83,67 @@ notesRouter.get('/:id', async (req, res, next) => {
   }
 });
 
-// Free note or enrolled-course PDF stream (authenticated users only; never exposes raw storage key)
-notesRouter.post('/:id/access', requireAuth, async (req, res, next) => {
+// Authorized free-note or PAID-enrolled-course PDF stream (ALWAYS student-watermarked; never exposes raw master PDF)
+notesRouter.post('/:id/access', requireAuth, pdfDownloadRateLimiter, async (req, res, next) => {
   try {
+    const noteId = assertValidUuid(req.params.id, 'note ID');
     const { data: note } = await supabaseAdmin
       .from('notes')
       .select('id, title, programme_id, is_free, status')
-      .eq('id', req.params.id)
+      .eq('id', noteId)
       .eq('status', 'PUBLISHED')
       .single();
 
     if (!note) return next(Errors.notFound('Note not found'));
 
     let authorized = Boolean(note.is_free) || req.user!.role === 'ADMIN';
+    let licenseRef = note.is_free ? `FREE-${note.id.slice(0, 8).toUpperCase()}` : 'ADMIN-PREVIEW';
+    let requiresStrictDeviceCheck = false;
 
-    // If paid note belongs to a programme, also grant access to students actively enrolled in a course under that programme
+    // For PAID notes, ONLY grant programme-bundle access if student holds an ACTIVE, NON-EXPIRED PAID COURSE ENTITLEMENT
+    // (Enrolling in a FREE demo course can NEVER unlock paid PDFs!)
     if (!authorized && note.programme_id) {
       const nowIso = new Date().toISOString();
-      const { data: progCourses } = await supabaseAdmin
+      const { data: paidProgCourses } = await supabaseAdmin
         .from('courses')
         .select('id')
         .eq('programme_id', note.programme_id)
-        .eq('status', 'PUBLISHED');
+        .eq('status', 'PUBLISHED')
+        .eq('is_free', false);
 
-      const courseIds = (progCourses ?? []).map((c) => c.id);
-      if (courseIds.length > 0) {
-        const [{ data: activeEnrollment }, { data: activeCourseEnt }] = await Promise.all([
-          supabaseAdmin
-            .from('enrollments')
-            .select('id, expires_at')
-            .eq('user_id', req.user!.id)
-            .eq('status', 'ACTIVE')
-            .in('course_id', courseIds)
-            .limit(1)
-            .maybeSingle(),
-          supabaseAdmin
-            .from('entitlements')
-            .select('id, expires_at')
-            .eq('user_id', req.user!.id)
-            .eq('product_type', 'COURSE')
-            .eq('status', 'ACTIVE')
-            .in('reference_id', courseIds)
-            .limit(1)
-            .maybeSingle(),
-        ]);
+      const paidCourseIds = (paidProgCourses ?? []).map((c) => c.id);
+      if (paidCourseIds.length > 0) {
+        const { data: activeCourseEnt } = await supabaseAdmin
+          .from('entitlements')
+          .select('id, purchase_id, expires_at')
+          .eq('user_id', req.user!.id)
+          .eq('product_type', 'COURSE')
+          .eq('status', 'ACTIVE')
+          .in('reference_id', paidCourseIds)
+          .gt('expires_at', nowIso)
+          .limit(1)
+          .maybeSingle();
 
-        if (
-          (activeEnrollment && (!activeEnrollment.expires_at || activeEnrollment.expires_at > nowIso)) ||
-          (activeCourseEnt && (!activeCourseEnt.expires_at || activeCourseEnt.expires_at > nowIso))
-        ) {
+        if (activeCourseEnt) {
           authorized = true;
+          requiresStrictDeviceCheck = true;
+          licenseRef = `CRS-${String(activeCourseEnt.purchase_id || activeCourseEnt.id).slice(0, 8).toUpperCase()}`;
         }
       }
     }
 
     if (!authorized) {
-      return next(Errors.forbidden('Paid notes require an active note purchase or course enrollment'));
+      return next(Errors.forbidden('Paid notes require an active note purchase or paid course enrollment'));
+    }
+
+    // Paid course-unlocked notes enforce verified email + single-device lock
+    if (requiresStrictDeviceCheck) {
+      if (!req.user!.emailVerified) {
+        return next(Errors.forbidden('Email verification is required before accessing paid study material.'));
+      }
+      await new Promise<void>((resolve, reject) => {
+        enforceSingleDevice(req, res, (err) => (err ? reject(err) : resolve()));
+      });
     }
 
     const { data: noteFile } = await supabaseAdmin
@@ -141,10 +155,45 @@ notesRouter.post('/:id/access', requireAuth, async (req, res, next) => {
     const ver = Array.isArray(noteFile?.note_versions) ? noteFile?.note_versions[0] : noteFile?.note_versions;
     if (!ver?.storage_object_key) return next(Errors.notFound('PDF binary not uploaded yet'));
 
-    const pdfBuf = await downloadPrivateMasterBuffer(ver.storage_object_key);
+    const masterBuf = await downloadPrivateMasterBuffer(ver.storage_object_key);
+
+    // ALWAYS stamp per-student forensic watermark for students (zero raw master PDF leaks)
+    let outputBuf = masterBuf;
+    if (req.user!.role !== 'ADMIN') {
+      try {
+        const wm = await watermarkPdfInNode({
+          masterPdfBuffer: masterBuf,
+          studentName: req.user!.fullName,
+          studentEmail: req.user!.email,
+          purchaseCode: licenseRef,
+          noteTitle: note.title,
+        });
+        outputBuf = wm.buffer;
+      } catch (wmErr) {
+        if (env.NODE_ENV !== 'test') {
+          return next(
+            Errors.serviceUnavailable('Protected PDF could not be personalized right now. Please try again.')
+          );
+        }
+        throw wmErr;
+      }
+    }
+
+    await recordAuditLog({
+      actorId: req.user!.id,
+      actorRole: req.user!.role,
+      action: note.is_free ? 'FREE_NOTE_WATERMARKED_ACCESSED' : 'COURSE_NOTE_WATERMARKED_ACCESSED',
+      entityType: 'NOTE',
+      entityId: note.id,
+      metadata: { licenseRef, deviceId: req.deviceId ?? null },
+      ipAddress: req.ip,
+    });
+
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-    return res.send(pdfBuf);
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.send(outputBuf);
   } catch (err) {
     return next(err);
   }

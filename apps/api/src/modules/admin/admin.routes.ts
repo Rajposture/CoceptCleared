@@ -34,6 +34,7 @@ import { supabaseAdmin } from '../../config/supabase';
 import { sendSuccess } from '../../utils/response';
 import { Errors } from '../../utils/errors';
 import { recordAuditLog } from '../../utils/audit';
+import { sanitizeSearchQuery } from '../../utils/sanitize';
 import { createInAppNotification } from '../../services/notification.service';
 
 export const adminRouter = Router();
@@ -90,7 +91,10 @@ adminRouter.get('/students', async (req, res, next) => {
       .select('*, academic_batches(name, code)')
       .eq('role', 'STUDENT');
     if (req.query.search) {
-      query = query.or(`full_name.ilike.%${req.query.search}%,email.ilike.%${req.query.search}%`);
+      const cleanSearch = sanitizeSearchQuery(req.query.search);
+      if (cleanSearch) {
+        query = query.or(`full_name.ilike.%${cleanSearch}%,email.ilike.%${cleanSearch}%`);
+      }
     }
     const { data: students, error } = await query.order('created_at', { ascending: false }).limit(100);
     if (error) return next(error);

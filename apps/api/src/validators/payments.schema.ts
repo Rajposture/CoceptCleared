@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { validateUpiUtr } from '../utils/sanitize';
 
 export const createPaymentOrderSchema = z.object({
   productId: z.string().uuid(),
@@ -9,8 +10,22 @@ export const submitUtrSchema = z.object({
   utrNumber: z
     .string()
     .trim()
-    .regex(/^[A-Za-z0-9]{8,30}$/, 'UTR / UPI Reference number must be 8 to 30 alphanumeric characters'),
-  payerVpa: z.string().trim().max(100).optional(),
+    .superRefine((val, ctx) => {
+      const check = validateUpiUtr(val);
+      if (!check.valid) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: check.reason || 'Invalid UPI UTR / Reference number',
+        });
+      }
+    }),
+  payerVpa: z
+    .string()
+    .trim()
+    .max(100)
+    .regex(/^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+$/, 'Invalid UPI ID format (e.g., name@okaxis)')
+    .optional()
+    .or(z.literal('')),
 });
 
 export const adminVerifyPaymentSchema = z.object({
