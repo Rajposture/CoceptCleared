@@ -1,6 +1,7 @@
 export interface FolderNoteInput {
   id: string;
   product_id: string | null;
+  chapter_id?: string | null;
   title: string;
   summary?: string | null;
   is_free: boolean;
@@ -11,6 +12,27 @@ export interface FolderNoteInput {
   subjects?: { name: string; code?: string | null } | null;
   chapters?: { name: string } | null;
   products?: { id: string; price_inr: number; mrp_inr: number } | null;
+}
+
+/**
+ * Splits notes into:
+ * - standaloneNotes: separately published PDFs without a chapter folder (shown directly on /notes, NOT inside folders)
+ * - folderNotes: chapter-assigned PDFs organized under Subject -> Class -> Chapter folders
+ */
+export function partitionStandaloneAndFolderNotes<T extends FolderNoteInput>(notes: T[]): {
+  standaloneNotes: T[];
+  folderNotes: T[];
+} {
+  const standaloneNotes: T[] = [];
+  const folderNotes: T[] = [];
+  for (const n of notes) {
+    if (n.chapter_id || n.chapters?.name?.trim()) {
+      folderNotes.push(n);
+    } else {
+      standaloneNotes.push(n);
+    }
+  }
+  return { standaloneNotes, folderNotes };
 }
 
 export interface PurchaseEntitlementRow {

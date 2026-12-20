@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import QRCode from 'qrcode';
@@ -9,11 +9,13 @@ import {
   Clock,
   Copy,
   ExternalLink,
+  FileText,
   RefreshCw,
   ShieldCheck,
   XCircle,
 } from 'lucide-react';
 import { apiRequest, ApiClientError } from '@/lib/api';
+import { invalidateCache } from '@/lib/cache';
 import { BrandLogo } from '@/components/BrandLogo';
 
 interface OrderQrPayload {
@@ -25,15 +27,18 @@ interface OrderQrPayload {
   upiUri: string;
   status: 'PENDING_PAYMENT' | 'UNDER_REVIEW' | 'APPROVED' | 'REJECTED' | 'EXPIRED';
   expiresAt: string;
-  product?: { title: string; product_type: string } | null;
+  purchaseId?: string | null;
+  product?: { id?: string; title: string; product_type: string; reference_id?: string | null } | null;
 }
 
 export default function CheckoutVerificationPage() {
   const params = useParams<{ orderId: string }>();
+  const utrInputRef = useRef<HTMLInputElement>(null);
   const [order, setOrder] = useState<OrderQrPayload | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [utrNumber, setUtrNumber] = useState('');
   const [payerVpa, setPayerVpa] = useState('');
+  const [upiLaunched, setUpiLaunched] = useState(false);
   const [copied, setCopied] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -45,6 +50,10 @@ export default function CheckoutVerificationPage() {
         auth: true,
       });
       setOrder(res.data);
+      if (res.data.status === 'APPROVED') {
+        // Clear cached student entitlements so /notes, /courses, and /dashboard show unlocked access immediately
+        invalidateCache('auth:');
+      }
       const diff = Math.max(0, Math.floor((new Date(res.data.expiresAt).getTime() - Date.now()) / 1000));
       setSecondsLeft(diff);
 
@@ -74,12 +83,13 @@ export default function CheckoutVerificationPage() {
     return () => window.clearInterval(timer);
   }, [order]);
 
-  // Live poll every 5s while UNDER_REVIEW so student sees instant approval
+  // Live poll while UNDER_REVIEW (5s) or PENDING_PAYMENT (6s) so instant admin approval unlocks live
   useEffect(() => {
-    if (!order || order.status !== 'UNDER_REVIEW') return;
+    if (!order || (order.status !== 'UNDER_REVIEW' && order.status !== 'PENDING_PAYMENT')) return;
+    const intervalMs = order.status === 'UNDER_REVIEW' ? 5000 : 6000;
     const poller = window.setInterval(() => {
       void fetchOrder();
-    }, 5000);
+    }, intervalMs);
     return () => window.clearInterval(poller);
   }, [order, fetchOrder]);
 
@@ -173,6 +183,13 @@ export default function CheckoutVerificationPage() {
             </button>
             <a
               href={order.upiUri}
+              onClick={() => {
+                setUpiLaunched(true);
+                window.setTimeout(() => {
+                  utrInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  utrInputRef.current?.focus();
+                }, 400);
+              }}
               className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-baby-500 px-3 py-2 text-xs font-semibold text-white hover:bg-baby-600"
             >
               <ExternalLink className="h-3.5 w-3.5" />
@@ -183,17 +200,24 @@ export default function CheckoutVerificationPage() {
           {/* Right: UTR Verification Form */}
           <form onSubmit={handleSubmitUtr} className="flex flex-col justify-between space-y-4">
             <div className="space-y-4">
+              {upiLaunched && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-800 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-300">
+                  <strong>Paid in your UPI app?</strong> Copy the 12-digit UTR / UPI Transaction ID from your payment
+                  receipt below and tap <strong>Verify &amp; Submit Payment</strong> so the admin unlocks your PDF
+                  instantly.
+                </div>
+              )}
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-base font-bold sm:text-lg">Complete Payment Verification</h2>
+                <h2 className="text-base font-bold sm:text-lg">Step 2: Enter UTR to Unlock</h2>
                 <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
                   <Clock className="h-3.5 w-3.5" />
                   {mins}:{secs}
                 </span>
               </div>
               <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                1. Scan the QR code using GPay, PhonePe, Paytm, or BHIM and pay exactly{' '}
+                1. Scan the QR code or tap <strong>Pay via UPI App</strong> to pay exactly{' '}
                 <strong className="text-slate-800 dark:text-slate-200">₹{order.amountInr}</strong>.<br />
-                2. Enter your 12-digit UTR / Transaction Reference below to trigger instant verification.
+                2. Enter your 12-digit UTR / Reference ID below so your PDF unlocks immediately once verified.
               </p>
 
               <div>
@@ -201,9 +225,10 @@ export default function CheckoutVerificationPage() {
                   12-Digit UTR / Reference Number *
                 </label>
                 <input
+                  ref={utrInputRef}
                   type="text"
                   required
-                  minLength={8}
+                  minLength={6}
                   value={utrNumber}
                   onChange={(e) => setUtrNumber(e.target.value)}
                   placeholder="e.g. 432198765432"
@@ -270,6 +295,25 @@ export default function CheckoutVerificationPage() {
           </p>
 
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            {order.status === 'APPROVED' && order.product?.product_type === 'NOTE' && order.purchaseId && (
+              <Link
+                href={`/viewer/${order.purchaseId}`}
+                className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-500"
+              >
+                <FileText className="h-4 w-4" />
+                Open Unlocked PDF Now
+              </Link>
+            )}
+            {order.status === 'APPROVED' &&
+              order.product?.product_type === 'COURSE' &&
+              order.product?.reference_id && (
+                <Link
+                  href={`/courses/${order.product.reference_id}`}
+                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-500"
+                >
+                  Open Course Now
+                </Link>
+              )}
             {order.status === 'UNDER_REVIEW' && (
               <button
                 type="button"
@@ -281,10 +325,10 @@ export default function CheckoutVerificationPage() {
               </button>
             )}
             <Link
-              href="/dashboard"
+              href={order.status === 'APPROVED' ? '/notes' : '/dashboard'}
               className="rounded-xl bg-baby-500 px-5 py-2.5 text-sm font-semibold text-white hover:bg-baby-600"
             >
-              Go to Dashboard
+              {order.status === 'APPROVED' ? 'Go to Study Notes' : 'Go to Dashboard'}
             </Link>
           </div>
         </div>

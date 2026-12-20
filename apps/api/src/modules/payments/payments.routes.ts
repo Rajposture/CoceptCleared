@@ -27,13 +27,23 @@ paymentsRouter.get('/orders/:id/qr', requireAuth, async (req, res, next) => {
   try {
     const { data: order } = await supabaseAdmin
       .from('payment_orders')
-      .select('*, products(title, product_type)')
+      .select('*, products(id, title, product_type, reference_id)')
       .eq('id', req.params.id)
       .single();
 
     if (!order) return next(Errors.notFound('Order not found'));
     if (order.user_id !== req.user!.id && req.user!.role !== 'ADMIN') {
       return next(Errors.forbidden());
+    }
+
+    let purchaseId: string | null = null;
+    if (order.status === 'APPROVED') {
+      const { data: purchase } = await supabaseAdmin
+        .from('purchases')
+        .select('id')
+        .eq('payment_order_id', order.id)
+        .maybeSingle();
+      purchaseId = purchase?.id ?? null;
     }
 
     return sendSuccess(res, {
@@ -45,6 +55,7 @@ paymentsRouter.get('/orders/:id/qr', requireAuth, async (req, res, next) => {
       upiUri: order.upi_uri,
       status: order.status,
       expiresAt: order.expires_at,
+      purchaseId,
       product: order.products,
     });
   } catch (err) {

@@ -405,7 +405,9 @@ export default function AdminConsolePage() {
     }
   };
 
-  const pendingReviewCount = payments.filter((p) => p.status === 'UNDER_REVIEW').length;
+  const pendingReviewCount = payments.filter(
+    (p) => p.status === 'UNDER_REVIEW' || p.status === 'PENDING_PAYMENT'
+  ).length;
 
   const tabs: Array<{
     id: AdminTab;
@@ -733,7 +735,7 @@ export default function AdminConsolePage() {
                 onChange={(e) => setChapterId(e.target.value)}
                 className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
               >
-                <option value="">Select Chapter Folder (optional)</option>
+                <option value="">Standalone PDF (No Folder — shows directly)</option>
                 {chapters.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
@@ -889,20 +891,20 @@ export default function AdminConsolePage() {
                     {ord.profiles?.email} • UTR: {ord.utr_number || 'Pending'} • {ord.status}
                   </div>
                 </div>
-                {ord.status === 'UNDER_REVIEW' && (
+                {(ord.status === 'UNDER_REVIEW' || ord.status === 'PENDING_PAYMENT') && (
                   <div className="flex gap-1.5">
                     <button
                       type="button"
                       onClick={() => void handleVerifyPayment(ord)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white"
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-500"
                     >
                       <Check className="h-3.5 w-3.5" />
-                      Approve
+                      Approve &amp; Unlock
                     </button>
                     <button
                       type="button"
                       onClick={() => void handleRejectPayment(ord)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-3 py-1.5 font-semibold text-white"
+                      className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-3 py-1.5 font-semibold text-white hover:bg-red-500"
                     >
                       <X className="h-3.5 w-3.5" />
                       Reject

@@ -192,7 +192,7 @@ export async function adminApprovePaymentOrder(params: {
 }) {
   const { data: order } = await supabaseAdmin
     .from('payment_orders')
-    .select('id, order_number, user_id, final_amount_inr, status')
+    .select('id, order_number, user_id, final_amount_inr, status, utr_number')
     .eq('id', params.orderId)
     .single();
 
@@ -203,6 +203,27 @@ export async function adminApprovePaymentOrder(params: {
     throw Errors.badRequest(
       `Verified amount (${params.verifiedAmountInr}) must match expected order amount (${order.final_amount_inr}).`
     );
+  }
+
+  // Allow active ADMIN to approve directly even when student paid in UPI app without typing a UTR
+  if (order.status === 'PENDING_PAYMENT') {
+    const fallbackUtr =
+      order.utr_number && order.utr_number.trim().length >= 6
+        ? order.utr_number.trim().toUpperCase()
+        : `ADMIN-${order.order_number}`;
+    const { error: prepErr } = await supabaseAdmin
+      .from('payment_orders')
+      .update({
+        status: 'UNDER_REVIEW',
+        utr_number: fallbackUtr,
+        submitted_at: new Date().toISOString(),
+      })
+      .eq('id', order.id)
+      .eq('status', 'PENDING_PAYMENT');
+
+    if (prepErr) {
+      throw Errors.badRequest(`Failed to prepare order for approval: ${prepErr.message}`);
+    }
   }
 
   const { data: rpcResult, error } = await supabaseAdmin.rpc('verify_payment_and_grant_entitlement', {
@@ -285,6 +306,6 @@ export async function adminRejectPaymentOrder(params: {
     category: 'PAYMENT',
     title: 'Payment Verification Rejected',
     message: `Order ${order.order_number} was rejected: ${params.rejectionReason}`,
-    actionUrl: '/payments',
+    actionUrl: '/dashboard',
   });
 }

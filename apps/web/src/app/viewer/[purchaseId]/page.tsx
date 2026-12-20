@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { Download, KeyRound, Laptop, ShieldAlert } from 'lucide-react';
-import { apiRequest, ApiClientError, fetchProtectedBlobUrl } from '@/lib/api';
+import { apiRequest, ApiClientError, fetchProtectedBlobUrl, getStoredDeviceToken } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 
 interface DocumentAccessMeta {
@@ -30,6 +30,14 @@ export default function ProtectedViewerPage() {
     setLoading(true);
     setError(null);
     try {
+      // Automatically bind primary study device on first open so newly paid PDFs open smoothly
+      if (!getStoredDeviceToken()) {
+        try {
+          await registerDevice('Primary Study Browser');
+        } catch {
+          // If another device is already bound, let the server's strict single-device error surface below
+        }
+      }
       const accessRes = await apiRequest<DocumentAccessMeta>(`/documents/${params.purchaseId}/access`, {
         method: 'POST',
         auth: true,
@@ -43,7 +51,7 @@ export default function ProtectedViewerPage() {
     } finally {
       setLoading(false);
     }
-  }, [params.purchaseId]);
+  }, [params.purchaseId, registerDevice]);
 
   useEffect(() => {
     void loadDocument();

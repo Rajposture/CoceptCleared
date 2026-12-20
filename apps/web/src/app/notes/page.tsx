@@ -33,6 +33,7 @@ import {
   getBaseSubjectName,
   getChapterFolderName,
   getChapterPdfs,
+  partitionStandaloneAndFolderNotes,
   searchFolderNotes,
   type FolderNoteInput,
   type PurchaseEntitlementRow,
@@ -112,8 +113,12 @@ function PdfFileRow({
             {showFolderMeta && (
               <>
                 <span className="font-medium text-sky-600 dark:text-sky-400">{getBaseSubjectName(note)}</span>
-                <span>•</span>
-                <span className="truncate">{getChapterFolderName(note)}</span>
+                {note.chapters?.name?.trim() && (
+                  <>
+                    <span>•</span>
+                    <span className="truncate">{getChapterFolderName(note)}</span>
+                  </>
+                )}
                 <span>•</span>
               </>
             )}
@@ -196,7 +201,15 @@ export default function NotesPage() {
       setEntitlementsByNote({});
       return;
     }
-    cachedApiRequest<PurchaseEntitlementRow[]>('/purchases/entitlements', { auth: true, ttlMs: 60_000 })
+    cachedApiRequest<PurchaseEntitlementRow[]>('/purchases/entitlements', {
+      auth: true,
+      ttlMs: 10_000,
+      forceRefresh: true,
+      onRevalidate: (fresh) => {
+        const { notePurchaseByKey } = buildEntitlementLookup((fresh.data as PurchaseEntitlementRow[]) ?? []);
+        setEntitlementsByNote(notePurchaseByKey);
+      },
+    })
       .then((res) => {
         const { notePurchaseByKey } = buildEntitlementLookup(res.data ?? []);
         setEntitlementsByNote(notePurchaseByKey);
@@ -230,31 +243,37 @@ export default function NotesPage() {
     setCheckoutNote(note);
   };
 
+  // Separate standalone PDFs (published directly without a chapter) from chapter-folder PDFs
+  const { standaloneNotes, folderNotes } = useMemo(
+    () => partitionStandaloneAndFolderNotes(notes),
+    [notes]
+  );
+
   // Search filter across title, subject, chapter, class, summary
   const searchResults = useMemo(() => searchFolderNotes(notes, search), [notes, search]);
 
-  // Level 1: Subjects (normalized so Physics Class 11 & Class 12 merge cleanly into "Physics")
-  const subjectFolders = useMemo(() => buildSubjectFolders(notes), [notes]);
+  // Level 1: Subjects (ONLY chapter-organized notes go into folders; standalone PDFs appear directly)
+  const subjectFolders = useMemo(() => buildSubjectFolders(folderNotes), [folderNotes]);
 
   // Level 2: Class / Track folders within selectedSubject
   const classFolders = useMemo(
-    () => (selectedSubject ? buildClassFolders(notes, selectedSubject) : []),
-    [notes, selectedSubject]
+    () => (selectedSubject ? buildClassFolders(folderNotes, selectedSubject) : []),
+    [folderNotes, selectedSubject]
   );
 
   // Level 3: Chapters within selectedSubject + selectedClass
   const chapterFolders = useMemo(
-    () => (selectedSubject && selectedClass ? buildChapterFolders(notes, selectedSubject, selectedClass) : []),
-    [notes, selectedSubject, selectedClass]
+    () => (selectedSubject && selectedClass ? buildChapterFolders(folderNotes, selectedSubject, selectedClass) : []),
+    [folderNotes, selectedSubject, selectedClass]
   );
 
   // Level 4: PDFs within selectedSubject + selectedClass + selectedChapter
   const activeChapterPdfs = useMemo(
     () =>
       selectedSubject && selectedClass && selectedChapter
-        ? getChapterPdfs(notes, selectedSubject, selectedClass, selectedChapter)
+        ? getChapterPdfs(folderNotes, selectedSubject, selectedClass, selectedChapter)
         : [],
-    [notes, selectedSubject, selectedClass, selectedChapter]
+    [folderNotes, selectedSubject, selectedClass, selectedChapter]
   );
 
   // Drill-down navigation helpers
@@ -505,21 +524,44 @@ export default function NotesPage() {
             transition={{ duration: 0.22, ease: EASE }}
             className="space-y-2.5"
           >
-            {/* LEVEL 0: SUBJECTS */}
+            {/* LEVEL 0: STANDALONE PDFs (direct, NOT in folders) + CHAPTER FOLDERS (when present) */}
             {depth === 0 && (
-              <>
-                <p className="px-1 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  Select Subject ({subjectFolders.length})
-                </p>
-                {subjectFolders.map((subj) => (
-                  <FolderRow
-                    key={subj.name}
-                    title={subj.name}
-                    subtitle={`${subj.files} file${subj.files === 1 ? '' : 's'} · ${subj.chapterCount} chapter${subj.chapterCount === 1 ? '' : 's'}`}
-                    onClick={() => drillSubject(subj.name)}
-                  />
-                ))}
-              </>
+              <div className="space-y-5">
+                {standaloneNotes.length > 0 && (
+                  <div className="space-y-2.5">
+                    <p className="px-1 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                      Study Notes &amp; PDFs ({standaloneNotes.length})
+                    </p>
+                    {standaloneNotes.map((note) => (
+                      <PdfFileRow
+                        key={note.id}
+                        note={note}
+                        entitlementId={getEntitlementId(note)}
+                        onOpenFree={openFreeNote}
+                        onOpenPurchased={(entId) => router.push(`/viewer/${entId}`)}
+                        onBuy={handleBuy}
+                        showFolderMeta
+                      />
+                    ))}
+                  </div>
+                )}
+
+                {subjectFolders.length > 0 && (
+                  <div className="space-y-2.5">
+                    <p className="px-1 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                      Chapter Folders ({subjectFolders.length} Subject{subjectFolders.length === 1 ? '' : 's'})
+                    </p>
+                    {subjectFolders.map((subj) => (
+                      <FolderRow
+                        key={subj.name}
+                        title={subj.name}
+                        subtitle={`${subj.files} file${subj.files === 1 ? '' : 's'} · ${subj.chapterCount} chapter${subj.chapterCount === 1 ? '' : 's'}`}
+                        onClick={() => drillSubject(subj.name)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
             )}
 
             {/* LEVEL 1: CLASS / TRACK */}

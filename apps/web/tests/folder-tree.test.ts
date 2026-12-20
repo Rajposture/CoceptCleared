@@ -8,6 +8,7 @@ import {
   getChapterPdfs,
   getClassFolderName,
   getEntitlementTargetHref,
+  partitionStandaloneAndFolderNotes,
   searchFolderNotes,
   type FolderNoteInput,
   type PurchaseEntitlementRow,
@@ -122,6 +123,12 @@ describe('Folder Drill-Down Tree (Subject -> Class -> Chapter -> PDFs)', () => {
     expect(searchFolderNotes(SAMPLE_NOTES, 'limits').map((n) => n.id)).toEqual(['note-1', 'note-2']);
     expect(searchFolderNotes(SAMPLE_NOTES, 'vectors').map((n) => n.id)).toEqual(['note-4']);
     expect(searchFolderNotes(SAMPLE_NOTES, 'physics').map((n) => n.id)).toEqual(['note-5']);
+  });
+
+  it('partitions separately published standalone PDFs outside folders while keeping chapter PDFs in folders', () => {
+    const { standaloneNotes, folderNotes } = partitionStandaloneAndFolderNotes(SAMPLE_NOTES);
+    expect(standaloneNotes.map((n) => n.id)).toEqual(['note-5']);
+    expect(folderNotes.map((n) => n.id)).toEqual(['note-1', 'note-2', 'note-3', 'note-4']);
   });
 });
 
