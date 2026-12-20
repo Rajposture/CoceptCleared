@@ -228,7 +228,10 @@ export default function NotesPage() {
     setError(null);
     try {
       const targetNote = notes.find((n) => n.id === noteId);
-      const blob = await fetchAuthenticatedBlob(`/notes/${noteId}/access`, { method: 'POST' });
+      const blob = await fetchAuthenticatedBlob(`/notes/${noteId}/access`, {
+        method: 'POST',
+        includeDeviceToken: true,
+      });
       openPdfBlobCrossPlatform(blob, targetNote?.title || 'ConceptCleared_Notes');
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Unable to stream note');

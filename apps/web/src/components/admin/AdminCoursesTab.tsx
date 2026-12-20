@@ -39,6 +39,7 @@ export function AdminCoursesTab({
 }) {
   const [courses, setCourses] = useState<CourseSummary[]>([]);
   const [modules, setModules] = useState<ModuleOption[]>([]);
+  const [mobileSection, setMobileSection] = useState<'course' | 'module' | 'lesson' | 'pdf'>('course');
 
   // Course form
   const [title, setTitle] = useState('');
@@ -278,11 +279,38 @@ export function AdminCoursesTab({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 md:space-y-6">
+      {/* Mobile Compact Workflow Selector (eliminates 4-form endless scroll wall) */}
+      <div className="grid grid-cols-4 gap-1 rounded-xl border border-slate-200/80 bg-white p-1 shadow-2xs dark:border-slate-800 dark:bg-slate-900 md:hidden">
+        {(
+          [
+            { id: 'course', label: 'Course' },
+            { id: 'module', label: 'Modules' },
+            { id: 'lesson', label: 'Lectures' },
+            { id: 'pdf', label: 'PDFs' },
+          ] as const
+        ).map((sec) => (
+          <button
+            key={sec.id}
+            type="button"
+            onClick={() => setMobileSection(sec.id)}
+            className={`rounded-lg py-1.5 text-[11px] font-semibold transition ${
+              mobileSection === sec.id
+                ? 'bg-slate-900 text-white dark:bg-baby-500'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            {sec.label}
+          </button>
+        ))}
+      </div>
+
       {/* 1. Create Course */}
       <form
         onSubmit={handleCreateCourse}
-        className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900"
+        className={`space-y-4 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900 sm:p-6 ${
+          mobileSection !== 'course' ? 'hidden md:block' : 'block'
+        }`}
       >
         <h2 className="flex items-center gap-2 text-base font-semibold">
           <BookPlus className="h-5 w-5 text-baby-500" />
@@ -359,10 +387,16 @@ export function AdminCoursesTab({
       </form>
 
       {/* 2. Add Module & Video Lesson */}
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div
+        className={`grid gap-4 md:gap-6 lg:grid-cols-2 ${
+          mobileSection !== 'module' && mobileSection !== 'lesson' ? 'hidden md:grid' : 'grid'
+        }`}
+      >
         <form
           onSubmit={handleCreateModule}
-          className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
+          className={`space-y-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900 sm:p-5 ${
+            mobileSection !== 'module' ? 'hidden md:block' : 'block'
+          }`}
         >
           <h3 className="flex items-center gap-2 text-sm font-semibold">
             <FolderPlus className="h-4 w-4 text-baby-500" />
@@ -413,7 +447,9 @@ export function AdminCoursesTab({
 
         <form
           onSubmit={handleCreateLesson}
-          className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
+          className={`space-y-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900 sm:p-5 ${
+            mobileSection !== 'lesson' ? 'hidden md:block' : 'block'
+          }`}
         >
           <h3 className="flex items-center gap-2 text-sm font-semibold">
             <Video className="h-4 w-4 text-baby-500" />
@@ -508,7 +544,9 @@ export function AdminCoursesTab({
       {/* 4. Upload PDF into Course Content */}
       <form
         onSubmit={handleUploadCoursePdf}
-        className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900"
+        className={`space-y-4 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900 sm:p-6 ${
+          mobileSection !== 'pdf' ? 'hidden md:block' : 'block'
+        }`}
       >
         <h3 className="flex items-center gap-2 text-sm font-semibold">
           <FileUp className="h-4 w-4 text-rose-500" />
@@ -586,13 +624,19 @@ export function AdminCoursesTab({
               />
             )}
           </div>
-          <input
-            type="file"
-            accept="application/pdf"
-            required
-            onChange={(e) => setPdfFile(e.target.files?.[0] ?? null)}
-            className="text-xs"
-          />
+          <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-3.5 py-2.5 text-xs transition hover:border-baby-400 dark:border-slate-700 dark:bg-slate-950/60">
+            <span className="truncate font-semibold text-slate-700 dark:text-slate-200">
+              {pdfFile ? `${pdfFile.name} (${(pdfFile.size / 1024).toFixed(0)} KB)` : 'Tap to choose PDF file...'}
+            </span>
+            <FileUp className="h-4 w-4 shrink-0 text-baby-500" />
+            <input
+              type="file"
+              accept="application/pdf"
+              required
+              onChange={(e) => setPdfFile(e.target.files?.[0] ?? null)}
+              className="sr-only"
+            />
+          </label>
         </div>
         <button
           type="submit"

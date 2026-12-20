@@ -118,6 +118,7 @@ export default function CheckoutVerificationPage() {
         }
       );
       invalidateCache('auth:');
+      invalidateCache('pub:');
       if (res.data?.status === 'APPROVED') {
         setOrder((prev) =>
           prev
@@ -148,6 +149,15 @@ export default function CheckoutVerificationPage() {
 
   const mins = Math.floor(secondsLeft / 60);
   const secs = String(secondsLeft % 60).padStart(2, '0');
+  const productType = order.product?.product_type || 'NOTE';
+  const productNoun =
+    productType === 'COURSE'
+      ? 'Course'
+      : productType === 'TEST_SERIES'
+        ? 'Test Series'
+        : productType === 'BUNDLE'
+          ? 'Study Bundle'
+          : 'Watermarked PDF';
 
   return (
     <div className="mx-auto max-w-3xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900">
@@ -219,7 +229,7 @@ export default function CheckoutVerificationPage() {
               {upiLaunched && (
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-800 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-300">
                   <strong>Paid in your UPI app?</strong> Enter your 12-digit UTR / UPI Transaction ID from your payment
-                  receipt below and tap <strong>Confirm Payment &amp; Unlock Instantly</strong> — your watermarked PDF
+                  receipt below and tap <strong>Confirm Payment &amp; Unlock Instantly</strong> — your {productNoun.toLowerCase()}{' '}
                   unlocks right away.
                 </div>
               )}
@@ -233,7 +243,7 @@ export default function CheckoutVerificationPage() {
               <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
                 1. Scan the QR code or tap <strong>Pay via UPI App</strong> to pay{' '}
                 <strong className="text-slate-800 dark:text-slate-200">₹{order.amountInr}</strong>.<br />
-                2. Paste your 12-digit UTR / Reference ID below for <strong>instant PDF unlock</strong> (no wait).
+                2. Paste your 12-digit UTR / Reference ID below for <strong>instant {productNoun.toLowerCase()} unlock</strong> (no waiting).
               </p>
 
               <div>
@@ -277,7 +287,7 @@ export default function CheckoutVerificationPage() {
               </button>
               <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
                 <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
-                Instant activation • Personalized watermarked PDF ready immediately
+                Instant activation • {productNoun} unlocks immediately with zero approval wait
               </div>
             </div>
           </form>
@@ -305,14 +315,18 @@ export default function CheckoutVerificationPage() {
 
           <p className="mx-auto mt-2 max-w-md text-sm text-slate-500 dark:text-slate-400">
             {order.status === 'APPROVED'
-              ? 'Your purchase is active! Tap below to view and download your personalized watermarked PDF immediately.'
+              ? productType === 'COURSE'
+                ? 'Your course enrollment is active immediately! Tap below to open lectures and course PDFs right away.'
+                : productType === 'TEST_SERIES'
+                  ? 'Your CBT test series is active immediately! Tap below to start attempting tests now.'
+                  : 'Your purchase is active! Tap below to view and download your personalized watermarked PDF immediately.'
               : order.status === 'UNDER_REVIEW'
                 ? 'Finalizing your payment verification. This page refreshes automatically every 5 seconds.'
                 : 'Please create a new payment order or contact support if your amount was debited.'}
           </p>
 
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-            {order.status === 'APPROVED' && order.product?.product_type === 'NOTE' && order.purchaseId && (
+            {order.status === 'APPROVED' && productType === 'NOTE' && order.purchaseId && (
               <Link
                 href={`/viewer/${order.purchaseId}`}
                 className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-500"
@@ -321,16 +335,22 @@ export default function CheckoutVerificationPage() {
                 Open Unlocked PDF Now
               </Link>
             )}
-            {order.status === 'APPROVED' &&
-              order.product?.product_type === 'COURSE' &&
-              order.product?.reference_id && (
-                <Link
-                  href={`/courses/${order.product.reference_id}`}
-                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-500"
-                >
-                  Open Course Now
-                </Link>
-              )}
+            {order.status === 'APPROVED' && productType === 'COURSE' && order.product?.reference_id && (
+              <Link
+                href={`/courses/${order.product.reference_id}`}
+                className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-500"
+              >
+                Open Course Now
+              </Link>
+            )}
+            {order.status === 'APPROVED' && productType === 'TEST_SERIES' && (
+              <Link
+                href="/tests"
+                className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-500"
+              >
+                Start CBT Tests Now
+              </Link>
+            )}
             {order.status === 'UNDER_REVIEW' && (
               <button
                 type="button"
@@ -342,10 +362,10 @@ export default function CheckoutVerificationPage() {
               </button>
             )}
             <Link
-              href={order.status === 'APPROVED' ? '/notes' : '/dashboard'}
+              href={order.status === 'APPROVED' && productType === 'NOTE' ? '/notes' : '/dashboard'}
               className="rounded-xl bg-baby-500 px-5 py-2.5 text-sm font-semibold text-white hover:bg-baby-600"
             >
-              {order.status === 'APPROVED' ? 'Go to Study Notes' : 'Go to Dashboard'}
+              {order.status === 'APPROVED' && productType === 'NOTE' ? 'Go to Study Notes' : 'Go to Dashboard'}
             </Link>
           </div>
         </div>

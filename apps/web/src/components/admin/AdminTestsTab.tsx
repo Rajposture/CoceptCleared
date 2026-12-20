@@ -39,6 +39,7 @@ export function AdminTestsTab({
   const [seriesList, setSeriesList] = useState<TestSeriesItem[]>([]);
   const [questions, setQuestions] = useState<QuestionItem[]>([]);
   const [chapters, setChapters] = useState<OptionItem[]>([]);
+  const [mobileSection, setMobileSection] = useState<'series' | 'question' | 'test'>('series');
 
   // 1. Test Series state
   const [seriesProgId, setSeriesProgId] = useState(programmes[0]?.id ?? '');
@@ -242,11 +243,37 @@ export function AdminTestsTab({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 md:space-y-6">
+      {/* Mobile Compact 3-Step Workflow Selector */}
+      <div className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200/80 bg-white p-1 shadow-2xs dark:border-slate-800 dark:bg-slate-900 md:hidden">
+        {(
+          [
+            { id: 'series', label: '1. Series' },
+            { id: 'question', label: '2. Question' },
+            { id: 'test', label: '3. Publish' },
+          ] as const
+        ).map((sec) => (
+          <button
+            key={sec.id}
+            type="button"
+            onClick={() => setMobileSection(sec.id)}
+            className={`rounded-lg py-1.5 text-[11px] font-semibold transition ${
+              mobileSection === sec.id
+                ? 'bg-slate-900 text-white dark:bg-baby-500'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            {sec.label}
+          </button>
+        ))}
+      </div>
+
       {/* 1. Create Test Series */}
       <form
         onSubmit={handleCreateSeries}
-        className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900"
+        className={`space-y-4 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900 sm:p-6 ${
+          mobileSection !== 'series' ? 'hidden md:block' : 'block'
+        }`}
       >
         <h2 className="flex items-center gap-2 text-base font-semibold">
           <Trophy className="h-5 w-5 text-baby-500" />
@@ -318,7 +345,9 @@ export function AdminTestsTab({
       {/* 2. Add Question to Question Bank */}
       <form
         onSubmit={handleCreateQuestion}
-        className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900"
+        className={`space-y-4 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900 sm:p-6 ${
+          mobileSection !== 'question' ? 'hidden md:block' : 'block'
+        }`}
       >
         <h2 className="flex items-center gap-2 text-base font-semibold">
           <HelpCircle className="h-5 w-5 text-baby-500" />
@@ -468,7 +497,9 @@ export function AdminTestsTab({
       {/* 3. Create & Publish CBT Examination */}
       <form
         onSubmit={handleCreateTest}
-        className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900"
+        className={`space-y-4 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900 sm:p-6 ${
+          mobileSection !== 'test' ? 'hidden md:block' : 'block'
+        }`}
       >
         <h2 className="flex items-center gap-2 text-base font-semibold">
           <FilePlus2 className="h-5 w-5 text-baby-500" />

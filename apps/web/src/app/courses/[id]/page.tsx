@@ -98,7 +98,7 @@ export default function CourseDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const reduce = useReducedMotion();
-  const { profile } = useAuth();
+  const { profile, activeDevice, registerDevice } = useAuth();
 
   const [course, setCourse] = useState<CourseDetail | null>(null);
   const [notePurchaseMap, setNotePurchaseMap] = useState<Record<string, string>>({});
@@ -167,7 +167,14 @@ export default function CourseDetailPage() {
     setError(null);
     try {
       const targetNote = (course?.related_notes ?? []).find((n) => n.id === noteId);
-      const blob = await fetchAuthenticatedBlob(`/notes/${noteId}/access`, { method: 'POST' });
+      // Auto-bind study device for paid course-unlocked PDFs so enforceSingleDevice succeeds immediately
+      if (!targetNote?.is_free && !activeDevice && profile.role === 'STUDENT') {
+        await registerDevice('Primary Study Device');
+      }
+      const blob = await fetchAuthenticatedBlob(`/notes/${noteId}/access`, {
+        method: 'POST',
+        includeDeviceToken: true,
+      });
       openPdfBlobCrossPlatform(blob, targetNote?.title || 'ConceptCleared_Course_PDF');
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Unable to stream PDF');

@@ -22,16 +22,28 @@ lessonsRouter.get('/:id', requireAuth, async (req, res, next) => {
     const courseObj = Array.isArray(mod?.courses) ? mod?.courses[0] : mod?.courses;
 
     if (req.user!.role !== 'ADMIN' && !lesson.is_free_preview && !courseObj?.is_free) {
-      const { data: enrollment } = await supabaseAdmin
-        .from('enrollments')
-        .select('id, status, expires_at')
-        .eq('user_id', req.user!.id)
-        .eq('course_id', mod?.course_id)
-        .eq('status', 'ACTIVE')
-        .gt('expires_at', new Date().toISOString())
-        .maybeSingle();
+      const nowIso = new Date().toISOString();
+      const [{ data: enrollment }, { data: courseEnt }] = await Promise.all([
+        supabaseAdmin
+          .from('enrollments')
+          .select('id')
+          .eq('user_id', req.user!.id)
+          .eq('course_id', mod?.course_id)
+          .eq('status', 'ACTIVE')
+          .gt('expires_at', nowIso)
+          .maybeSingle(),
+        supabaseAdmin
+          .from('entitlements')
+          .select('id')
+          .eq('user_id', req.user!.id)
+          .eq('product_type', 'COURSE')
+          .eq('reference_id', mod?.course_id)
+          .eq('status', 'ACTIVE')
+          .gt('expires_at', nowIso)
+          .maybeSingle(),
+      ]);
 
-      if (!enrollment) {
+      if (!enrollment && !courseEnt) {
         return next(Errors.forbidden('Active course enrollment is required to watch this lesson'));
       }
     }

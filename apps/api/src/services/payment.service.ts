@@ -351,17 +351,28 @@ export async function submitOrderUtr(params: {
     },
   });
 
+  const productLabel =
+    product.product_type === 'COURSE'
+      ? 'Course'
+      : product.product_type === 'TEST_SERIES'
+        ? 'Test Series'
+        : product.product_type === 'BUNDLE'
+          ? 'Bundle'
+          : 'PDF';
+
   await createInAppNotification({
     userId: order.user_id,
     category: 'PAYMENT',
-    title: 'Payment Confirmed & PDF Unlocked',
-    message: `Your payment for ${product.title} (Order ${order.order_number}) is confirmed. Access is active immediately.`,
+    title: `Payment Confirmed & ${productLabel} Unlocked`,
+    message: `Your payment for ${product.title} (Order ${order.order_number}) is confirmed. Your ${productLabel.toLowerCase()} is active immediately.`,
     actionUrl:
       product.product_type === 'NOTE'
         ? `/viewer/${purchase.id}`
         : product.product_type === 'COURSE'
           ? `/courses/${product.reference_id}`
-          : '/dashboard',
+          : product.product_type === 'TEST_SERIES'
+            ? '/tests'
+            : '/dashboard',
   });
 
   return {
