@@ -26,8 +26,10 @@ packages/shared-types/dist/
 *.tsbuildinfo
 
 # Android / Capacitor Build Artifacts
+apps/web/android/build/
 apps/web/android/app/build/
 apps/web/android/.gradle/
+apps/web/android/.idea/
 apps/web/android/local.properties
 *.apk
 *.aab
