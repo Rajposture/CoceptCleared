@@ -150,7 +150,10 @@ export async function ensureIndividualizedPdf(params: {
     .gt('expires_at', new Date().toISOString())
     .maybeSingle();
 
-  if (existingArtifact) {
+  const hasNonPersonalWatermark =
+    typeof existingArtifact?.watermark_text === 'string' &&
+    existingArtifact.watermark_text.startsWith('ConceptCleared Protected Content | Ref: ');
+  if (existingArtifact && hasNonPersonalWatermark) {
     if (params.resendPasswordEmail) {
       await sendPdfPasswordEmail({
         userId: user.id,
@@ -195,8 +198,6 @@ export async function ensureIndividualizedPdf(params: {
         body: JSON.stringify({
           storage_object_key: versionRow.storage_object_key,
           supabase_destination_path: destinationPath,
-          student_name: user.full_name,
-          student_email: user.email,
           purchase_id: purchase.purchase_code,
           user_password: plainPdfPassword,
           encrypt_pdf: true,
@@ -227,8 +228,6 @@ export async function ensureIndividualizedPdf(params: {
     const masterBuffer = await downloadPrivateMasterBuffer(versionRow.storage_object_key);
     const wm = await watermarkPdfInNode({
       masterPdfBuffer: masterBuffer,
-      studentName: user.full_name,
-      studentEmail: user.email,
       purchaseCode: purchase.purchase_code,
       noteTitle: note.title,
     });

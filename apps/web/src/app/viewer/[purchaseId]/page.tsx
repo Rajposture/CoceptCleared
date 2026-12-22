@@ -15,7 +15,6 @@ interface DocumentAccessMeta {
   pageCount: number;
   accessMode: 'VIEW_ONLY' | 'WATERMARKED_DOWNLOAD';
   expiresAt: string;
-  watermarkBanner: string;
 }
 
 export default function ProtectedViewerPage() {
@@ -137,7 +136,7 @@ export default function ProtectedViewerPage() {
           <h1 className="break-words text-base font-bold sm:text-lg">{meta?.title || 'Protected Document Viewer'}</h1>
           {meta && (
             <p className="break-words text-xs text-slate-500">
-              {meta.watermarkBanner} • Expires {new Date(meta.expiresAt).toLocaleDateString()}
+              Purchase {meta.purchaseCode} • Expires {new Date(meta.expiresAt).toLocaleDateString()}
             </p>
           )}
         </div>
@@ -209,10 +208,10 @@ export default function ProtectedViewerPage() {
         </div>
       ) : pdfBlobUrl ? (
         <div className="relative select-none overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 dark:border-slate-800 dark:bg-slate-950">
-          <ForensicWatermarkOverlay label={meta?.watermarkBanner} />
+          <ForensicWatermarkOverlay />
           {meta && (
             <div className="pointer-events-none select-none bg-baby-500/10 px-4 py-1.5 text-center text-xs font-medium text-baby-700 dark:text-baby-300">
-              Licensed View: {meta.watermarkBanner}
+              Protected View
             </div>
           )}
           {/* Clean Mobile PDF Card (Android/iOS browsers don't embed PDF plugins in iframes) */}
@@ -226,7 +225,7 @@ export default function ProtectedViewerPage() {
             </h2>
             <p className="mt-1 flex items-center justify-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
-              Watermarked for your account • {meta?.pageCount ?? 1} page{(meta?.pageCount ?? 1) === 1 ? '' : 's'}
+              Protected PDF • {meta?.pageCount ?? 1} page{(meta?.pageCount ?? 1) === 1 ? '' : 's'}
             </p>
             <div className="mt-5 flex w-full max-w-xs flex-col gap-2.5">
               {meta && meta.accessMode !== 'VIEW_ONLY' ? (
@@ -250,7 +249,7 @@ export default function ProtectedViewerPage() {
                 </>
               ) : (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-800 dark:border-amber-800/50 dark:bg-amber-950/40 dark:text-amber-200">
-                  Strict View-Only Protection is enabled on this PDF. Downloads and screenshots are disabled.
+                  Strict View-Only Protection is enabled. Downloads are disabled; web browsers cannot block device screenshots.
                 </div>
               )}
             </div>

@@ -50,7 +50,6 @@ documentsRouter.post(
         pageCount: note.page_count,
         accessMode: note.access_mode,
         expiresAt: entitlement.expires_at,
-        watermarkBanner: `${req.user!.fullName} • ${req.user!.email} • ${purchase.purchase_code}`,
       });
     } catch (err) {
       return next(err);
@@ -98,8 +97,6 @@ documentsRouter.get(
         try {
           const wm = await watermarkPdfInNode({
             masterPdfBuffer: master,
-            studentName: req.user!.fullName,
-            studentEmail: req.user!.email,
             purchaseCode: purchase.purchase_code,
             noteTitle: note.title,
           });

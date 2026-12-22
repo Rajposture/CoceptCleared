@@ -179,7 +179,7 @@ export function ContentProtectionShield() {
         (mod && !e.shiftKey && key === 'u')
       ) {
         e.preventDefault();
-        showWarning('Browser developer tools cannot be reliably disabled; protected content is watermarked.');
+        showWarning('Browser developer tools cannot be reliably disabled; protected content remains marked.');
         reportCaptureAttempt('DEVTOOLS_ATTEMPT');
       }
     };
@@ -297,7 +297,7 @@ export function ContentProtectionShield() {
             {curtainReason === 'capture' ? 'Capture Attempt Detected' : 'Screen Protected'}
           </h2>
           <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-slate-300">
-            Browser controls deter in-page capture and a visible watermark identifies the account. They cannot prevent
+            Browser controls deter in-page capture and a generic watermark marks protected content. They cannot prevent
             operating-system screenshots or recordings. Tap anywhere to resume.
           </p>
           <div className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold text-emerald-300">

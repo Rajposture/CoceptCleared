@@ -227,6 +227,7 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
       normalizedPath.startsWith('/admin/lessons')
     ) {
       invalidateCache('pub:/courses');
+      invalidateCache('pub:/notes');
     } else if (normalizedPath.startsWith('/admin/test-series') || normalizedPath.startsWith('/admin/tests')) {
       invalidateCache('pub:/test-series');
     } else if (normalizedPath.startsWith('/students/profile')) {

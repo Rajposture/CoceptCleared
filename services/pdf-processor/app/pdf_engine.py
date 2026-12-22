@@ -65,10 +65,9 @@ def validate_pdf_bytes(pdf_bytes: bytes, max_mb: int = 50, max_pages: int = 500)
     return compute_sha256(pdf_bytes), page_count, len(pdf_bytes)
 
 
-def build_watermark_label(student_name: str, student_email: str, purchase_id: str) -> str:
+def build_watermark_label(purchase_id: str) -> str:
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    clean_name = " ".join(student_name.split())[:48]
-    return f"Licensed to {clean_name} ({student_email}) | Purchase: {purchase_id} | {ts}"
+    return f"ConceptCleared Protected Content | Ref: {purchase_id} | {ts}"
 
 
 def _create_overlay_pdf(width: float, height: float, watermark_text: str, page_num: int, total_pages: int) -> bytes:
@@ -96,15 +95,13 @@ def _create_overlay_pdf(width: float, height: float, watermark_text: str, page_n
 
 def personalize_and_encrypt_pdf(
     master_pdf_bytes: bytes,
-    student_name: str,
-    student_email: str,
     purchase_id: str,
     user_password: Optional[str] = None,
     encrypt_pdf: bool = True,
     allow_printing: bool = True,
 ) -> Tuple[bytes, str, int, str, bool]:
     _, page_count, _ = validate_pdf_bytes(master_pdf_bytes)
-    watermark_text = build_watermark_label(student_name, student_email, purchase_id)
+    watermark_text = build_watermark_label(purchase_id)
     owner_password = secrets.token_urlsafe(24)
 
     if HAS_PYMUPDF:
@@ -151,13 +148,13 @@ def personalize_and_encrypt_pdf(
     else:
         reader = PdfReader(io.BytesIO(master_pdf_bytes))
         writer = PdfWriter()
+        writer.append(reader)
         for idx, page in enumerate(reader.pages):
             width = float(page.mediabox.width)
             height = float(page.mediabox.height)
             overlay_bytes = _create_overlay_pdf(width, height, watermark_text, idx + 1, page_count)
             overlay_reader = PdfReader(io.BytesIO(overlay_bytes))
-            page.merge_page(overlay_reader.pages[0])
-            writer.add_page(page)
+            writer.pages[idx].merge_page(overlay_reader.pages[0])
 
         if encrypt_pdf and user_password:
             writer.encrypt(

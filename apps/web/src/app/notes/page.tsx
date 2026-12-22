@@ -199,6 +199,8 @@ export default function NotesPage() {
     setLoading(true);
     cachedApiRequest<NoteItem[]>('/notes?limit=200', {
       ttlMs: 90_000,
+      forceRefresh: true,
+      staleWhileRevalidate: false,
       onRevalidate: (fresh) => setNotes(fresh.data as NoteItem[]),
     })
       .then((res) => setNotes(res.data ?? []))

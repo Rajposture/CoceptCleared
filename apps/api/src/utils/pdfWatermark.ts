@@ -18,24 +18,19 @@ export interface NodeWatermarkResult {
 }
 
 /**
- * Pure-Node.js per-student PDF watermarker powered by pdf-lib.
- * Stamps every page with a diagonal student license watermark + subtle secondary stamp + bottom footer
- * and embeds purchase provenance in PDF metadata. Never depends on an external Python service.
+ * Pure-Node.js PDF watermarker powered by pdf-lib.
+ * Stamps every page with a generic protected-content mark and non-personal purchase reference.
  */
 export async function watermarkPdfInNode(params: {
   masterPdfBuffer: Buffer;
-  studentName: string;
-  studentEmail: string;
   purchaseCode: string;
   noteTitle?: string;
 }): Promise<NodeWatermarkResult> {
-  const safeName = toWinAnsiSafe(params.studentName || 'Student');
-  const safeEmail = toWinAnsiSafe(params.studentEmail || '');
   const safeCode = toWinAnsiSafe(params.purchaseCode || '');
   const year = new Date().getFullYear();
 
-  const watermarkText = `Licensed to ${safeName} (${safeEmail}) | ${safeCode} | ${year}`;
-  const footerText = `ConceptCleared MHT-CET  |  Licensed to ${safeName} (${safeEmail})  |  Ref: ${safeCode}`;
+  const watermarkText = `ConceptCleared Protected Content | Ref: ${safeCode} | ${year}`;
+  const footerText = `ConceptCleared Protected Content | Ref: ${safeCode}`;
 
   const pdfDoc = await PDFDocument.load(params.masterPdfBuffer, {
     ignoreEncryption: true,
@@ -49,7 +44,7 @@ export async function watermarkPdfInNode(params: {
   for (const page of pages) {
     const { width, height } = page.getSize();
 
-    // Scale diagonal font smoothly so long emails never clip off narrow pages
+    // Scale the diagonal font to fit narrow pages.
     const diagonalFontSize = Math.max(10, Math.min(18, Math.floor(width / 36)));
     const textWidth = fontBold.widthOfTextAtSize(watermarkText, diagonalFontSize);
     const angleRad = (32 * Math.PI) / 180;
@@ -68,7 +63,7 @@ export async function watermarkPdfInNode(params: {
     });
 
     // 2. Subtle upper-left & lower-right repeat marks (resistant to casual cropping)
-    const repeatText = `ConceptCleared | ${safeEmail} | ${safeCode}`;
+    const repeatText = `ConceptCleared | Ref: ${safeCode}`;
     const repeatSize = Math.max(9, Math.min(13, Math.floor(width / 48)));
     page.drawText(repeatText, {
       x: width * 0.1,
@@ -102,13 +97,13 @@ export async function watermarkPdfInNode(params: {
     });
   }
 
-  // Embed forensic provenance in PDF document properties
+  // Keep the PDF metadata free of student-identifying information.
   if (params.noteTitle) {
     pdfDoc.setTitle(toWinAnsiSafe(params.noteTitle));
   }
-  pdfDoc.setAuthor(`ConceptCleared (Licensed to ${safeEmail})`);
+  pdfDoc.setAuthor('ConceptCleared');
   pdfDoc.setSubject(`Protected Study Material | Ref: ${safeCode}`);
-  pdfDoc.setKeywords(['ConceptCleared', 'MHT-CET', safeCode, safeEmail]);
+  pdfDoc.setKeywords(['ConceptCleared', 'MHT-CET', safeCode]);
   pdfDoc.setProducer('ConceptCleared Secure PDF Engine');
 
   const outBytes = await pdfDoc.save({ useObjectStreams: true });

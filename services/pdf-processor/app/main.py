@@ -109,8 +109,6 @@ def personalize_pdf_artifact(
         master_bytes = storage.download_from_supabase_masters(req.storage_object_key)
         output_bytes, sha256_hash, page_count, watermark_text, is_encrypted = personalize_and_encrypt_pdf(
             master_pdf_bytes=master_bytes,
-            student_name=req.student_name,
-            student_email=req.student_email,
             purchase_id=req.purchase_id,
             user_password=req.user_password,
             encrypt_pdf=req.encrypt_pdf,

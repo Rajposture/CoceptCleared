@@ -220,7 +220,7 @@ describe('Supabase Storage Replacement & Document Security Tests', () => {
         sha256_hash: 'a'.repeat(64),
         page_count: 2,
         file_size_bytes: 2048,
-        watermark_text: 'Licensed to Aarav Sharma',
+        watermark_text: 'ConceptCleared Protected Content | Ref: PUR-20261211-ABCD1234',
         is_encrypted: true,
       }),
     } as Response);

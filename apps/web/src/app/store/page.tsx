@@ -107,6 +107,8 @@ export default function StorePage() {
       }),
       cachedApiRequest<StoreNote[]>('/notes?limit=200', {
         ttlMs: 15_000,
+        forceRefresh: true,
+        staleWhileRevalidate: false,
         onRevalidate: (fresh) => {
           if (active) setNotes((fresh.data as StoreNote[]) ?? []);
         },

@@ -33,7 +33,6 @@ import {
 import { useAuth } from '@/lib/auth-context';
 import { UpiPaymentModal } from '@/components/UpiPaymentModal';
 import { MediaThumbnail } from '@/components/MediaThumbnail';
-import { ForensicWatermarkOverlay } from '@/components/security/ForensicWatermarkOverlay';
 import {
   buildEntitlementLookup,
   getBaseSubjectName,
@@ -886,7 +885,6 @@ export default function CourseDetailPage() {
                 </button>
               </div>
               <div className="relative overflow-hidden rounded-xl bg-slate-950">
-                <ForensicWatermarkOverlay compact />
                 {activeLesson.lesson.video_provider === 'YOUTUBE_UNLISTED' ? (
                   <iframe
                     title={activeLesson.lesson.title}

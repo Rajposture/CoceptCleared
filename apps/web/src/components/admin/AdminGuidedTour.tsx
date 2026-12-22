@@ -85,7 +85,7 @@ export const ADMIN_GUIDE_STEPS: GuideStep[] = [
       'Leave "Placement" as Standalone PDF to show directly outside folders, or pick a Chapter Folder.',
       'PDFs attached inside Courses will never clutter your standalone Study PDFs section.',
     ],
-    tip: 'Every student copy is automatically watermarked with their name, email, and purchase code.',
+    tip: 'Every student copy is automatically marked with ConceptCleared branding and a non-personal purchase reference.',
     ctaLabel: 'Go to Master PDFs',
     icon: FileText,
     accentClass: 'from-rose-500 to-pink-600',

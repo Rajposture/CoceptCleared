@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiClientError, apiRequest, getApiBaseUrl } from '../src/lib/api';
+import { ApiClientError, apiRequest, cachedApiRequest, getApiBaseUrl } from '../src/lib/api';
+import { invalidateCache, readCache, writeCache } from '../src/lib/cache';
 
 describe('Web API Client', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    invalidateCache();
     delete process.env.NEXT_PUBLIC_API_URL;
   });
 
@@ -46,5 +48,43 @@ describe('Web API Client', () => {
       code: 'FORBIDDEN',
       message: 'Device registration required',
     });
+  });
+
+  it('bypasses stale Study PDF catalog cache when refreshing the student panel', async () => {
+    writeCache(
+      'pub:/notes?limit=200',
+      { success: true, data: [{ id: 'course-pdf' }] },
+      60_000,
+      false
+    );
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ success: true, data: [{ id: 'standalone-pdf' }] }),
+    } as Response);
+
+    const response = await cachedApiRequest<Array<{ id: string }>>('/notes?limit=200', {
+      forceRefresh: true,
+      staleWhileRevalidate: false,
+    });
+
+    expect(response.data).toEqual([{ id: 'standalone-pdf' }]);
+  });
+
+  it('invalidates the Study PDF catalog cache after a course PDF is attached', async () => {
+    writeCache('pub:/notes?limit=200', { success: true, data: [] }, 60_000, false);
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      status: 201,
+      json: async () => ({ success: true, data: { courseId: 'course-1', noteId: 'course-pdf' } }),
+    } as Response);
+
+    await apiRequest('/admin/courses/course-1/notes', {
+      method: 'POST',
+      body: { noteId: 'course-pdf' },
+      auth: true,
+    });
+
+    expect(readCache('pub:/notes?limit=200')).toBeNull();
   });
 });

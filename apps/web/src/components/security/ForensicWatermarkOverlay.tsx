@@ -13,15 +13,13 @@ const POSITIONS = [
 ] as const;
 
 /**
- * Dynamic forensic watermark displayed across student screens and protected learning content.
- * Gently drifts every 9 seconds to help attribute captured material to the licensed account.
+ * Generic protected-content mark displayed across student screens.
+ * It deliberately does not render student name or email.
  */
 export function ForensicWatermarkOverlay({
-  label,
   compact = false,
   fixed = false,
 }: {
-  label?: string;
   compact?: boolean;
   fixed?: boolean;
 }) {
@@ -48,7 +46,7 @@ export function ForensicWatermarkOverlay({
 
   if (!profile || profile.role === 'ADMIN') return null;
 
-  const text = label || `${profile.full_name} • ${profile.email}`;
+  const text = 'ConceptCleared • Protected Content';
 
   return (
     <div

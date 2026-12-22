@@ -50,11 +50,11 @@ Required Render environment variables for `conceptcleared-api`:
    ```powershell
    npm install @capacitor/core @capacitor/cli @capacitor/android
    npx cap add android
-   npm run android:secure
-   npx cap sync android
+   npm run android:sync
    npx cap open android
    ```
-   Web browsers cannot block operating-system screenshots or recordings. The web app uses best-effort shortcut/print deterrence, a focus-loss curtain, and visible account watermarks; do not treat these as DRM or a guarantee against capture.
+   Build and install a fresh APK after enabling this native flag; an already-installed APK will not gain screenshot protection from a web deployment. The APK wraps the remote Vercel app, and its native Android `FLAG_SECURE` blocks ordinary OS screenshot and recording capture on supported devices. Mobile browsers and PWAs cannot block OS-level screenshots or recordings; web-side deterrence is best-effort only.
+   The app watermark is generic and does not display a student's name or email.
 3. In Android Studio, choose **Build -> Generate Signed App Bundle / APK -> APK** to produce your release `.apk`.
    - `apps/api` automatically allows `capacitor://localhost`, `https://localhost`, and `http://localhost` via CORS with credentials enabled.
 

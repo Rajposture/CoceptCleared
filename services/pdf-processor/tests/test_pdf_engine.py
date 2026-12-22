@@ -44,16 +44,15 @@ class TestPdfSecurityEngine(unittest.TestCase):
         raw = make_sample_pdf(pages=2)
         out_bytes, digest, page_count, wm_text, is_encrypted = personalize_and_encrypt_pdf(
             master_pdf_bytes=raw,
-            student_name="Aarav Sharma",
-            student_email="aarav@example.com",
             purchase_id="PUR-20261211-ABCD1234",
             user_password="StrongPdfPass99!",
             encrypt_pdf=True,
         )
         self.assertTrue(is_encrypted)
         self.assertEqual(page_count, 2)
-        self.assertIn("Aarav Sharma", wm_text)
         self.assertIn("PUR-20261211-ABCD1234", wm_text)
+        self.assertNotIn("Aarav Sharma", wm_text)
+        self.assertNotIn("@", wm_text)
         self.assertEqual(len(digest), 64)
 
         reader = PdfReader(io.BytesIO(out_bytes))
@@ -64,6 +63,8 @@ class TestPdfSecurityEngine(unittest.TestCase):
         self.assertGreater(reader.decrypt("StrongPdfPass99!"), 0)
         extracted = reader.pages[0].extract_text()
         self.assertIn("PUR-20261211-ABCD1234", extracted)
+        self.assertNotIn("Aarav Sharma", extracted)
+        self.assertNotIn("aarav@example.com", extracted)
 
     def test_optimize_master_pdf_preserves_valid_pages_and_hashes(self):
         raw = make_sample_pdf(pages=2)

@@ -186,8 +186,6 @@ notesRouter.post('/:id/access', requireAuth, pdfDownloadRateLimiter, async (req,
       try {
         const wm = await watermarkPdfInNode({
           masterPdfBuffer: masterBuf,
-          studentName: req.user!.fullName,
-          studentEmail: req.user!.email,
           purchaseCode: licenseRef,
           noteTitle: note.title,
         });
