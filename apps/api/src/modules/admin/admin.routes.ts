@@ -5,7 +5,6 @@ import { requireRole } from '../../middleware/rbac';
 import { validateBody } from '../../middleware/validate';
 import {
   adminRejectPaymentSchema,
-  adminVerifyPaymentSchema,
   createCouponSchema,
   createRefundSchema,
 } from '../../validators/payments.schema';
@@ -32,7 +31,9 @@ import {
 } from '../../validators/notes.schema';
 import { createTestSchema, createTestSeriesSchema } from '../../validators/exams.schema';
 import { createAssignmentSchema, gradeAssignmentSchema } from '../../validators/assignments.schema';
-import { adminApprovePaymentOrder, adminRejectPaymentOrder } from '../../services/payment.service';
+import { adminRejectPaymentOrder } from '../../services/payment.service';
+import { getActivePaymentGatewayMode, isCashfreeConfigured } from '../../services/cashfree.service';
+import { env } from '../../config/env';
 import {
   deleteManagedThumbnailByUrl,
   deletePrivateMasterObject,
@@ -1575,13 +1576,21 @@ adminRouter.delete('/notes/:id', async (req, res, next) => {
   }
 });
 
-// Manual UPI Payments Verification & Entitlement Management
+// Completed Payments & Revenue Ledger (Manual admin approval has been permanently removed)
 adminRouter.get('/payments', async (req, res, next) => {
   try {
     let query = supabaseAdmin
       .from('payment_orders')
       .select('*, profiles(id, full_name, email), products(id, title, product_type)');
-    if (req.query.status) query = query.eq('status', String(req.query.status));
+
+    const requestedStatus = typeof req.query.status === 'string' ? req.query.status.toUpperCase() : '';
+    if (requestedStatus === 'APPROVED' || requestedStatus === 'REJECTED') {
+      query = query.eq('status', requestedStatus);
+    } else {
+      // Never clutter Admin with unpaid / abandoned checkout attempts or manual approval requests
+      query = query.in('status', ['APPROVED', 'REJECTED']);
+    }
+
     const { data, error } = await query.order('created_at', { ascending: false }).limit(100);
     if (error) return next(error);
     return sendSuccess(res, data ?? []);
@@ -1590,19 +1599,21 @@ adminRouter.get('/payments', async (req, res, next) => {
   }
 });
 
-adminRouter.post('/payments/:id/verify', validateBody(adminVerifyPaymentSchema), async (req, res, next) => {
-  try {
-    const result = await adminApprovePaymentOrder({
-      orderId: req.params.id,
-      adminId: req.user!.id,
-      verifiedAmountInr: req.body.verifiedAmountInr,
-      notes: req.body.notes,
-    });
-    return sendSuccess(res, result, 'Payment verified and entitlement activated');
-  } catch (err) {
-    return next(err);
-  }
+adminRouter.get('/payment-gateway/status', async (_req, res) => {
+  return sendSuccess(res, {
+    gatewayMode: getActivePaymentGatewayMode(),
+    cashfreeEnabled: isCashfreeConfigured(),
+    cashfreeEnv: env.CASHFREE_ENV,
+  });
 });
+
+adminRouter.post('/payments/:id/verify', (_req, _res, next) =>
+  next(
+    Errors.gone(
+      'Manual admin payment approval has been removed. All student payments verify and unlock automatically.'
+    )
+  )
+);
 
 adminRouter.post('/payments/:id/reject', validateBody(adminRejectPaymentSchema), async (req, res, next) => {
   try {

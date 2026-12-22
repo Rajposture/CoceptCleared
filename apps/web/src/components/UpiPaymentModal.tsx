@@ -26,7 +26,11 @@ export function UpiPaymentModal({
     setLoading(true);
     setError(null);
     try {
-      const res = await apiRequest<{ id: string }>('/payments/orders', {
+      const res = await apiRequest<{
+        id: string;
+        gatewayMode?: 'CASHFREE' | 'DIRECT_UPI';
+        paymentUrl?: string | null;
+      }>('/payments/orders', {
         method: 'POST',
         auth: true,
         body: {
@@ -35,9 +39,13 @@ export function UpiPaymentModal({
         },
       });
       onClose();
+      if (res.data.gatewayMode === 'CASHFREE' && res.data.paymentUrl) {
+        window.location.assign(res.data.paymentUrl);
+        return;
+      }
       router.push(`/checkout/${res.data.id}`);
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Could not create UPI order');
+      setError(err instanceof ApiClientError ? err.message : 'Could not start UPI checkout');
     } finally {
       setLoading(false);
     }
@@ -91,11 +99,11 @@ export function UpiPaymentModal({
             onClick={() => void handleProceedToCheckout()}
             className="w-full rounded-xl bg-gradient-to-r from-baby-500 to-baby-600 px-4 py-2.5 text-sm font-semibold text-white hover:opacity-95 disabled:opacity-60"
           >
-            {loading ? 'Creating Order...' : 'Proceed to Instant UPI Checkout'}
+            {loading ? 'Opening UPI Checkout...' : `Pay ₹${priceInr} via UPI`}
           </button>
           <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
-            Zero admin wait • Unlocks immediately after UPI confirmation
+            Unlocks automatically after UPI payment — zero admin wait
           </div>
         </div>
       </div>

@@ -2,9 +2,8 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { CheckCircle2, ClipboardList, CreditCard, Send } from 'lucide-react';
+import { ClipboardList, CreditCard, Send } from 'lucide-react';
 import { apiRequest, ApiClientError } from '@/lib/api';
-import { invalidateCache } from '@/lib/cache';
 
 export interface AssignmentRow {
   id: string;
@@ -162,40 +161,10 @@ export function AssignmentsTab({
 
 export function PaymentsTab({
   payments,
-  onUpdated,
 }: {
   payments: PaymentOrderRow[];
-  onUpdated: () => Promise<void>;
+  onUpdated?: () => Promise<void>;
 }) {
-  const [utrOrderId, setUtrOrderId] = useState<string | null>(null);
-  const [utr, setUtr] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const handleSubmitUtr = async (orderId: string) => {
-    setSubmitting(true);
-    setError(null);
-    setMsg(null);
-    try {
-      const res = await apiRequest(`/payments/orders/${orderId}/submit`, {
-        method: 'POST',
-        auth: true,
-        body: { utrNumber: utr.trim().replace(/[\s\-_/]+/g, '') },
-      });
-      invalidateCache('auth:');
-      invalidateCache('pub:');
-      setUtrOrderId(null);
-      setUtr('');
-      setMsg(res.message || 'Payment confirmed! Access unlocked immediately.');
-      await onUpdated();
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Unable to submit UTR');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   if (payments.length === 0) {
     return (
       <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500 dark:border-slate-800">
@@ -206,18 +175,6 @@ export function PaymentsTab({
 
   return (
     <div className="space-y-3">
-      {msg && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-700 dark:border-emerald-900/50 dark:bg-emerald-950/40 dark:text-emerald-300">
-          <CheckCircle2 className="h-4 w-4" />
-          {msg}
-        </div>
-      )}
-      {error && (
-        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
-          {error}
-        </div>
-      )}
-
       {payments.map((ord) => (
         <div
           key={ord.id}
@@ -232,7 +189,7 @@ export function PaymentsTab({
                 <div className="text-sm font-semibold">{ord.products?.title || ord.order_number}</div>
                 <div className="text-xs text-slate-500">
                   Order #{ord.order_number} • ₹{ord.final_amount_inr}
-                  {ord.utr_number ? ` • UTR: ${ord.utr_number}` : ''}
+                  {ord.utr_number ? ` • Ref: ${ord.utr_number}` : ''}
                 </div>
               </div>
             </div>
@@ -250,48 +207,15 @@ export function PaymentsTab({
                 {ord.status === 'APPROVED' ? 'Unlocked' : ord.status.replace('_', ' ')}
               </span>
               {ord.status === 'PENDING_PAYMENT' && (
-                <>
-                  <Link
-                    href={`/checkout/${ord.id}`}
-                    className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
-                  >
-                    Open QR
-                  </Link>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUtrOrderId(utrOrderId === ord.id ? null : ord.id);
-                      setUtr('');
-                    }}
-                    className="rounded-lg bg-emerald-600 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-700"
-                  >
-                    Enter UTR &amp; Unlock
-                  </button>
-                </>
+                <Link
+                  href={`/checkout/${ord.id}`}
+                  className="rounded-lg bg-emerald-600 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-700"
+                >
+                  Complete UPI Payment
+                </Link>
               )}
             </div>
           </div>
-
-          {utrOrderId === ord.id && (
-            <div className="mt-3 flex flex-col gap-2 border-t border-slate-100 pt-3 dark:border-slate-800 sm:flex-row">
-              <input
-                type="text"
-                minLength={12}
-                value={utr}
-                onChange={(e) => setUtr(e.target.value)}
-                placeholder="Enter 12-digit UTR reference from PhonePe / GPay / Paytm"
-                className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
-              />
-              <button
-                type="button"
-                disabled={submitting || utr.trim().replace(/[\s\-_/]+/g, '').length < 12}
-                onClick={() => void handleSubmitUtr(ord.id)}
-                className="rounded-xl bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-              >
-                {submitting ? 'Unlocking...' : 'Confirm & Unlock'}
-              </button>
-            </div>
-          )}
         </div>
       ))}
     </div>

@@ -4,7 +4,7 @@ import { createApp } from '../src/app';
 import { supabaseAdmin } from '../src/config/supabase';
 import { buildUpiPaymentUri } from '../src/utils/upi';
 
-describe('Direct UPI Payment Verification & Integrity Tests (Scenarios 6, 7, 8)', () => {
+describe('Automatic UPI Payment Verification & Integrity Tests (Scenarios 6, 7, 8)', () => {
   const app = createApp();
 
   beforeEach(() => {
@@ -21,6 +21,16 @@ describe('Direct UPI Payment Verification & Integrity Tests (Scenarios 6, 7, 8)'
     expect(res.body.error.message).toBe('Payment settlement signature is required.');
   });
 
+  it('requires signature headers on the Cashfree webhook endpoint', async () => {
+    const res = await request(app)
+      .post('/api/v1/payments/webhooks/cashfree')
+      .set('Content-Type', 'application/json')
+      .send({ type: 'PAYMENT_LINK_EVENT' });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.message).toBe('Cashfree webhook signature headers are required.');
+  });
+
   it('Generates valid NPCI UPI deep link URI with exact amount and order reference', () => {
     const uri = buildUpiPaymentUri({
       upiId: 'conceptcleared@okaxis',
@@ -34,7 +44,7 @@ describe('Direct UPI Payment Verification & Integrity Tests (Scenarios 6, 7, 8)'
     expect(uri).toContain('tr=ORD-20261211-ABC123');
   });
 
-  it('Scenario 6: Student cannot call admin payment verification endpoint', async () => {
+  it('Scenario 6: Student cannot access admin payment endpoints', async () => {
     vi.spyOn(supabaseAdmin.auth, 'getUser').mockResolvedValue({
       data: { user: { id: 'stu-1', email: 'stu@test.com', email_confirmed_at: '2026-01-01T00:00:00Z' } as never },
       error: null,
@@ -91,6 +101,7 @@ describe('Direct UPI Payment Verification & Integrity Tests (Scenarios 6, 7, 8)'
                   id: '00000000-0000-4000-8000-000000000002',
                   order_number: 'ORD-TEST-2',
                   user_id: 'stu-1',
+                  upi_uri: 'upi://pay?pa=test@okaxis',
                   status: 'PENDING_PAYMENT',
                   expires_at: new Date(Date.now() + 3600_000).toISOString(),
                 },
@@ -124,7 +135,7 @@ describe('Direct UPI Payment Verification & Integrity Tests (Scenarios 6, 7, 8)'
     expect(res.body.error.code).toBe('CONFLICT');
   });
 
-  it('Scenario 8: Incorrect verified amount cannot activate entitlement', async () => {
+  it('Scenario 8: Manual admin payment approval endpoint is permanently removed (410 Gone)', async () => {
     vi.spyOn(supabaseAdmin.auth, 'getUser').mockResolvedValue({
       data: { user: { id: 'adm-1', email: 'admin@test.com', email_confirmed_at: '2026-01-01T00:00:00Z' } as never },
       error: null,
@@ -142,33 +153,15 @@ describe('Direct UPI Payment Verification & Integrity Tests (Scenarios 6, 7, 8)'
           }),
         } as never;
       }
-      if (table === 'payment_orders') {
-        return {
-          select: () => ({
-            eq: () => ({
-              single: async () => ({
-                data: {
-                  id: 'ord-1',
-                  order_number: 'ORD-1',
-                  user_id: 'stu-1',
-                  final_amount_inr: 999,
-                  status: 'UNDER_REVIEW',
-                },
-                error: null,
-              }),
-            }),
-          }),
-        } as never;
-      }
       return {} as never;
     });
 
     const res = await request(app)
       .post('/api/v1/admin/payments/ord-1/verify')
       .set('Authorization', 'Bearer admin-jwt')
-      .send({ verifiedAmountInr: 100 });
+      .send({ verifiedAmountInr: 499 });
 
-    expect(res.status).toBe(400);
-    expect(res.body.error.message).toContain('must match expected order amount');
+    expect(res.status).toBe(410);
+    expect(res.body.error.code).toBe('GONE');
   });
 });

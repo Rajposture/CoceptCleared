@@ -10,7 +10,7 @@
     "lint": "tsc --noEmit",
     "test": "vitest run",
     "android:secure": "node scripts/apply-android-security.mjs",
-    "android:sync": "npx cap sync android && npm run android:secure"
+    "android:sync": "node scripts/ensure-web-dir.mjs && npx cap sync android && npm run android:secure"
   },
   "dependencies": {
     "@capacitor/android": "^9.2.0",

@@ -3,13 +3,8 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { CheckCircle2, Download, Share, Smartphone, Sparkles, X } from 'lucide-react';
+import { Download, Smartphone, Sparkles, X } from 'lucide-react';
 import { isCapacitorNativeApp } from '@/lib/api';
-
-interface BeforeInstallPromptEvent extends Event {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
-}
 
 const CONFIGURED_APK_URL = (process.env.NEXT_PUBLIC_APK_DOWNLOAD_URL || '').trim();
 const DEFAULT_LOCAL_APK_PATH = '/downloads/ConceptCleared.apk';
@@ -24,12 +19,9 @@ export function AndroidAppDownloadButton({
   const [hidden, setHidden] = useState(true);
   const [mounted, setMounted] = useState(false);
   const [checking, setChecking] = useState(false);
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
-  const [installed, setInstalled] = useState(false);
 
   const markAppDownloadedAndHide = () => {
-    setInstalled(true);
     setHidden(true);
     setModalOpen(false);
     try {
@@ -58,45 +50,9 @@ export function AndroidAppDownloadButton({
       alreadyDownloaded = false;
     }
 
-    if (isStandalone || alreadyDownloaded) {
-      setHidden(true);
-      return;
-    }
-
-    // Check Android Chrome's installed related apps API when supported
-    const navWithRelated = window.navigator as Navigator & {
-      getInstalledRelatedApps?: () => Promise<Array<{ id?: string; platform?: string }>>;
-    };
-    if (typeof navWithRelated.getInstalledRelatedApps === 'function') {
-      void navWithRelated
-        .getInstalledRelatedApps()
-        .then((apps) => {
-          if (apps && apps.length > 0) {
-            markAppDownloadedAndHide();
-          } else {
-            setHidden(false);
-          }
-        })
-        .catch(() => setHidden(false));
-    } else {
-      setHidden(false);
-    }
-
-    const onBeforeInstall = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
-    };
-    const onAppInstalled = () => {
-      setDeferredPrompt(null);
-      markAppDownloadedAndHide();
-    };
-
-    window.addEventListener('beforeinstallprompt', onBeforeInstall);
-    window.addEventListener('appinstalled', onAppInstalled);
-    return () => {
-      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
-      window.removeEventListener('appinstalled', onAppInstalled);
-    };
+    // The APK cannot be installed on iPhone / iPad, so never offer it there
+    const isIos = /iPhone|iPad|iPod/i.test(ua);
+    setHidden(isStandalone || alreadyDownloaded || isIos);
   }, []);
 
   if (hidden) return null;
@@ -116,47 +72,27 @@ export function AndroidAppDownloadButton({
     markAppDownloadedAndHide();
   };
 
-  const handleInstallPwa = async () => {
-    if (!deferredPrompt) return;
-    await deferredPrompt.prompt();
-    const choice = await deferredPrompt.userChoice;
-    if (choice.outcome === 'accepted') {
-      setDeferredPrompt(null);
-      markAppDownloadedAndHide();
-    }
-  };
-
   const handleClick = async () => {
-    // 1. If an external APK download URL is explicitly configured, launch it directly
     if (CONFIGURED_APK_URL.startsWith('http')) {
       triggerFileDownload(CONFIGURED_APK_URL);
       return;
     }
 
-    // 2. Verify whether /downloads/ConceptCleared.apk actually exists before downloading (never show a 404!)
     setChecking(true);
     try {
       const targetPath = CONFIGURED_APK_URL || DEFAULT_LOCAL_APK_PATH;
       const head = await fetch(targetPath, { method: 'HEAD', cache: 'no-store' });
       const contentType = (head.headers.get('content-type') || '').toLowerCase();
-      // Guard against SPA/Next HTML fallback responses — only download if not HTML
       if (head.ok && !contentType.includes('text/html')) {
         triggerFileDownload(targetPath);
         return;
       }
     } catch {
-      // Fall through cleanly to native PWA install / guide modal
+      // Fall through to the "not available yet" dialog
     } finally {
       setChecking(false);
     }
 
-    // 3. If Android Chrome / Edge supports instant 1-tap App Install, launch it immediately
-    if (deferredPrompt) {
-      await handleInstallPwa();
-      return;
-    }
-
-    // 4. Otherwise show a clean branded mobile app install modal (zero 404!)
     setModalOpen(true);
   };
 
@@ -250,7 +186,7 @@ export function AndroidAppDownloadButton({
                   <button
                     type="button"
                     onClick={() => setModalOpen(false)}
-                    aria-label="Close app install dialog"
+                    aria-label="Close app download dialog"
                     className="absolute right-4 top-4 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-white/10"
                   >
                     <X className="h-4 w-4" />
@@ -265,77 +201,21 @@ export function AndroidAppDownloadButton({
                         <Sparkles className="h-3 w-3" /> Mobile App
                       </span>
                       <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                        Install ConceptCleared App
+                        ConceptCleared Android App
                       </h3>
                     </div>
                   </div>
 
-                  {installed ? (
-                    <div className="mt-4 flex items-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-xs font-medium text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300">
-                      <CheckCircle2 className="h-4 w-4 shrink-0" />
-                      ConceptCleared has been installed to your device home screen!
-                    </div>
-                  ) : (
-                    <div className="mt-4 space-y-3 text-xs text-slate-600 dark:text-slate-300">
-                      <p className="leading-relaxed">
-                        Install ConceptCleared directly on your phone for full-screen MHT-CET notes, CBT mock tests,
-                        and instant offline caching — no Play Store required.
-                      </p>
-
-                      {deferredPrompt && (
-                        <button
-                          type="button"
-                          onClick={() => void handleInstallPwa()}
-                          className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-500"
-                        >
-                          <Download className="h-4 w-4" />
-                          Install App Now (1-Tap)
-                        </button>
-                      )}
-
-                      <div className="space-y-2 rounded-2xl border border-slate-200/80 bg-slate-50/80 p-3.5 dark:border-white/10 dark:bg-white/[0.03]">
-                        <p className="font-semibold text-slate-900 dark:text-white">On Android (Chrome):</p>
-                        <ol className="list-decimal space-y-1 pl-4 text-[11px] leading-relaxed">
-                          <li>
-                            Tap the menu icon (<strong>⋮</strong>) at the top-right corner of Chrome.
-                          </li>
-                          <li>
-                            Tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.
-                          </li>
-                          <li>
-                            Confirm <strong>Install</strong> — ConceptCleared appears right on your home screen.
-                          </li>
-                        </ol>
-                      </div>
-
-                      <div className="space-y-1.5 rounded-2xl border border-slate-200/80 bg-slate-50/80 p-3.5 dark:border-white/10 dark:bg-white/[0.03]">
-                        <p className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white">
-                          <Share className="h-3.5 w-3.5 text-sky-500" /> On iPhone (Safari):
-                        </p>
-                        <p className="text-[11px] leading-relaxed">
-                          Tap the <strong>Share</strong> button at the bottom of Safari, then select{' '}
-                          <strong>Add to Home Screen</strong>.
-                        </p>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="mt-4 flex gap-2">
-                    <button
-                      type="button"
-                      onClick={markAppDownloadedAndHide}
-                      className="flex-1 rounded-xl bg-emerald-600 py-2.5 text-xs font-bold text-white hover:bg-emerald-500"
-                    >
-                      I&apos;ve Installed It
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setModalOpen(false)}
-                      className="rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/5"
-                    >
-                      Later
-                    </button>
-                  </div>
+                  <p className="mt-4 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                    The Android app is not available for download right now. Please try again later.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setModalOpen(false)}
+                    className="mt-4 w-full rounded-xl bg-emerald-600 py-2.5 text-xs font-bold text-white hover:bg-emerald-500"
+                  >
+                    Close
+                  </button>
                 </motion.div>
               </motion.div>
             )}

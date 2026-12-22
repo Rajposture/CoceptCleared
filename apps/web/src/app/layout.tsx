@@ -5,6 +5,7 @@ import { Navbar } from '@/components/Navbar';
 import { MobileBottomNav } from '@/components/MobileBottomNav';
 import { AuroraGridBackground } from '@/components/motion/AuroraGridBackground';
 import { ContentProtectionShield } from '@/components/security/ContentProtectionShield';
+import { SecureAppGate } from '@/components/security/SecureAppGate';
 import { AppPageTransition } from '@/components/AppPageTransition';
 
 export const metadata: Metadata = {
@@ -44,6 +45,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <AuroraGridBackground />
         <AuthProvider>
           <ContentProtectionShield />
+          <SecureAppGate />
           <Navbar />
           <main className="mx-auto w-full max-w-7xl overflow-x-clip px-3.5 pb-24 pt-3.5 sm:px-6 sm:pt-7 md:pb-12">
             <AppPageTransition>{children}</AppPageTransition>

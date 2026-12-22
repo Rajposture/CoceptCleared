@@ -23,6 +23,12 @@ const envSchema = z.object({
 
   PAYMENT_SETTLEMENT_WEBHOOK_SECRET: z.string().min(32).optional(),
 
+  // Optional Cashfree UPI Payment Gateway — enables 1-tap UPI auto-redirect & bank-verified unlock
+  CASHFREE_APP_ID: z.string().min(6).optional(),
+  CASHFREE_SECRET_KEY: z.string().min(10).optional(),
+  CASHFREE_ENV: z.enum(['sandbox', 'production']).default('production'),
+  BACKEND_PUBLIC_URL: z.string().url().optional(),
+
   PDF_PROCESSOR_URL: z.string().url().default('http://localhost:8001'),
   PDF_PROCESSOR_SECRET: z.string().min(16),
 

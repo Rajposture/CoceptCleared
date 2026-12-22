@@ -3,7 +3,13 @@ import { requireAuth } from '../../middleware/auth';
 import { validateBody } from '../../middleware/validate';
 import { paymentSubmitRateLimiter } from '../../middleware/rateLimit';
 import { createPaymentOrderSchema, submitUtrSchema } from '../../validators/payments.schema';
-import { createManualUpiOrder, submitOrderUtr } from '../../services/payment.service';
+import {
+  createManualUpiOrder,
+  isCashfreeOrderRow,
+  processCashfreeWebhook,
+  submitOrderUtr,
+  verifyGatewayOrderPayment,
+} from '../../services/payment.service';
 import { processPaymentSettlementWebhook } from '../../services/payment-webhook.service';
 import { supabaseAdmin } from '../../config/supabase';
 import { sendSuccess } from '../../utils/response';
@@ -26,6 +32,8 @@ paymentsRouter.post('/orders', requireAuth, validateBody(createPaymentOrderSchem
         orderNumber: order.order_number,
         amountInr: Number(order.final_amount_inr),
         status: order.status,
+        gatewayMode: order.gatewayMode,
+        paymentUrl: order.paymentUrl,
       },
       'UPI payment order created',
       201
@@ -64,13 +72,17 @@ paymentsRouter.get('/orders/:id/qr', requireAuth, async (req, res, next) => {
       purchaseId = purchase?.id ?? null;
     }
 
+    const isGateway = isCashfreeOrderRow(order);
+
     return sendSuccess(res, {
       orderId: order.id,
       orderNumber: order.order_number,
       amountInr: Number(order.final_amount_inr),
       merchantUpiId: order.merchant_upi_id,
       merchantName: order.merchant_name,
-      upiUri: order.upi_uri,
+      upiUri: isGateway ? null : order.upi_uri,
+      paymentUrl: isGateway ? order.upi_uri : null,
+      gatewayMode: isGateway ? 'CASHFREE' : 'DIRECT_UPI',
       status: order.status,
       expiresAt: order.expires_at,
       purchaseId,
@@ -81,6 +93,25 @@ paymentsRouter.get('/orders/:id/qr', requireAuth, async (req, res, next) => {
   }
 });
 
+// Authoritative post-payment verification endpoint (called automatically when UPI redirects back to the app)
+paymentsRouter.post('/orders/:id/verify', requireAuth, async (req, res, next) => {
+  try {
+    const orderId = assertValidUuid(req.params.id, 'order ID');
+    const result = await verifyGatewayOrderPayment({
+      orderId,
+      userId: req.user!.id,
+    });
+    return sendSuccess(
+      res,
+      result,
+      result.verified ? 'Payment verified! Unlocking your content now.' : 'Payment has not completed yet.'
+    );
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Direct UPI UTR confirmation (used ONLY for Direct UPI fallback orders when Cashfree is not configured)
 paymentsRouter.post(
   '/orders/:id/submit',
   requireAuth,
@@ -98,7 +129,7 @@ paymentsRouter.post(
       return sendSuccess(
         res,
         activated,
-        'Payment confirmed! Your study material is unlocked immediately — zero approval wait.'
+        'Payment confirmed! Your study material is unlocked immediately.'
       );
     } catch (err) {
       return next(err);
@@ -106,6 +137,30 @@ paymentsRouter.post(
   }
 );
 
+// Signed Cashfree UPI webhook (server-to-server automatic unlock even if student closes tab right after paying)
+paymentsRouter.post('/webhooks/cashfree', async (req, res, next) => {
+  try {
+    if (!Buffer.isBuffer(req.body)) {
+      return next(Errors.badRequest('Cashfree webhook must use application/json.'));
+    }
+    const signature = req.get('x-webhook-signature') || '';
+    const timestamp = req.get('x-webhook-timestamp') || '';
+    if (!signature || !timestamp) {
+      return next(Errors.badRequest('Cashfree webhook signature headers are required.'));
+    }
+
+    const result = await processCashfreeWebhook({
+      rawBody: req.body,
+      timestamp,
+      signature,
+    });
+    return sendSuccess(res, result, 'Cashfree webhook processed');
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Optional signed generic settlement webhook
 paymentsRouter.post('/webhook', async (req, res, next) => {
   try {
     if (!Buffer.isBuffer(req.body)) {

@@ -9,11 +9,13 @@
     "allowNavigation": [
       "conceptcleared.vercel.app",
       "*.onrender.com",
-      "*.supabase.co"
+      "*.supabase.co",
+      "*.cashfree.com"
     ]
   },
   "android": {
     "allowMixedContent": false,
+    "appendUserAgent": "ConceptClearedSecure",
     "backgroundColor": "#030712"
   }
 }

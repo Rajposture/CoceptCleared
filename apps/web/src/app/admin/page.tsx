@@ -5,7 +5,6 @@ import Link from 'next/link';
 import {
   Activity,
   CalendarClock,
-  Check,
   ChevronDown,
   ChevronRight,
   CreditCard,
@@ -146,7 +145,12 @@ export default function AdminConsolePage() {
   const [examDateSetting, setExamDateSetting] = useState('2027-04-18');
   const [examGoalSetting, setExamGoalSetting] = useState('99+ Percentile');
   const [savingExamCountdown, setSavingExamCountdown] = useState(false);
-  const [paymentFilter, setPaymentFilter] = useState<'ALL' | 'APPROVED' | 'PENDING' | 'REJECTED'>('ALL');
+  const [paymentFilter, setPaymentFilter] = useState<'ALL' | 'APPROVED' | 'REJECTED'>('ALL');
+  const [gatewayStatus, setGatewayStatus] = useState<{
+    gatewayMode: 'CASHFREE' | 'DIRECT_UPI';
+    cashfreeEnabled: boolean;
+    cashfreeEnv: string;
+  } | null>(null);
   const [paymentSearch, setPaymentSearch] = useState('');
   const [studentSearch, setStudentSearch] = useState('');
   const [securitySubTab, setSecuritySubTab] = useState<'events' | 'audit'>('events');
@@ -190,7 +194,7 @@ export default function AdminConsolePage() {
   const loadData = useCallback(async () => {
     setRefreshing(true);
     try {
-      const [ov, pay, stu, nRes, aud, sec, prog, subj, settingsRes, storageRes, chatUnreadRes] = await Promise.all([
+      const [ov, pay, stu, nRes, aud, sec, prog, subj, settingsRes, storageRes, chatUnreadRes, gwRes] = await Promise.all([
         apiRequest<OverviewStats>('/admin/overview', { auth: true }),
         apiRequest<AdminPaymentRow[]>('/admin/payments', { auth: true }),
         apiRequest<AdminStudentRow[]>('/admin/students', { auth: true }),
@@ -219,9 +223,15 @@ export default function AdminConsolePage() {
         apiRequest<{ unreadCount: number }>('/chat/unread-count', { auth: true }).catch(() => ({
           data: { unreadCount: 0 },
         })),
+        apiRequest<{
+          gatewayMode: 'CASHFREE' | 'DIRECT_UPI';
+          cashfreeEnabled: boolean;
+          cashfreeEnv: string;
+        }>('/admin/payment-gateway/status', { auth: true }).catch(() => ({ data: null })),
       ]);
       setOverview(ov.data);
       setChatUnread(chatUnreadRes.data.unreadCount);
+      setGatewayStatus(gwRes.data);
       setPayments(pay.data);
       setStudents(stu.data);
       setNotes(nRes.data);
@@ -305,11 +315,9 @@ export default function AdminConsolePage() {
   const filteredPayments = React.useMemo(() => {
     const q = paymentSearch.trim().toLowerCase();
     return payments.filter((ord) => {
+      if (ord.status !== 'APPROVED' && ord.status !== 'REJECTED') return false;
       if (paymentFilter === 'APPROVED' && ord.status !== 'APPROVED') return false;
-      if (paymentFilter === 'PENDING' && ord.status !== 'UNDER_REVIEW' && ord.status !== 'PENDING_PAYMENT') {
-        return false;
-      }
-      if (paymentFilter === 'REJECTED' && ord.status !== 'REJECTED' && ord.status !== 'EXPIRED') return false;
+      if (paymentFilter === 'REJECTED' && ord.status !== 'REJECTED') return false;
       if (!q) return true;
       return (
         ord.order_number.toLowerCase().includes(q) ||
@@ -345,33 +353,18 @@ export default function AdminConsolePage() {
     );
   }
 
-  const handleVerifyPayment = async (order: AdminPaymentRow) => {
-    setError(null);
-    try {
-      await apiRequest(`/admin/payments/${order.id}/verify`, {
-        method: 'POST',
-        auth: true,
-        body: { verifiedAmountInr: order.final_amount_inr },
-      });
-      setStatusMsg(`Approved order ${order.order_number}`);
-      await loadData();
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Verification failed');
-    }
-  };
-
   const handleRejectPayment = async (order: AdminPaymentRow) => {
     setError(null);
     try {
       await apiRequest(`/admin/payments/${order.id}/reject`, {
         method: 'POST',
         auth: true,
-        body: { rejectionReason: 'UTR mismatch during bank reconciliation' },
+        body: { rejectionReason: 'Payment revoked or refunded by administrator' },
       });
-      setStatusMsg(`Rejected order ${order.order_number}`);
+      setStatusMsg(`Revoked access for order ${order.order_number}`);
       await loadData();
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Rejection failed');
+      setError(err instanceof ApiClientError ? err.message : 'Revocation failed');
     }
   };
 
@@ -1604,10 +1597,30 @@ export default function AdminConsolePage() {
       {tab === 'payments' && (
         <div className="space-y-4">
           <AdminContextHint
-            title="UPI Auto-Unlock Ledger"
-            message="Students unlock Courses & Study PDFs instantly upon UPI confirmation — zero approval backlog. Verify UTRs here and tap Revoke Access anytime if a payment does not match your bank statement."
+            title="Automatic Payments Ledger"
+            message="Manual admin approvals are completely disabled. Students pay via UPI and unlock Courses & Master PDFs automatically — only completed paid transactions appear here."
             onOpenGuide={() => openGuideAt(4)}
           />
+
+          {/* Automatic UPI Gateway Status */}
+          <div className="rounded-2xl border border-emerald-200/80 bg-emerald-50/60 p-4 dark:border-emerald-900/50 dark:bg-emerald-950/20">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-emerald-800 dark:text-emerald-300">
+                <ShieldCheck className="h-4 w-4 shrink-0" />
+                {gatewayStatus?.cashfreeEnabled
+                  ? `Cashfree UPI Auto-Redirect Active (${gatewayStatus.cashfreeEnv})`
+                  : 'Direct UPI Instant Unlock Active'}
+              </div>
+              <span className="rounded-full bg-emerald-600 px-2.5 py-0.5 text-[10px] font-bold text-white">
+                ZERO ADMIN APPROVALS
+              </span>
+            </div>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-emerald-900/80 dark:text-emerald-200/80">
+              {gatewayStatus?.cashfreeEnabled
+                ? 'Students pay in GPay / PhonePe / Paytm, redirect straight back into ConceptCleared, and unlock automatically after bank verification.'
+                : 'No requests ever come to Admin. To enable 1-tap UPI app redirect without UTR entry, add CASHFREE_APP_ID and CASHFREE_SECRET_KEY in Render Environment Variables.'}
+            </p>
+          </div>
           {/* Collapsible Merchant UPI Scanner Settings Accordion */}
           <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs dark:border-slate-800 dark:bg-slate-900">
             <button
@@ -1688,12 +1701,11 @@ export default function AdminConsolePage() {
               />
             </div>
 
-            <div className="grid grid-cols-4 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-900">
+            <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-900">
               {(
                 [
-                  { id: 'ALL', label: 'All' },
-                  { id: 'APPROVED', label: 'Unlocked' },
-                  { id: 'PENDING', label: 'Unpaid' },
+                  { id: 'ALL', label: 'All Paid' },
+                  { id: 'APPROVED', label: 'Active' },
                   { id: 'REJECTED', label: 'Revoked' },
                 ] as const
               ).map((f) => (
@@ -1716,7 +1728,7 @@ export default function AdminConsolePage() {
           <div className="space-y-2.5">
             {filteredPayments.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-xs text-slate-500 dark:border-slate-700">
-                No matching UPI orders found.
+                No completed UPI payments yet. Students unlock automatically right after paying.
               </div>
             ) : (
               filteredPayments.map((ord) => (
@@ -1736,38 +1748,22 @@ export default function AdminConsolePage() {
                         className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                           ord.status === 'APPROVED'
                             ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-                            : ord.status === 'REJECTED' || ord.status === 'EXPIRED'
-                              ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
-                              : 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                            : 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
                         }`}
                       >
-                        {ord.status === 'APPROVED'
-                          ? 'Instant Unlocked'
-                          : ord.status === 'PENDING_PAYMENT'
-                            ? 'Awaiting Student UTR'
-                            : ord.status.replace('_', ' ')}
+                        {ord.status === 'APPROVED' ? 'Paid & Unlocked' : 'Revoked'}
                       </span>
                     </div>
                     <div className="truncate text-[11px] text-slate-500">
                       {ord.profiles?.email || 'Student'} •{' '}
                       <span className="font-mono text-slate-700 dark:text-slate-300">
-                        UTR: {ord.utr_number || 'Not submitted yet'}
+                        Ref: {ord.utr_number || 'Verified'}
                       </span>
                     </div>
                     <div className="text-[10px] text-slate-400">{ord.order_number}</div>
                   </div>
 
                   <div className="flex shrink-0 flex-wrap gap-1.5">
-                    {(ord.status === 'UNDER_REVIEW' || ord.status === 'PENDING_PAYMENT') && (
-                      <button
-                        type="button"
-                        onClick={() => void handleVerifyPayment(ord)}
-                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900/50 dark:bg-emerald-950/40 dark:text-emerald-300 sm:flex-none"
-                      >
-                        <Check className="h-3.5 w-3.5" />
-                        Manual Unlock
-                      </button>
-                    )}
                     {ord.status === 'APPROVED' && (
                       <button
                         type="button"
