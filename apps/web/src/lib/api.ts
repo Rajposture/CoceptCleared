@@ -332,12 +332,41 @@ export async function fetchProtectedBlobUrl(path: string): Promise<string> {
   return URL.createObjectURL(blob);
 }
 
+type NativeConceptClearedBridge = {
+  openExternalAuth?: (url: string) => void;
+  openUpiUrl?: (url: string) => void;
+  openPdfBase64?: (base64Pdf: string, fileName: string) => void;
+};
+
+export function getNativeAndroidBridge(): NativeConceptClearedBridge | null {
+  if (typeof window === 'undefined') return null;
+  return (window as unknown as { ConceptClearedNative?: NativeConceptClearedBridge }).ConceptClearedNative ?? null;
+}
+
 /**
- * Opens a PDF blob reliably across Desktop browsers, Mobile Safari/Chrome, and Capacitor Android WebView.
- * Falls back to a direct file download when mobile popup blockers or Android WebView block `window.open(blob:)`.
+ * Opens a PDF blob reliably across Desktop browsers, Mobile Safari/Chrome, and Capacitor Android APK.
+ * Inside the ConceptCleared Android APK, passes the watermarked PDF bytes directly to our native
+ * FileProvider PDF opener so students never hit Android WebView's silent `blob:` download limitation.
  */
 export function openPdfBlobCrossPlatform(blob: Blob, rawTitle: string): void {
   const safeName = `${rawTitle.replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/\.pdf$/i, '') || 'ConceptCleared_Notes'}.pdf`;
+
+  const nativeBridge = getNativeAndroidBridge();
+  if (nativeBridge?.openPdfBase64) {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      if (typeof reader.result === 'string') {
+        const commaIdx = reader.result.indexOf(',');
+        const base64 = commaIdx >= 0 ? reader.result.slice(commaIdx + 1) : reader.result;
+        if (base64) {
+          nativeBridge.openPdfBase64?.(base64, safeName);
+        }
+      }
+    };
+    reader.readAsDataURL(blob);
+    return;
+  }
+
   const blobUrl = URL.createObjectURL(blob);
 
   const isMobileUa =
@@ -351,7 +380,7 @@ export function openPdfBlobCrossPlatform(blob: Blob, rawTitle: string): void {
     }
   }
 
-  // Mobile / Android WebView / popup-blocked fallback: trigger direct download
+  // Mobile browser / popup-blocked fallback: trigger direct download
   const a = document.createElement('a');
   a.href = blobUrl;
   a.download = safeName;

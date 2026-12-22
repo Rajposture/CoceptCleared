@@ -7,23 +7,24 @@ import { useAuth } from '@/lib/auth-context';
 
 // Must match android.appendUserAgent in capacitor.config.json
 const SECURE_APP_MARKER = 'ConceptClearedSecure';
-const APK_URL = (process.env.NEXT_PUBLIC_APK_DOWNLOAD_URL || '').trim();
+const CONFIGURED_APK_URL = (process.env.NEXT_PUBLIC_APK_DOWNLOAD_URL || '').trim();
+const DEFAULT_LOCAL_APK_PATH = '/downloads/ConceptCleared.apk';
 
 /**
  * Blocks Android installs that cannot prevent screenshots: browser "Add to Home screen"
- * installs and old APKs. Stays off until a full https APK link is configured, so students
- * are never locked out without somewhere to get the protected app.
+ * installs and old APKs without FLAG_SECURE. Only activates when a reachable APK URL exists
+ * (either `NEXT_PUBLIC_APK_DOWNLOAD_URL` or `/downloads/ConceptCleared.apk`), and never blocks Admins.
  */
 export function SecureAppGate() {
   const { profile } = useAuth();
-  const [blocked, setBlocked] = useState(false);
+  const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
 
   useEffect(() => {
     if (profile?.role === 'ADMIN') {
-      setBlocked(false);
+      setDownloadUrl(null);
       return;
     }
-    if (!APK_URL.startsWith('https://')) return;
+
     const ua = window.navigator.userAgent || '';
     if (!/Android/i.test(ua)) return;
 
@@ -33,10 +34,32 @@ export function SecureAppGate() {
       !native && !webView && window.matchMedia('(display-mode: standalone)').matches;
     const oldApk = native && !ua.includes(SECURE_APP_MARKER);
 
-    setBlocked(installedFromBrowser || oldApk);
+    if (!installedFromBrowser && !oldApk) {
+      setDownloadUrl(null);
+      return;
+    }
+
+    if (CONFIGURED_APK_URL.startsWith('https://')) {
+      setDownloadUrl(CONFIGURED_APK_URL);
+      return;
+    }
+
+    let active = true;
+    void fetch(DEFAULT_LOCAL_APK_PATH, { method: 'HEAD', cache: 'no-store' })
+      .then((res) => {
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (active && res.ok && !ct.includes('text/html')) {
+          setDownloadUrl(DEFAULT_LOCAL_APK_PATH);
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      active = false;
+    };
   }, [profile?.role]);
 
-  if (!blocked) return null;
+  if (!downloadUrl) return null;
 
   return (
     <div
@@ -53,7 +76,8 @@ export function SecureAppGate() {
         This version is no longer supported. Uninstall it, then install the latest ConceptCleared app.
       </p>
       <a
-        href={APK_URL}
+        href={downloadUrl}
+        download="ConceptCleared.apk"
         className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-bold"
       >
         <Download className="h-4 w-4" />

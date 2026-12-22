@@ -5,13 +5,25 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Eye, EyeOff, Lock, ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
-import { ApiClientError } from '@/lib/api';
+import { ApiClientError, isCapacitorNativeApp } from '@/lib/api';
 import { SpotlightCard } from '@/components/motion/SpotlightCard';
 import { GoogleSignInButton } from '@/components/auth/GoogleSignInButton';
 
+type WindowWithNativeAuth = Window & {
+  ConceptClearedNative?: {
+    openExternalAuth?: (url: string) => void;
+  };
+};
+
+function isEmbeddedAndroidWebView(): boolean {
+  if (typeof window === 'undefined') return false;
+  const ua = window.navigator.userAgent || '';
+  return isCapacitorNativeApp() || /; wv\)/i.test(ua) || ua.includes('ConceptClearedSecure');
+}
+
 export default function LoginPage() {
   const router = useRouter();
-  const { login, loginWithGoogle } = useAuth();
+  const { login, loginWithGoogle, completeAppGoogleLogin } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -22,7 +34,24 @@ export default function LoginPage() {
 
   useEffect(() => {
     setMounted(true);
-  }, []);
+    if (typeof window === 'undefined') return;
+    const qs = new URLSearchParams(window.location.search);
+    const appCode = qs.get('appCode')?.trim();
+    if (!appCode) return;
+
+    // Immediately strip single-use code from browser/WebView history
+    window.history.replaceState({}, '', '/login');
+    setGoogleLoading(true);
+    setError(null);
+    void completeAppGoogleLogin(appCode)
+      .then((prof) => {
+        router.replace(prof.role === 'ADMIN' ? '/admin' : '/');
+      })
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : 'Google Sign-In could not be completed. Please try again.');
+        setGoogleLoading(false);
+      });
+  }, [completeAppGoogleLogin, router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -39,8 +68,23 @@ export default function LoginPage() {
   };
 
   const handleGoogleSignIn = async () => {
-    setGoogleLoading(true);
     setError(null);
+
+    // Inside the Android APK, launch Chrome on our secure bridge so Google OAuth never hits WebView storage errors
+    if (isEmbeddedAndroidWebView()) {
+      const nativeBridge = (window as WindowWithNativeAuth).ConceptClearedNative;
+      if (nativeBridge?.openExternalAuth) {
+        const bridgeUrl = `${window.location.origin}/auth/google-bridge`;
+        nativeBridge.openExternalAuth(bridgeUrl);
+        return;
+      }
+      setError(
+        'Please update to the latest ConceptCleared APK for 1-tap Google Sign-In, or sign in with your email and password below.'
+      );
+      return;
+    }
+
+    setGoogleLoading(true);
     try {
       const prof = await loginWithGoogle();
       router.push(prof.role === 'ADMIN' ? '/admin' : '/');

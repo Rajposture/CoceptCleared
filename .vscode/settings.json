@@ -2,5 +2,6 @@
   "files.associations": {
     "**/supabase/**/*.sql": "plaintext",
     "*.sql": "plaintext"
-  }
+  },
+  "java.configuration.updateBuildConfiguration": "interactive"
 }

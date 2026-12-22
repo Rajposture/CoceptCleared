@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import request from 'supertest';
+import { createApp } from '../src/app';
 import { verifyFirebaseIdToken } from '../src/utils/firebaseAuth';
 
 const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', {
@@ -201,5 +203,16 @@ describe('Firebase ID Token cryptographic verification', () => {
     );
 
     await expect(verifyFirebaseIdToken(token, projectId, { certLoader })).rejects.toThrow(/verified email/i);
+  });
+
+  it('rejects malformed or unknown Android app Google handoff codes', async () => {
+    const app = createApp();
+    const badFormat = await request(app).post('/api/v1/auth/firebase/app-exchange').send({ code: 'short' });
+    expect(badFormat.status).toBe(422);
+
+    const unknown = await request(app)
+      .post('/api/v1/auth/firebase/app-exchange')
+      .send({ code: 'unknown_handoff_code_1234567890_abcdef' });
+    expect(unknown.status).toBe(401);
   });
 });

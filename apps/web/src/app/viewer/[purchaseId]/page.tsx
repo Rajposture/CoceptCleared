@@ -3,7 +3,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { Download, FileText, KeyRound, Laptop, ShieldAlert, ShieldCheck } from 'lucide-react';
-import { apiRequest, ApiClientError, fetchProtectedBlobUrl, getStoredDeviceToken } from '@/lib/api';
+import {
+  apiRequest,
+  ApiClientError,
+  fetchAuthenticatedBlob,
+  getNativeAndroidBridge,
+  getStoredDeviceToken,
+  openPdfBlobCrossPlatform,
+} from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 
 interface DocumentAccessMeta {
@@ -20,6 +27,7 @@ export default function ProtectedViewerPage() {
   const params = useParams<{ purchaseId: string }>();
   const { activeDevice, registerDevice } = useAuth();
   const [meta, setMeta] = useState<DocumentAccessMeta | null>(null);
+  const [pdfBlob, setPdfBlob] = useState<Blob | null>(null);
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
   const [downloadStatus, setDownloadStatus] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
@@ -45,8 +53,12 @@ export default function ProtectedViewerPage() {
         includeDeviceToken: true,
       });
       setMeta(accessRes.data);
-      const url = await fetchProtectedBlobUrl(`/documents/${params.purchaseId}/pages/1`);
-      setPdfBlobUrl(url);
+      const blob = await fetchAuthenticatedBlob(`/documents/${params.purchaseId}/pages/1`, {
+        method: 'GET',
+        includeDeviceToken: true,
+      });
+      setPdfBlob(blob);
+      setPdfBlobUrl(URL.createObjectURL(blob));
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Unable to open protected document');
     } finally {
@@ -86,25 +98,25 @@ export default function ProtectedViewerPage() {
         }
       );
       setIsEncryptedDownload(Boolean(res.data.isEncrypted));
-      setDownloadStatus(res.data.notice || 'Your watermarked PDF is downloading.');
+      setDownloadStatus(res.data.notice || 'Your watermarked PDF is ready.');
 
-      const a = document.createElement('a');
-      a.href = res.data.downloadUrl;
-      a.download = `${(meta?.title || 'ConceptCleared_Notes').replace(/[^a-zA-Z0-9._-]+/g, '_')}.pdf`;
-      a.rel = 'noopener noreferrer';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-    } catch (err) {
-      // Fallback: if signed download URL fails for any reason, still allow saving the already-watermarked stream blob
-      if (pdfBlobUrl) {
+      const nativeBridge = getNativeAndroidBridge();
+      if (nativeBridge?.openPdfBase64 && pdfBlob) {
+        openPdfBlobCrossPlatform(pdfBlob, meta?.title || 'ConceptCleared_Notes');
+      } else {
         const a = document.createElement('a');
-        a.href = pdfBlobUrl;
+        a.href = res.data.downloadUrl;
         a.download = `${(meta?.title || 'ConceptCleared_Notes').replace(/[^a-zA-Z0-9._-]+/g, '_')}.pdf`;
+        a.rel = 'noopener noreferrer';
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
-        setDownloadStatus('Watermarked PDF downloaded directly.');
+      }
+    } catch (err) {
+      // Fallback: if signed download URL fails for any reason, still open/save the already-watermarked stream blob
+      if (pdfBlob) {
+        openPdfBlobCrossPlatform(pdfBlob, meta?.title || 'ConceptCleared_Notes');
+        setDownloadStatus('Watermarked PDF opened directly.');
       } else {
         setDownloadStatus(null);
         setError(err instanceof ApiClientError ? err.message : 'Download failed');
@@ -237,13 +249,17 @@ export default function ProtectedViewerPage() {
                     <Download className="h-4 w-4" />
                     {downloading ? 'Preparing PDF...' : 'Download Watermarked PDF'}
                   </button>
-                  <a
-                    href={pdfBlobUrl}
-                    download={`${(meta?.title || 'ConceptCleared_Document').replace(/[^a-zA-Z0-9._-]+/g, '_')}.pdf`}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (pdfBlob) {
+                        openPdfBlobCrossPlatform(pdfBlob, meta?.title || 'ConceptCleared_Document');
+                      }
+                    }}
                     className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-slate-100"
                   >
                     Open / Save Watermarked Copy
-                  </a>
+                  </button>
                 </>
               ) : (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-800 dark:border-amber-800/50 dark:bg-amber-950/40 dark:text-amber-200">

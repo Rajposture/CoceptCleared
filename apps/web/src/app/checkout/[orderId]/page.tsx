@@ -18,7 +18,7 @@ import {
   Sparkles,
   XCircle,
 } from 'lucide-react';
-import { apiRequest, ApiClientError } from '@/lib/api';
+import { apiRequest, ApiClientError, getNativeAndroidBridge } from '@/lib/api';
 import { invalidateCache } from '@/lib/cache';
 import { BrandLogo } from '@/components/BrandLogo';
 
@@ -446,8 +446,13 @@ export default function CheckoutVerificationPage() {
               {order.upiUri && (
                 <a
                   href={order.upiUri}
-                  onClick={() => {
+                  onClick={(e) => {
                     setUpiLaunched(true);
+                    const nativeBridge = getNativeAndroidBridge();
+                    if (nativeBridge?.openUpiUrl && order.upiUri) {
+                      e.preventDefault();
+                      nativeBridge.openUpiUrl(order.upiUri);
+                    }
                   }}
                   className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-baby-600 px-3 py-2.5 text-xs font-bold text-white shadow-sm transition active:scale-[0.98] hover:bg-baby-700"
                 >

@@ -26,6 +26,7 @@ function isAuthOnlyRoute(pathname: string): boolean {
   return (
     pathname.startsWith('/login') ||
     pathname.startsWith('/register') ||
+    pathname.startsWith('/auth/') ||
     pathname.startsWith('/forgot-password') ||
     pathname.startsWith('/reset-password') ||
     pathname.startsWith('/verify-email')

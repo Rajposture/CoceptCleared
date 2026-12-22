@@ -46,6 +46,7 @@ interface AuthContextValue {
   refreshMe: (force?: boolean) => Promise<void>;
   login: (email: string, password: string) => Promise<AuthProfile>;
   loginWithGoogle: (options?: { targetExam?: string; targetYear?: number }) => Promise<AuthProfile>;
+  completeAppGoogleLogin: (code: string) => Promise<AuthProfile>;
   logout: () => Promise<void>;
   registerDevice: (deviceLabel?: string) => Promise<ActiveDevice>;
 }
@@ -156,6 +157,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [refreshMe]
   );
 
+  const completeAppGoogleLogin = useCallback(
+    async (code: string) => {
+      const res = await apiRequest<{
+        accessToken: string;
+        refreshToken: string;
+        expiresAt: number;
+        profile: AuthProfile;
+      }>('/auth/firebase/app-exchange', {
+        method: 'POST',
+        body: { code },
+      });
+      invalidateCache('auth:');
+      setStoredSessionTokens({
+        accessToken: res.data.accessToken,
+        refreshToken: res.data.refreshToken,
+        expiresAt: res.data.expiresAt,
+      });
+      setProfile(res.data.profile);
+      writeCache(AUTH_CACHE_KEY, { profile: res.data.profile, activeDevice: null }, AUTH_FRESH_TTL_MS, true);
+      await refreshMe(true);
+      return res.data.profile;
+    },
+    [refreshMe]
+  );
+
   const logout = useCallback(async () => {
     try {
       if (getStoredAccessToken()) {
@@ -191,7 +217,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ profile, activeDevice, loading, refreshMe, login, loginWithGoogle, logout, registerDevice }}
+      value={{
+        profile,
+        activeDevice,
+        loading,
+        refreshMe,
+        login,
+        loginWithGoogle,
+        completeAppGoogleLogin,
+        logout,
+        registerDevice,
+      }}
     >
       {children}
     </AuthContext.Provider>

@@ -32,6 +32,7 @@ apps/web/android/.gradle/
 apps/web/android/.idea/
 apps/web/android/local.properties
 *.apk
+!apps/web/public/downloads/ConceptCleared.apk
 *.aab
 *.keystore
 *.jks

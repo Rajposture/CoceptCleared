@@ -69,6 +69,13 @@ export const firebaseAuthSchema = z.object({
   targetYear: z.coerce.number().int().min(2025).max(2035).optional(),
 });
 
+export const appAuthExchangeSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_-]{20,160}$/, 'Invalid authentication handoff code'),
+});
+
 export const forgotPasswordSchema = z.object({
   email: normalizedEmailSchema,
 });

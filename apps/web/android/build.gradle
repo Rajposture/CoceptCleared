@@ -22,6 +22,9 @@ allprojects {
         google()
         mavenCentral()
     }
+    if (rootProject.projectDir.absolutePath.contains("OneDrive")) {
+        layout.buildDirectory.set(file("${System.getProperty('java.io.tmpdir')}/conceptcleared-gradle-build/${project.name}"))
+    }
 }
 
 task clean(type: Delete) {

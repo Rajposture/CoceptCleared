@@ -4,10 +4,22 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Check, Eye, EyeOff, ShieldCheck, UserPlus, X } from 'lucide-react';
-import { apiRequest, ApiClientError } from '@/lib/api';
+import { apiRequest, ApiClientError, isCapacitorNativeApp } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { SpotlightCard } from '@/components/motion/SpotlightCard';
 import { GoogleSignInButton } from '@/components/auth/GoogleSignInButton';
+
+type WindowWithNativeAuth = Window & {
+  ConceptClearedNative?: {
+    openExternalAuth?: (url: string) => void;
+  };
+};
+
+function isEmbeddedAndroidWebView(): boolean {
+  if (typeof window === 'undefined') return false;
+  const ua = window.navigator.userAgent || '';
+  return isCapacitorNativeApp() || /; wv\)/i.test(ua) || ua.includes('ConceptClearedSecure');
+}
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -79,8 +91,25 @@ export default function RegisterPage() {
   };
 
   const handleGoogleSignUp = async () => {
-    setGoogleLoading(true);
     setError(null);
+
+    if (isEmbeddedAndroidWebView()) {
+      const nativeBridge = (window as WindowWithNativeAuth).ConceptClearedNative;
+      if (nativeBridge?.openExternalAuth) {
+        const qs = new URLSearchParams({
+          targetExam,
+          targetYear: String(Number(targetYear) || 2027),
+        });
+        nativeBridge.openExternalAuth(`${window.location.origin}/auth/google-bridge?${qs.toString()}`);
+        return;
+      }
+      setError(
+        'Please update to the latest ConceptCleared APK for 1-tap Google Sign-Up, or create your account with email below.'
+      );
+      return;
+    }
+
+    setGoogleLoading(true);
     try {
       const prof = await loginWithGoogle({
         targetExam,
