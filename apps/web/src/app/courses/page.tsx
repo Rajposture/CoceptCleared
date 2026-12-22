@@ -39,8 +39,8 @@ export default function CoursesPage() {
       <div className="flex items-center justify-between gap-2 md:hidden">
         <div className="flex items-center gap-2">
           <Link
-            href="/"
-            aria-label="Back to Home"
+            href="/store"
+            aria-label="Back to Store"
             className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200/80 bg-white text-slate-700 shadow-2xs active:scale-95 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
           >
             <ArrowLeft className="h-4 w-4" />

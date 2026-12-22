@@ -44,10 +44,11 @@ Required Render environment variables for `conceptcleared-api`:
 `apps/web/capacitor.config.json` is preconfigured for Android (`com.conceptcleared.lms`) and the web app includes a native-style bottom tab bar + safe-area viewport + PWA manifest.
 
 1. Update `server.url` in `apps/web/capacitor.config.json` to your live Vercel URL (`https://your-conceptcleared-app.vercel.app`).
-2. Inside `apps/web`, install Capacitor and add Android:
+2. Inside `apps/web`, install Capacitor, add Android, and enable **OS-level `FLAG_SECURE`** (blocks all Android screenshots, screen recorders, and Recents thumbnails):
    ```powershell
    npm install @capacitor/core @capacitor/cli @capacitor/android
    npx cap add android
+   npm run android:secure
    npx cap sync android
    npx cap open android
    ```

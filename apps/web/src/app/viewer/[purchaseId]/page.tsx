@@ -5,6 +5,7 @@ import { useParams } from 'next/navigation';
 import { Download, FileText, KeyRound, Laptop, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { apiRequest, ApiClientError, fetchProtectedBlobUrl, getStoredDeviceToken } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
+import { ForensicWatermarkOverlay } from '@/components/security/ForensicWatermarkOverlay';
 
 interface DocumentAccessMeta {
   purchaseId: string;
@@ -207,7 +208,8 @@ export default function ProtectedViewerPage() {
           Decrypting authorized stream...
         </div>
       ) : pdfBlobUrl ? (
-        <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 dark:border-slate-800 dark:bg-slate-950">
+        <div className="relative select-none overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 dark:border-slate-800 dark:bg-slate-950">
+          <ForensicWatermarkOverlay label={meta?.watermarkBanner} />
           {meta && (
             <div className="pointer-events-none select-none bg-baby-500/10 px-4 py-1.5 text-center text-xs font-medium text-baby-700 dark:text-baby-300">
               Licensed View: {meta.watermarkBanner}
@@ -227,29 +229,39 @@ export default function ProtectedViewerPage() {
               Watermarked for your account • {meta?.pageCount ?? 1} page{(meta?.pageCount ?? 1) === 1 ? '' : 's'}
             </p>
             <div className="mt-5 flex w-full max-w-xs flex-col gap-2.5">
-              {meta && meta.accessMode !== 'VIEW_ONLY' && (
-                <button
-                  type="button"
-                  disabled={downloading}
-                  onClick={handleDownloadWatermarked}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-sky-600 px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-sky-500 disabled:opacity-60"
-                >
-                  <Download className="h-4 w-4" />
-                  {downloading ? 'Preparing PDF...' : 'Download Watermarked PDF'}
-                </button>
+              {meta && meta.accessMode !== 'VIEW_ONLY' ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={downloading}
+                    onClick={handleDownloadWatermarked}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-sky-600 px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-sky-500 disabled:opacity-60"
+                  >
+                    <Download className="h-4 w-4" />
+                    {downloading ? 'Preparing PDF...' : 'Download Watermarked PDF'}
+                  </button>
+                  <a
+                    href={pdfBlobUrl}
+                    download={`${(meta?.title || 'ConceptCleared_Document').replace(/[^a-zA-Z0-9._-]+/g, '_')}.pdf`}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-slate-100"
+                  >
+                    Open / Save Watermarked Copy
+                  </a>
+                </>
+              ) : (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-800 dark:border-amber-800/50 dark:bg-amber-950/40 dark:text-amber-200">
+                  Strict View-Only Protection is enabled on this PDF. Downloads and screenshots are disabled.
+                </div>
               )}
-              <a
-                href={pdfBlobUrl}
-                download={`${(meta?.title || 'ConceptCleared_Document').replace(/[^a-zA-Z0-9._-]+/g, '_')}.pdf`}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-slate-100"
-              >
-                Open / Save Watermarked Copy
-              </a>
             </div>
           </div>
 
           {/* Desktop embedded PDF viewer */}
-          <iframe src={pdfBlobUrl} title={meta?.title || 'Protected PDF'} className="hidden h-[78vh] w-full md:block" />
+          <iframe
+            src={meta?.accessMode === 'VIEW_ONLY' ? `${pdfBlobUrl}#toolbar=0&navpanes=0` : pdfBlobUrl}
+            title={meta?.title || 'Protected PDF'}
+            className="hidden h-[78vh] w-full md:block"
+          />
         </div>
       ) : null}
     </div>

@@ -33,6 +33,7 @@ import {
 import { useAuth } from '@/lib/auth-context';
 import { UpiPaymentModal } from '@/components/UpiPaymentModal';
 import { MediaThumbnail } from '@/components/MediaThumbnail';
+import { ForensicWatermarkOverlay } from '@/components/security/ForensicWatermarkOverlay';
 import {
   buildEntitlementLookup,
   getBaseSubjectName,
@@ -864,7 +865,8 @@ export default function CourseDetailPage() {
                   <X className="h-4 w-4" />
                 </button>
               </div>
-              <div className="overflow-hidden rounded-xl bg-slate-950">
+              <div className="relative overflow-hidden rounded-xl bg-slate-950">
+                <ForensicWatermarkOverlay compact />
                 {activeLesson.lesson.video_provider === 'YOUTUBE_UNLISTED' ? (
                   <iframe
                     title={activeLesson.lesson.title}
@@ -877,7 +879,14 @@ export default function CourseDetailPage() {
                     allowFullScreen
                   />
                 ) : (
-                  <video controls src={activeLesson.lesson.video_reference} className="aspect-video w-full" />
+                  <video
+                    controls
+                    controlsList="nodownload noplaybackrate"
+                    disablePictureInPicture
+                    onContextMenu={(e) => e.preventDefault()}
+                    src={activeLesson.lesson.video_reference}
+                    className="aspect-video w-full"
+                  />
                 )}
               </div>
               <div className="flex items-center justify-between gap-2">

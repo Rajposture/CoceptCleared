@@ -71,5 +71,15 @@ describe('Admin Thumbnails & Exam Countdown API Hardening', () => {
       .patch('/api/v1/admin/courses/11111111-1111-4111-8111-111111111111')
       .send({ thumbnailUrl: null });
     expect(unauthPatch.status).toBe(401);
+
+    const unauthStudy = await request(app)
+      .post('/api/v1/students/study-session')
+      .send({ activityType: 'QUIZ', durationSeconds: 60 });
+    expect(unauthStudy.status).toBe(401);
+
+    const unauthCapture = await request(app)
+      .post('/api/v1/security/capture-alert')
+      .send({ trigger: 'PRINT_SCREEN', route: '/viewer/test' });
+    expect(unauthCapture.status).toBe(401);
   });
 });

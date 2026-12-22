@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ExternalLink,
   Home,
+  Library,
   LogOut,
   MessageSquare,
   Moon,
@@ -45,7 +46,7 @@ export function Navbar() {
     window.localStorage.setItem('cc_theme', next ? 'dark' : 'light');
   };
 
-  // Strictly 3 clean app tabs matching MobileBottomNav: Home, Chats, Profile
+  // Clean 4-tab navigation matching MobileBottomNav: Home | Store | Chats | Profile
   const navItems =
     profile?.role === 'ADMIN'
       ? [{ href: '/admin', label: 'Admin', icon: ShieldCheck, match: (p: string) => p.startsWith('/admin') }]
@@ -54,8 +55,14 @@ export function Navbar() {
             href: '/',
             label: 'Home',
             icon: Home,
+            match: (p: string) => p === '/',
+          },
+          {
+            href: '/store',
+            label: 'Store',
+            icon: Library,
             match: (p: string) =>
-              p === '/' ||
+              p.startsWith('/store') ||
               p.startsWith('/courses') ||
               p.startsWith('/notes') ||
               p.startsWith('/tests') ||
@@ -84,11 +91,11 @@ export function Navbar() {
 
   return (
     <header
-      className={`sticky top-0 z-40 select-none border-b border-slate-200/75 bg-white/90 pt-[env(safe-area-inset-top)] backdrop-blur-2xl dark:border-slate-800/80 dark:bg-slate-950/90 ${
+      className={`sticky top-0 z-40 select-none border-b border-slate-200/65 bg-white/90 pt-[env(safe-area-inset-top)] backdrop-blur-2xl dark:border-slate-800/75 dark:bg-[#0B101B]/90 ${
         isNativeSubScreenMobile ? 'hidden md:block' : 'block'
       }`}
     >
-      <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-3 sm:h-16 sm:gap-4 sm:px-6">
+      <div className="mx-auto flex h-[54px] max-w-7xl items-center justify-between gap-2 px-3.5 sm:h-16 sm:gap-4 sm:px-6">
         <Link href={isAdminRoute ? '/admin' : '/'} className="group flex min-w-0 items-center gap-2.5 sm:gap-3">
           <div className="shrink-0 transition-transform duration-200 group-hover:scale-105">
             <BrandLogo size={34} />
@@ -222,12 +229,20 @@ export function Navbar() {
                       ) : (
                         <>
                           <Link
+                            href="/store"
+                            onClick={() => setMenuOpen(false)}
+                            className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                          >
+                            <Library className="h-4 w-4 text-sky-500" />
+                            Store (Courses, PDFs &amp; Tests)
+                          </Link>
+                          <Link
                             href="/dashboard"
                             onClick={() => setMenuOpen(false)}
                             className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
                           >
                             <User className="h-4 w-4 text-baby-500" />
-                            Profile &amp; Dashboard
+                            Profile &amp; Progress
                           </Link>
                           <Link
                             href="/chat"

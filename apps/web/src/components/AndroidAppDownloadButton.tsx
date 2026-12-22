@@ -13,30 +13,73 @@ interface BeforeInstallPromptEvent extends Event {
 
 const CONFIGURED_APK_URL = (process.env.NEXT_PUBLIC_APK_DOWNLOAD_URL || '').trim();
 const DEFAULT_LOCAL_APK_PATH = '/downloads/ConceptCleared.apk';
+const DOWNLOADED_STORAGE_KEY = 'cc_android_app_downloaded';
 
 export function AndroidAppDownloadButton({
   variant = 'hero',
 }: {
   variant?: 'hero' | 'footer' | 'banner';
 }) {
-  const [hidden, setHidden] = useState(false);
+  // Start hidden until client verifies app is not already installed/downloaded (prevents flash inside APK)
+  const [hidden, setHidden] = useState(true);
   const [mounted, setMounted] = useState(false);
   const [checking, setChecking] = useState(false);
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [installed, setInstalled] = useState(false);
 
+  const markAppDownloadedAndHide = () => {
+    setInstalled(true);
+    setHidden(true);
+    setModalOpen(false);
+    try {
+      window.localStorage.setItem(DOWNLOADED_STORAGE_KEY, '1');
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
+
   useEffect(() => {
     setMounted(true);
-    const isStandalone =
-      typeof window !== 'undefined' &&
-      (isCapacitorNativeApp() ||
-        window.matchMedia?.('(display-mode: standalone)').matches ||
-        Boolean((window.navigator as unknown as { standalone?: boolean }).standalone));
+    if (typeof window === 'undefined') return;
 
-    if (isStandalone) {
+    const ua = window.navigator.userAgent || '';
+    const isAndroidWebView = /; wv\)/i.test(ua) || ua.includes('com.conceptcleared.lms');
+    const isStandalone =
+      isCapacitorNativeApp() ||
+      isAndroidWebView ||
+      window.matchMedia?.('(display-mode: standalone)').matches ||
+      Boolean((window.navigator as unknown as { standalone?: boolean }).standalone);
+
+    let alreadyDownloaded = false;
+    try {
+      alreadyDownloaded = window.localStorage.getItem(DOWNLOADED_STORAGE_KEY) === '1';
+    } catch {
+      alreadyDownloaded = false;
+    }
+
+    if (isStandalone || alreadyDownloaded) {
       setHidden(true);
       return;
+    }
+
+    // Check Android Chrome's installed related apps API when supported
+    const navWithRelated = window.navigator as Navigator & {
+      getInstalledRelatedApps?: () => Promise<Array<{ id?: string; platform?: string }>>;
+    };
+    if (typeof navWithRelated.getInstalledRelatedApps === 'function') {
+      void navWithRelated
+        .getInstalledRelatedApps()
+        .then((apps) => {
+          if (apps && apps.length > 0) {
+            markAppDownloadedAndHide();
+          } else {
+            setHidden(false);
+          }
+        })
+        .catch(() => setHidden(false));
+    } else {
+      setHidden(false);
     }
 
     const onBeforeInstall = (e: Event) => {
@@ -44,8 +87,8 @@ export function AndroidAppDownloadButton({
       setDeferredPrompt(e as BeforeInstallPromptEvent);
     };
     const onAppInstalled = () => {
-      setInstalled(true);
       setDeferredPrompt(null);
+      markAppDownloadedAndHide();
     };
 
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
@@ -69,6 +112,8 @@ export function AndroidAppDownloadButton({
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
+    // Permanently hide the download banner once the student downloads the APK
+    markAppDownloadedAndHide();
   };
 
   const handleInstallPwa = async () => {
@@ -76,8 +121,8 @@ export function AndroidAppDownloadButton({
     await deferredPrompt.prompt();
     const choice = await deferredPrompt.userChoice;
     if (choice.outcome === 'accepted') {
-      setInstalled(true);
       setDeferredPrompt(null);
+      markAppDownloadedAndHide();
     }
   };
 
@@ -275,13 +320,22 @@ export function AndroidAppDownloadButton({
                     </div>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={() => setModalOpen(false)}
-                    className="mt-4 w-full rounded-xl border border-slate-200 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/5"
-                  >
-                    Got it
-                  </button>
+                  <div className="mt-4 flex gap-2">
+                    <button
+                      type="button"
+                      onClick={markAppDownloadedAndHide}
+                      className="flex-1 rounded-xl bg-emerald-600 py-2.5 text-xs font-bold text-white hover:bg-emerald-500"
+                    >
+                      I&apos;ve Installed It
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setModalOpen(false)}
+                      className="rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/5"
+                    >
+                      Later
+                    </button>
+                  </div>
                 </motion.div>
               </motion.div>
             )}

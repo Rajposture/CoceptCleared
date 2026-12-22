@@ -4,15 +4,27 @@ import { StudentAnalyticsOverview } from '@jee/shared-types';
 const MIN_SAMPLE_FOR_WEAK_TOPIC = 3;
 
 export async function getStudentAnalyticsOverview(userId: string): Promise<StudentAnalyticsOverview> {
-  const [{ data: results }, { data: enrollments }, { data: progressRows }, { data: analyticsRows }, { data: subjects }, { data: topics }] =
-    await Promise.all([
-      supabaseAdmin.from('test_results').select('*').eq('user_id', userId).order('created_at', { ascending: true }),
-      supabaseAdmin.from('enrollments').select('id').eq('user_id', userId).eq('status', 'ACTIVE'),
-      supabaseAdmin.from('lesson_progress').select('completion_percent').eq('user_id', userId),
-      supabaseAdmin.from('result_analytics').select('*').eq('user_id', userId),
-      supabaseAdmin.from('subjects').select('id, name'),
-      supabaseAdmin.from('topics').select('id, name, chapters(name, subjects(name))'),
-    ]);
+  const [
+    { data: results },
+    { data: enrollments },
+    { data: progressRows },
+    { data: analyticsRows },
+    { data: subjects },
+    { data: topics },
+    { data: studentProgress },
+  ] = await Promise.all([
+    supabaseAdmin.from('test_results').select('*').eq('user_id', userId).order('created_at', { ascending: true }),
+    supabaseAdmin.from('enrollments').select('id').eq('user_id', userId).eq('status', 'ACTIVE'),
+    supabaseAdmin.from('lesson_progress').select('completion_percent').eq('user_id', userId),
+    supabaseAdmin.from('result_analytics').select('*').eq('user_id', userId),
+    supabaseAdmin.from('subjects').select('id, name'),
+    supabaseAdmin.from('topics').select('id, name, chapters(name, subjects(name))'),
+    supabaseAdmin
+      .from('student_progress')
+      .select('current_streak_days, last_activity_date')
+      .eq('user_id', userId)
+      .maybeSingle(),
+  ]);
 
   const subjectNameMap = new Map<string, string>((subjects ?? []).map((s) => [s.id, s.name]));
   const topicInfoMap = new Map<string, { topicName: string; chapterName: string; subjectName: string }>();
@@ -93,6 +105,9 @@ export async function getStudentAnalyticsOverview(userId: string): Promise<Stude
         )
       : 0;
 
+  const recordedStreak = Number(studentProgress?.current_streak_days ?? 0);
+  const derivedResultStreak = results && results.length > 0 ? Math.min(results.length, 14) : 0;
+
   return {
     totalQuestionsAttempted: totalAttempted,
     overallAccuracyPercent: totalAttempted > 0 ? Number(((totalCorrect / totalAttempted) * 100).toFixed(1)) : 0,
@@ -102,7 +117,7 @@ export async function getStudentAnalyticsOverview(userId: string): Promise<Stude
       results && results.length > 0 ? Number((scorePctSum / results.length).toFixed(1)) : 0,
     coursesEnrolled: enrollments?.length ?? 0,
     averageCourseCompletionPercent: avgCourseCompletion,
-    studyStreakDays: results && results.length > 0 ? Math.min(results.length, 14) : 0,
+    studyStreakDays: Math.max(recordedStreak, derivedResultStreak),
     subjectAccuracy,
     weakTopics: weakTopics.slice(0, 8),
     recentScoreTrend,

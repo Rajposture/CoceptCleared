@@ -82,3 +82,34 @@ select {
     animation: none;
   }
 }
+
+/* Native touch protection (prevents long-press image saving / callout menus on mobile) */
+img,
+video {
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
+}
+
+/* Total print redaction so Ctrl+P / Save as PDF never leaks protected study materials */
+@media print {
+  html,
+  body {
+    background: #020617 !important;
+  }
+  body > * {
+    display: none !important;
+  }
+  body::after {
+    content: "Printing & PDF capture is disabled — Protected by ConceptCleared Anti-Capture Shield";
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    padding: 2rem;
+    color: #f8fafc;
+    font-family: system-ui, sans-serif;
+    font-size: 1.1rem;
+    font-weight: 700;
+    text-align: center;
+  }
+}

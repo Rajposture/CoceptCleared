@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { z } from 'zod';
 import { requireAuth } from '../../middleware/auth';
 import { validateBody } from '../../middleware/validate';
 import { updateProfileSchema } from '../../validators/auth.schema';
@@ -6,6 +7,81 @@ import { supabaseAdmin } from '../../config/supabase';
 import { sendSuccess } from '../../utils/response';
 
 export const studentsRouter = Router();
+
+const recordStudySessionSchema = z.object({
+  activityType: z
+    .enum(['VIDEO_LESSON', 'PDF_STUDY', 'QUIZ', 'MOCK_EXAM', 'ASSIGNMENT'])
+    .default('QUIZ'),
+  durationSeconds: z.coerce.number().int().min(10).max(7200).default(60),
+});
+
+function getIstDateString(date = new Date()): string {
+  // IST is fixed UTC+05:30 with no DST
+  const istMs = date.getTime() + 330 * 60 * 1000;
+  return new Date(istMs).toISOString().slice(0, 10);
+}
+
+function getPreviousDateString(isoDate: string): string {
+  const ms = new Date(`${isoDate}T00:00:00Z`).getTime() - 86_400_000;
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+studentsRouter.post('/study-session', requireAuth, validateBody(recordStudySessionSchema), async (req, res, next) => {
+  try {
+    const userId = req.user!.id;
+    const { activityType, durationSeconds } = req.body as z.infer<typeof recordStudySessionSchema>;
+    const todayIst = getIstDateString();
+    const yesterdayIst = getPreviousDateString(todayIst);
+    const addedMinutes = Math.max(1, Math.round(durationSeconds / 60));
+
+    await supabaseAdmin.from('study_sessions').insert({
+      user_id: userId,
+      activity_type: activityType,
+      duration_seconds: durationSeconds,
+      study_date: todayIst,
+    });
+
+    const { data: existing } = await supabaseAdmin
+      .from('student_progress')
+      .select('total_study_minutes, current_streak_days, last_activity_date')
+      .eq('user_id', userId)
+      .maybeSingle();
+
+    const prevDate = existing?.last_activity_date ? String(existing.last_activity_date).slice(0, 10) : null;
+    const prevStreak = Number(existing?.current_streak_days ?? 0);
+    const nextStreak =
+      prevDate === todayIst
+        ? Math.max(1, prevStreak)
+        : prevDate === yesterdayIst
+          ? prevStreak + 1
+          : 1;
+    const nextTotalMinutes = Number(existing?.total_study_minutes ?? 0) + addedMinutes;
+
+    await supabaseAdmin.from('student_progress').upsert(
+      {
+        user_id: userId,
+        total_study_minutes: nextTotalMinutes,
+        current_streak_days: nextStreak,
+        last_activity_date: todayIst,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'user_id' }
+    );
+
+    return sendSuccess(
+      res,
+      {
+        currentStreakDays: nextStreak,
+        totalStudyMinutes: nextTotalMinutes,
+        lastActivityDate: todayIst,
+      },
+      'Study session recorded',
+      201
+    );
+  } catch (err) {
+    return next(err);
+  }
+});
 
 studentsRouter.get('/profile', requireAuth, async (req, res, next) => {
   try {

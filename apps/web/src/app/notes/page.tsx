@@ -352,8 +352,8 @@ export default function NotesPage() {
             ) : (
               <>
                 <Link
-                  href="/"
-                  aria-label="Back to Home"
+                  href="/store?tab=notes"
+                  aria-label="Back to Store"
                   className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 transition active:scale-95 dark:border-white/10 dark:bg-white/5 dark:text-slate-200 md:hidden"
                 >
                   <ArrowLeft className="h-4 w-4" />

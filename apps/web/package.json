@@ -8,7 +8,9 @@
     "start": "next start -p 3000",
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "android:secure": "node scripts/apply-android-security.mjs",
+    "android:sync": "npx cap sync android && npm run android:secure"
   },
   "dependencies": {
     "@jee/shared-types": "*",

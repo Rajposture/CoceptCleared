@@ -10,7 +10,6 @@ import {
   Bell,
   BookOpen,
   Check,
-  ChevronRight,
   ClipboardList,
   CreditCard,
   GraduationCap,
@@ -30,6 +29,7 @@ import { ScoreTrendChart, SubjectAccuracyList } from '@/components/dashboard/Ana
 import { SecurityProfileTab, type DeviceHistoryRow } from '@/components/dashboard/SecurityProfileTab';
 import { StudentChatPanel } from '@/components/dashboard/StudentChatPanel';
 import { TargetCountdownCard } from '@/components/dashboard/TargetCountdownCard';
+import { DailyStudyEngineCard } from '@/components/dashboard/DailyStudyEngineCard';
 import { MediaThumbnail } from '@/components/MediaThumbnail';
 import {
   AssignmentsTab,
@@ -115,8 +115,12 @@ export default function DashboardPage() {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
     const requestedTab = params.get('tab');
+    if (requestedTab === 'chat') {
+      // Chats live in their dedicated bottom tab (/chat)
+      router.replace('/chat');
+      return;
+    }
     if (
-      requestedTab === 'chat' ||
       requestedTab === 'library' ||
       requestedTab === 'assignments' ||
       requestedTab === 'payments' ||
@@ -125,7 +129,7 @@ export default function DashboardPage() {
     ) {
       setTab(requestedTab);
     }
-  }, []);
+  }, [router]);
 
   const loadDashboard = useCallback(async (forceRefresh = false) => {
     if (!profile) return;
@@ -220,13 +224,12 @@ export default function DashboardPage() {
     icon: React.ComponentType<{ className?: string }>;
     badge?: number;
   }> = [
-    { id: 'overview', label: 'Overview', shortLabel: 'Overview', icon: LayoutDashboard },
+    { id: 'overview', label: 'Progress & Daily Study', shortLabel: 'Overview', icon: LayoutDashboard },
     { id: 'library', label: 'My Library', shortLabel: 'Library', icon: BookOpen, badge: entitlements.filter((e) => e.status === 'ACTIVE').length },
-    { id: 'chat', label: 'Admin Chat', shortLabel: 'Chat', icon: MessageSquare, badge: chatUnread },
     { id: 'assignments', label: 'Assignments', shortLabel: 'Tasks', icon: ClipboardList },
-    { id: 'payments', label: 'Payments', shortLabel: 'Payments', icon: CreditCard },
+    { id: 'payments', label: 'Payments & Orders', shortLabel: 'Payments', icon: CreditCard },
     { id: 'notifications', label: 'Alerts', shortLabel: 'Alerts', icon: Bell, badge: unreadCount },
-    { id: 'security', label: 'Security & Profile', shortLabel: 'Profile', icon: ShieldCheck },
+    { id: 'security', label: 'Account & Device', shortLabel: 'Account', icon: ShieldCheck },
   ];
 
   const markNotificationRead = async (id: string) => {
@@ -255,13 +258,6 @@ export default function DashboardPage() {
       badge: entitlements.filter((e) => e.status === 'ACTIVE').length,
     },
     {
-      id: 'chat',
-      label: 'Admin Chat',
-      icon: MessageSquare,
-      tint: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-300',
-      badge: chatUnread,
-    },
-    {
       id: 'assignments',
       label: 'Tasks',
       icon: ClipboardList,
@@ -282,7 +278,7 @@ export default function DashboardPage() {
     },
     {
       id: 'security',
-      label: 'Profile',
+      label: 'Account',
       icon: ShieldCheck,
       tint: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
     },
@@ -290,7 +286,7 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-4 lg:space-y-6">
-      {/* Mobile Native Android Sub-Screen Header (shown ONLY when drilled into a sub-screen like Library/Payments/Profile) */}
+      {/* Mobile Native Android Sub-Screen Header (shown ONLY when drilled into a Profile sub-screen) */}
       {tab !== 'overview' && tab !== 'chat' && (
         <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-3 py-2.5 shadow-2xs dark:border-slate-800 dark:bg-slate-900 lg:hidden">
           <button
@@ -299,7 +295,7 @@ export default function DashboardPage() {
             className="inline-flex items-center gap-1.5 rounded-xl px-2 py-1 text-xs font-semibold text-baby-600 active:bg-baby-50 dark:text-baby-400"
           >
             <ArrowLeft className="h-4 w-4" />
-            Home
+            Profile
           </button>
           <span className="truncate text-sm font-bold text-slate-900 dark:text-slate-100">
             {activeTabMeta.label}
@@ -363,7 +359,7 @@ export default function DashboardPage() {
             )}
           </div>
 
-          {/* Native Android 3x2 App Launcher Grid */}
+          {/* Native Android Profile Quick-Access Grid (5 Profile Sub-Screens + Store Shortcut) */}
           <div className="grid grid-cols-3 gap-2">
             {mobileQuickTiles.map((tile) => {
               const Icon = tile.icon;
@@ -388,29 +384,23 @@ export default function DashboardPage() {
                 </button>
               );
             })}
-          </div>
-
-          {/* 1-Tap Direct Chat Banner */}
-          <button
-            type="button"
-            onClick={() => setTab('chat')}
-            className="flex w-full items-center justify-between gap-3 rounded-2xl border border-emerald-200/80 bg-gradient-to-r from-emerald-50 to-sky-50 px-3.5 py-2.5 text-left transition active:scale-[0.99] dark:border-emerald-900/40 dark:from-emerald-950/40 dark:to-slate-900"
-          >
-            <div className="flex min-w-0 items-center gap-2.5">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-white">
-                <MessageSquare className="h-4 w-4" />
+            <Link
+              href="/chat"
+              className="relative flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-slate-200/80 bg-white px-2 py-3 text-center shadow-2xs transition active:scale-[0.97] dark:border-slate-800 dark:bg-slate-900"
+            >
+              <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-300">
+                <MessageSquare className="h-5 w-5" />
               </span>
-              <div className="min-w-0">
-                <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                  Have a doubt? Chat with Admin
-                </p>
-                <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-                  Send text or question screenshots in real time
-                </p>
-              </div>
-            </div>
-            <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
-          </button>
+              <span className="text-[11px] font-semibold text-slate-800 dark:text-slate-200">
+                Chats
+              </span>
+              {chatUnread > 0 && (
+                <span className="absolute right-2 top-2 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white shadow-xs">
+                  {chatUnread}
+                </span>
+              )}
+            </Link>
+          </div>
         </div>
       )}
 
@@ -536,6 +526,8 @@ export default function DashboardPage() {
                 targetYear={profile.target_year}
                 variant="full"
               />
+
+              <DailyStudyEngineCard userId={profile.id} isAuthenticated />
 
               <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
                 <FadeInView delay={0}>

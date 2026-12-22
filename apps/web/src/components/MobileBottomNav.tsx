@@ -3,12 +3,13 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Home, MessageSquare, ShieldCheck, User } from 'lucide-react';
+import { Home, Library, MessageSquare, ShieldCheck, User } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { apiRequest } from '@/lib/api';
 
 /**
- * Clean 3-tab native Android bottom navigation bar: Home, Chats (with live unread dot), and Profile.
+ * Clean 4-tab native Android bottom navigation bar matching the exact EdTech app layout:
+ * Home | Store | Chats (with live red unread dot) | Profile
  */
 export function MobileBottomNav() {
   const pathname = usePathname();
@@ -38,14 +39,14 @@ export function MobileBottomNav() {
     return null;
   }
 
-  const isHome =
-    pathname === '/' ||
+  const isHome = pathname === '/';
+  const isStore =
+    pathname.startsWith('/store') ||
     pathname.startsWith('/courses') ||
     pathname.startsWith('/notes') ||
     pathname.startsWith('/tests') ||
     pathname.startsWith('/checkout') ||
     pathname.startsWith('/viewer');
-
   const isChats = pathname.startsWith('/chat');
   const isProfile =
     pathname.startsWith('/dashboard') ||
@@ -58,6 +59,13 @@ export function MobileBottomNav() {
       label: 'Home',
       icon: Home,
       active: isHome,
+      badge: 0,
+    },
+    {
+      href: '/store',
+      label: 'Store',
+      icon: Library,
+      active: isStore,
       badge: 0,
     },
     {
@@ -87,34 +95,34 @@ export function MobileBottomNav() {
   return (
     <nav
       aria-label="Mobile navigation"
-      className="fixed inset-x-0 bottom-0 z-40 select-none border-t border-slate-200/85 bg-white/95 px-3 pb-[max(0.45rem,env(safe-area-inset-bottom))] pt-1.5 shadow-[0_-4px_20px_-6px_rgba(15,23,42,0.08)] backdrop-blur-xl dark:border-slate-800/90 dark:bg-slate-950/95 md:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 select-none border-t border-slate-200/70 bg-white/95 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 shadow-[0_-6px_28px_-10px_rgba(15,23,42,0.12)] backdrop-blur-2xl dark:border-slate-800/80 dark:bg-[#0B101B]/95 md:hidden"
     >
-      <div className="mx-auto grid max-w-md grid-cols-3">
+      <div className="mx-auto grid max-w-md grid-cols-4">
         {items.map((item) => {
           const Icon = item.icon;
           return (
             <Link
               key={item.label}
               href={item.href}
-              className="group flex flex-col items-center justify-center gap-0.5 py-0.5 text-[11px] font-semibold transition active:scale-95"
+              className="group flex flex-col items-center justify-center gap-0.5 py-0.5 text-[10.5px] font-semibold transition active:scale-90"
             >
               <span
-                className={`relative flex h-7 w-14 items-center justify-center rounded-full transition-colors ${
+                className={`relative flex h-7 w-12 items-center justify-center rounded-full transition-all duration-200 ${
                   item.active
-                    ? 'bg-baby-100 text-baby-700 dark:bg-baby-600/25 dark:text-baby-300'
-                    : 'text-slate-500 group-hover:text-slate-800 dark:text-slate-400 dark:group-hover:text-slate-200'
+                    ? 'bg-sky-100/90 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300'
+                    : 'text-slate-400 group-hover:text-slate-700 dark:text-slate-500 dark:group-hover:text-slate-200'
                 }`}
               >
-                <Icon className="h-[19px] w-[19px]" />
+                <Icon className="h-[19px] w-[19px]" strokeWidth={item.active ? 2.35 : 1.75} />
                 {item.badge > 0 && (
-                  <span className="absolute right-2.5 top-0.5 flex h-2.5 w-2.5 items-center justify-center rounded-full bg-rose-500 ring-2 ring-white dark:ring-slate-950" />
+                  <span className="absolute right-2 top-0.5 flex h-2.5 w-2.5 items-center justify-center rounded-full bg-rose-500 ring-2 ring-white dark:ring-[#0B101B]" />
                 )}
               </span>
               <span
                 className={
                   item.active
-                    ? 'font-bold text-baby-700 dark:text-baby-300'
-                    : 'text-slate-500 dark:text-slate-400'
+                    ? 'font-bold tracking-tight text-sky-700 dark:text-sky-300'
+                    : 'font-medium text-slate-500 dark:text-slate-400'
                 }
               >
                 {item.label}

@@ -8,7 +8,6 @@ import {
   ChevronRight,
   FileText,
   GraduationCap,
-  Lock,
   MessageSquare,
   PlayCircle,
   Sparkles,
@@ -69,8 +68,8 @@ const PROMO_BANNERS = [
     badge: 'MHT-CET 2027 • PCM & PCB',
     title: 'Structured Courses & Chapter PDFs',
     subtitle: 'Recorded video lectures, subject folders, and instant UPI unlock with zero waiting.',
-    cta: 'Explore Courses',
-    href: '/courses',
+    cta: 'Explore Store',
+    href: '/store?tab=courses',
     gradient: 'from-sky-600 via-blue-600 to-indigo-700',
     accent: 'text-sky-100',
     pillBg: 'bg-white/20 text-white',
@@ -82,7 +81,7 @@ const PROMO_BANNERS = [
     title: 'CBT Mock Tests & Analytics',
     subtitle: 'Practice timed chapter & full-length MHT-CET mock papers with zero negative marking.',
     cta: 'Practice Tests',
-    href: '/tests',
+    href: '/store?tab=tests',
     gradient: 'from-emerald-600 via-teal-600 to-cyan-700',
     accent: 'text-emerald-100',
     pillBg: 'bg-white/20 text-white',
@@ -94,21 +93,21 @@ const STUDY_CATEGORIES = [
   {
     title: 'Courses',
     subtitle: 'MHT-CET PCM & PCB Batches',
-    href: '/courses',
+    href: '/store?tab=courses',
     icon: GraduationCap,
     gradient: 'from-sky-500 to-blue-600',
   },
   {
     title: 'Study Notes',
     subtitle: 'Protected Chapter PDFs',
-    href: '/notes',
+    href: '/store?tab=notes',
     icon: BookOpen,
     gradient: 'from-teal-500 to-cyan-600',
   },
   {
     title: 'CBT Tests',
     subtitle: 'Timed Mock Exam Series',
-    href: '/tests',
+    href: '/store?tab=tests',
     icon: Trophy,
     gradient: 'from-indigo-500 to-violet-600',
   },
@@ -245,7 +244,7 @@ export default function AppHomePage() {
         </div>
       </section>
 
-      {/* Motivating Live Target Exam Countdown Strip for Students */}
+      {/* Motivating Live Target Exam Countdown for Students */}
       {profile?.role !== 'ADMIN' && (
         <TargetCountdownCard
           userId={profile?.id}
@@ -262,7 +261,7 @@ export default function AppHomePage() {
             Purchased Courses &amp; Notes
           </h2>
           <Link
-            href={profile ? '/dashboard?tab=library' : '/courses'}
+            href={profile ? '/dashboard?tab=library' : '/store'}
             className="inline-flex items-center gap-1 text-xs font-semibold text-sky-600 hover:text-sky-700 dark:text-sky-400"
           >
             See All
@@ -366,10 +365,10 @@ export default function AppHomePage() {
               </div>
             </div>
             <Link
-              href={profile ? '/courses' : '/login'}
+              href={profile ? '/store' : '/login'}
               className="shrink-0 rounded-xl bg-sky-500 px-3.5 py-2 text-xs font-semibold text-white shadow-2xs transition active:scale-95 hover:bg-sky-600"
             >
-              {profile ? 'Explore' : 'Sign in'}
+              {profile ? 'Open Store' : 'Sign in'}
             </Link>
           </div>
         )}
@@ -410,10 +409,10 @@ export default function AppHomePage() {
             Popular MHT-CET Courses
           </h2>
           <Link
-            href="/courses"
+            href="/store?tab=courses"
             className="inline-flex items-center gap-1 text-xs font-semibold text-sky-600 hover:text-sky-700 dark:text-sky-400"
           >
-            All Courses
+            Browse Store
             <ChevronRight className="h-3.5 w-3.5" />
           </Link>
         </div>
@@ -473,63 +472,29 @@ export default function AppHomePage() {
         )}
       </section>
 
-      {/* 5. Quick Access Study Notes Preview */}
+      {/* 5. Compact Quick Link to Store Notes & CBT Tests */}
       {notes.length > 0 && (
-        <section className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold tracking-tight text-slate-900 dark:text-white sm:text-lg">
-              Latest Protected Notes
-            </h2>
-            <Link
-              href="/notes"
-              className="inline-flex items-center gap-1 text-xs font-semibold text-sky-600 hover:text-sky-700 dark:text-sky-400"
-            >
-              All Notes
-              <ChevronRight className="h-3.5 w-3.5" />
-            </Link>
+        <Link
+          href="/store?tab=notes"
+          className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200/85 bg-white px-4 py-3.5 shadow-2xs transition active:scale-[0.99] hover:border-sky-300 dark:border-slate-800 dark:bg-slate-900"
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300">
+              <FileText className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-slate-900 dark:text-white">
+                Protected Study PDFs &amp; Chapter Notes
+              </p>
+              <p className="truncate text-[11px] text-slate-500">
+                {notes.length}+ notes &amp; formula sheets available inside Store
+              </p>
+            </div>
           </div>
-          <div className="grid gap-2.5 sm:grid-cols-2">
-            {notes.slice(0, 4).map((note) => (
-              <Link
-                key={note.id}
-                href="/notes"
-                className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200/85 bg-white px-3.5 py-3 shadow-2xs transition active:scale-[0.99] hover:border-sky-300 dark:border-slate-800 dark:bg-slate-900"
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <div className="h-11 w-14 shrink-0 overflow-hidden rounded-xl">
-                    <MediaThumbnail
-                      src={note.thumbnail_url}
-                      alt={note.title}
-                      className="h-full w-full object-cover"
-                      fallback={
-                        <div className="flex h-full w-full items-center justify-center bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300">
-                          <FileText className="h-5 w-5" />
-                        </div>
-                      }
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">{note.title}</p>
-                    <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500">
-                      <span>{note.subjects?.name || 'MHT-CET'}</span>
-                      <span>•</span>
-                      <span>{note.page_count} pages</span>
-                    </p>
-                  </div>
-                </div>
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-800 dark:bg-slate-800 dark:text-slate-200">
-                  {note.is_free ? (
-                    'Free'
-                  ) : (
-                    <>
-                      <Lock className="h-3 w-3 text-sky-600" />₹{note.products?.price_inr ?? 0}
-                    </>
-                  )}
-                </span>
-              </Link>
-            ))}
-          </div>
-        </section>
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
+            Store <ChevronRight className="h-3.5 w-3.5" />
+          </span>
+        </Link>
       )}
     </div>
   );

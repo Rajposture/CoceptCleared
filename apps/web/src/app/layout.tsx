@@ -4,6 +4,8 @@ import { AuthProvider } from '@/lib/auth-context';
 import { Navbar } from '@/components/Navbar';
 import { MobileBottomNav } from '@/components/MobileBottomNav';
 import { AuroraGridBackground } from '@/components/motion/AuroraGridBackground';
+import { ContentProtectionShield } from '@/components/security/ContentProtectionShield';
+import { AppPageTransition } from '@/components/AppPageTransition';
 
 export const metadata: Metadata = {
   title: 'ConceptCleared — MHT-CET LMS (PCM & PCB)',
@@ -41,8 +43,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="min-h-screen overflow-x-clip font-sans text-slate-900 antialiased dark:text-slate-100">
         <AuroraGridBackground />
         <AuthProvider>
+          <ContentProtectionShield />
           <Navbar />
-          <main className="mx-auto w-full max-w-7xl overflow-x-clip px-3 pb-24 pt-3.5 sm:px-6 sm:pt-7 md:pb-12">{children}</main>
+          <main className="mx-auto w-full max-w-7xl overflow-x-clip px-3.5 pb-24 pt-3.5 sm:px-6 sm:pt-7 md:pb-12">
+            <AppPageTransition>{children}</AppPageTransition>
+          </main>
           <MobileBottomNav />
         </AuthProvider>
       </body>
