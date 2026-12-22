@@ -22,8 +22,14 @@ import {
   createLessonSchema,
   createModuleSchema,
   updateCourseSchema,
+  updateLessonSchema,
+  updateModuleSchema,
 } from '../../validators/courses.schema';
-import { createNoteMetadataSchema, updateNoteThumbnailSchema } from '../../validators/notes.schema';
+import {
+  createNoteMetadataSchema,
+  updateNoteSchema,
+  updateNoteThumbnailSchema,
+} from '../../validators/notes.schema';
 import { createTestSchema, createTestSeriesSchema } from '../../validators/exams.schema';
 import { createAssignmentSchema, gradeAssignmentSchema } from '../../validators/assignments.schema';
 import { adminApprovePaymentOrder, adminRejectPaymentOrder } from '../../services/payment.service';
@@ -39,6 +45,14 @@ import {
   uploadPublicThumbnail,
 } from '../../services/storage.service';
 import { evictThumbnailFromCache } from '../media/media.routes';
+import {
+  attachNoteToCourse,
+  detachNoteFromCourse,
+  getCoursePdfLinkMap,
+  getNoteIdsForCourse,
+  removeCourseFromLinks,
+  removeNoteFromAllCourses,
+} from '../../services/course-links.service';
 import { supabaseAdmin } from '../../config/supabase';
 import { sendSuccess } from '../../utils/response';
 import { Errors } from '../../utils/errors';
@@ -361,15 +375,214 @@ adminRouter.post('/topics', validateBody(topicSchema), async (req, res, next) =>
 });
 
 // Courses, Modules & Lessons
+async function ensureUniqueSlug(table: 'courses' | 'notes', desiredSlug: string): Promise<string> {
+  const base =
+    desiredSlug
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 175) || `${table.slice(0, -1)}-${Date.now().toString(36)}`;
+
+  const { data: existing } = await supabaseAdmin.from(table).select('id').eq('slug', base).maybeSingle();
+  if (!existing) return base;
+  return `${base}-${Date.now().toString(36).slice(-4)}-${Math.random().toString(36).slice(2, 5)}`;
+}
+
+adminRouter.get('/courses', async (_req, res, next) => {
+  try {
+    const [{ data, error }, linkMap] = await Promise.all([
+      supabaseAdmin
+        .from('courses')
+        .select('*, academic_programmes(id, name, class_level), course_modules(id, lessons(id))')
+        .neq('status', 'ARCHIVED')
+        .order('created_at', { ascending: false })
+        .limit(100),
+      getCoursePdfLinkMap(),
+    ]);
+
+    if (error) return next(error);
+
+    const productIds = (data ?? []).map((c) => c.product_id).filter((id): id is string => Boolean(id));
+    let productMap = new Map<string, { id: string; price_inr: number; mrp_inr: number; is_active: boolean }>();
+    if (productIds.length > 0) {
+      const { data: prods } = await supabaseAdmin
+        .from('products')
+        .select('id, price_inr, mrp_inr, is_active')
+        .in('id', productIds);
+      productMap = new Map((prods ?? []).map((p) => [p.id, p]));
+    }
+
+    // Verify linked note IDs exist and are not archived so counts stay 100% accurate
+    const allLinkedIds = Array.from(new Set(Object.values(linkMap).flat()));
+    let activeNoteIds = new Set<string>();
+    if (allLinkedIds.length > 0) {
+      const { data: liveNotes } = await supabaseAdmin
+        .from('notes')
+        .select('id')
+        .in('id', allLinkedIds)
+        .neq('status', 'ARCHIVED');
+      activeNoteIds = new Set((liveNotes ?? []).map((n) => n.id));
+    }
+
+    const enriched = (data ?? []).map((c) => {
+      const courseModules = Array.isArray(c.course_modules) ? c.course_modules : [];
+      const videoCount = courseModules.reduce(
+        (sum: number, m: { lessons?: Array<{ id: string }> }) => sum + (Array.isArray(m.lessons) ? m.lessons.length : 0),
+        0
+      );
+      const validNoteIds = (linkMap[c.id] ?? []).filter((id) => activeNoteIds.has(id));
+      const { course_modules: _cm, ...rest } = c;
+      return {
+        ...rest,
+        products: c.product_id ? productMap.get(c.product_id) ?? null : null,
+        pdf_count: validNoteIds.length,
+        video_count: videoCount,
+        attached_pdf_ids: validNoteIds,
+      };
+    });
+
+    return sendSuccess(res, enriched);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+adminRouter.get('/courses/:id', async (req, res, next) => {
+  try {
+    const courseId = assertValidUuid(req.params.id, 'course ID');
+    const [{ data: course, error }, explicitNoteIds] = await Promise.all([
+      supabaseAdmin
+        .from('courses')
+        .select(
+          '*, academic_programmes(id, name, class_level), course_modules(id, title, description, subject_id, display_order, subjects(id, name, code), lessons(id, title, description, video_provider, video_reference, duration_seconds, is_free_preview, display_order, status))'
+        )
+        .eq('id', courseId)
+        .maybeSingle(),
+      getNoteIdsForCourse(courseId),
+    ]);
+
+    if (error || !course) return next(Errors.notFound('Course not found'));
+
+    let product = null;
+    if (course.product_id) {
+      const { data: prod } = await supabaseAdmin
+        .from('products')
+        .select('id, price_inr, mrp_inr, is_active')
+        .eq('id', course.product_id)
+        .maybeSingle();
+      product = prod ?? null;
+    }
+
+    let relatedNotes: Array<Record<string, unknown>> = [];
+    if (explicitNoteIds.length > 0) {
+      const { data: linkedNotes } = await supabaseAdmin
+        .from('notes')
+        .select(
+          'id, product_id, programme_id, subject_id, chapter_id, title, summary, preview_object_key, is_free, access_mode, page_count, current_version, status, subjects(id, name, code), chapters(id, name)'
+        )
+        .in('id', explicitNoteIds)
+        .neq('status', 'ARCHIVED');
+
+      const noteProdIds = (linkedNotes ?? []).map((n) => n.product_id).filter((id): id is string => Boolean(id));
+      let noteProdMap = new Map<string, { id: string; price_inr: number; mrp_inr: number }>();
+      if (noteProdIds.length > 0) {
+        const { data: nProds } = await supabaseAdmin
+          .from('products')
+          .select('id, price_inr, mrp_inr')
+          .in('id', noteProdIds);
+        noteProdMap = new Map((nProds ?? []).map((p) => [p.id, p]));
+      }
+
+      const byId = new Map(
+        (linkedNotes ?? []).map((n) => [
+          n.id,
+          {
+            ...n,
+            thumbnail_url: n.preview_object_key ?? null,
+            products: n.product_id ? noteProdMap.get(n.product_id) ?? null : null,
+          },
+        ])
+      );
+
+      relatedNotes = explicitNoteIds
+        .map((id) => byId.get(id))
+        .filter((item): item is NonNullable<typeof item> => Boolean(item));
+    }
+
+    return sendSuccess(res, { ...course, products: product, related_notes: relatedNotes });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+adminRouter.post('/courses/:id/notes', async (req, res, next) => {
+  try {
+    const courseId = assertValidUuid(req.params.id, 'course ID');
+    const noteId = assertValidUuid(req.body?.noteId, 'note ID');
+
+    const [{ data: course }, { data: note }] = await Promise.all([
+      supabaseAdmin.from('courses').select('id, title').eq('id', courseId).neq('status', 'ARCHIVED').maybeSingle(),
+      supabaseAdmin.from('notes').select('id, title').eq('id', noteId).neq('status', 'ARCHIVED').maybeSingle(),
+    ]);
+
+    if (!course) return next(Errors.notFound('Course not found'));
+    if (!note) return next(Errors.notFound('Study PDF not found'));
+
+    const attachedNoteIds = await attachNoteToCourse(courseId, noteId, req.user!.id);
+
+    await recordAuditLog({
+      actorId: req.user!.id,
+      actorRole: 'ADMIN',
+      action: 'COURSE_NOTE_ATTACHED',
+      entityType: 'COURSE',
+      entityId: courseId,
+      metadata: { noteId, noteTitle: note.title },
+    });
+
+    return sendSuccess(
+      res,
+      { courseId, noteId, attachedNoteIds },
+      `Attached "${note.title}" to "${course.title}".`,
+      201
+    );
+  } catch (err) {
+    return next(err);
+  }
+});
+
+adminRouter.delete('/courses/:id/notes/:noteId', async (req, res, next) => {
+  try {
+    const courseId = assertValidUuid(req.params.id, 'course ID');
+    const noteId = assertValidUuid(req.params.noteId, 'note ID');
+    const attachedNoteIds = await detachNoteFromCourse(courseId, noteId, req.user!.id);
+
+    await recordAuditLog({
+      actorId: req.user!.id,
+      actorRole: 'ADMIN',
+      action: 'COURSE_NOTE_DETACHED',
+      entityType: 'COURSE',
+      entityId: courseId,
+      metadata: { noteId },
+    });
+
+    return sendSuccess(res, { courseId, noteId, attachedNoteIds }, 'PDF detached from course content');
+  } catch (err) {
+    return next(err);
+  }
+});
+
 adminRouter.post('/courses', validateBody(createCourseSchema), async (req, res, next) => {
   try {
+    const safeSlug = await ensureUniqueSlug('courses', req.body.slug);
     const { data: course, error } = await supabaseAdmin
       .from('courses')
       .insert({
         programme_id: req.body.programmeId,
         batch_id: req.body.batchId ?? null,
         title: req.body.title,
-        slug: req.body.slug,
+        slug: safeSlug,
         subtitle: req.body.subtitle ?? null,
         description: req.body.description ?? null,
         thumbnail_url: req.body.thumbnailUrl ?? null,
@@ -424,7 +637,7 @@ adminRouter.patch('/courses/:id', validateBody(updateCourseSchema), async (req, 
     const courseId = assertValidUuid(req.params.id, 'course ID');
     const { data: existing } = await supabaseAdmin
       .from('courses')
-      .select('id, title, thumbnail_url, product_id')
+      .select('id, programme_id, batch_id, title, subtitle, description, thumbnail_url, is_free, status, product_id')
       .eq('id', courseId)
       .maybeSingle();
 
@@ -433,27 +646,101 @@ adminRouter.patch('/courses/:id', validateBody(updateCourseSchema), async (req, 
     }
 
     const updates: Record<string, unknown> = {};
+    if (req.body.programmeId !== undefined) updates.programme_id = req.body.programmeId;
     if (req.body.title !== undefined) updates.title = req.body.title;
     if (req.body.subtitle !== undefined) updates.subtitle = req.body.subtitle;
     if (req.body.description !== undefined) updates.description = req.body.description;
     if (req.body.thumbnailUrl !== undefined) updates.thumbnail_url = req.body.thumbnailUrl;
+    if (req.body.isFree !== undefined) updates.is_free = req.body.isFree;
     if (req.body.status !== undefined) updates.status = req.body.status;
 
-    if (Object.keys(updates).length === 0) {
+    const hasPricingInput = req.body.priceInr !== undefined || req.body.mrpInr !== undefined;
+    if (Object.keys(updates).length === 0 && !hasPricingInput) {
       return next(Errors.badRequest('No course fields provided to update'));
     }
 
-    const { data: updated, error } = await supabaseAdmin
-      .from('courses')
-      .update(updates)
-      .eq('id', courseId)
-      .select('*')
-      .single();
+    const finalTitle = (req.body.title ?? existing.title) as string;
+    const finalSubtitle = (req.body.subtitle !== undefined ? req.body.subtitle : existing.subtitle) as string | null;
+    const finalProgrammeId = (req.body.programmeId ?? existing.programme_id) as string;
+    const finalIsFree = (req.body.isFree !== undefined ? req.body.isFree : existing.is_free) as boolean;
+    const finalStatus = (req.body.status ?? existing.status) as string;
 
-    if (error || !updated) return next(error);
+    let linkedProduct: { id: string; price_inr: number; mrp_inr: number; is_active: boolean } | null = null;
+    if (existing.product_id) {
+      const { data: existingProd } = await supabaseAdmin
+        .from('products')
+        .select('id, price_inr, mrp_inr, is_active')
+        .eq('id', existing.product_id)
+        .maybeSingle();
+      linkedProduct = existingProd ?? null;
+    }
 
-    if (req.body.title !== undefined && existing.product_id) {
-      await supabaseAdmin.from('products').update({ title: req.body.title }).eq('id', existing.product_id);
+    if (!finalIsFree) {
+      const nextPrice = Number(
+        req.body.priceInr !== undefined ? req.body.priceInr : linkedProduct?.price_inr ?? 0
+      );
+      if (nextPrice < 1) {
+        return next(Errors.badRequest('Paid courses must have a price of at least ₹1.'));
+      }
+      const nextMrp = Math.max(
+        nextPrice,
+        Number(req.body.mrpInr !== undefined ? req.body.mrpInr : linkedProduct?.mrp_inr ?? nextPrice)
+      );
+
+      const { data: upsertedProd, error: prodErr } = await supabaseAdmin
+        .from('products')
+        .upsert(
+          {
+            product_type: 'COURSE',
+            reference_id: courseId,
+            programme_id: finalProgrammeId,
+            batch_id: existing.batch_id ?? null,
+            title: finalTitle,
+            description: finalSubtitle,
+            price_inr: nextPrice,
+            mrp_inr: nextMrp,
+            is_active: finalStatus === 'PUBLISHED',
+          },
+          { onConflict: 'product_type,reference_id' }
+        )
+        .select('id, price_inr, mrp_inr, is_active')
+        .single();
+
+      if (prodErr || !upsertedProd) return next(prodErr);
+      linkedProduct = upsertedProd;
+      updates.product_id = upsertedProd.id;
+    } else if (existing.product_id) {
+      // Preserve FK history on past orders while cleanly deactivating product pricing
+      await supabaseAdmin
+        .from('products')
+        .update({
+          title: finalTitle,
+          description: finalSubtitle,
+          programme_id: finalProgrammeId,
+          is_active: false,
+        })
+        .eq('id', existing.product_id);
+      linkedProduct = null;
+    }
+
+    let updated;
+    if (Object.keys(updates).length > 0) {
+      const { data, error } = await supabaseAdmin
+        .from('courses')
+        .update(updates)
+        .eq('id', courseId)
+        .select('*, academic_programmes(id, name, class_level)')
+        .single();
+      if (error || !data) return next(error);
+      updated = data;
+    } else {
+      const { data, error } = await supabaseAdmin
+        .from('courses')
+        .select('*, academic_programmes(id, name, class_level)')
+        .eq('id', courseId)
+        .single();
+      if (error || !data) return next(error);
+      updated = data;
     }
 
     // Clean up replaced managed thumbnail from Supabase Storage & LRU cache
@@ -473,10 +760,10 @@ adminRouter.patch('/courses/:id', validateBody(updateCourseSchema), async (req, 
       action: 'COURSE_UPDATED',
       entityType: 'COURSE',
       entityId: courseId,
-      metadata: { updatedFields: Object.keys(updates) },
+      metadata: { updatedFields: Object.keys(updates), finalIsFree, finalStatus },
     });
 
-    return sendSuccess(res, updated, 'Course updated');
+    return sendSuccess(res, { ...updated, products: linkedProduct }, 'Course updated successfully');
   } catch (err) {
     return next(err);
   }
@@ -512,6 +799,9 @@ adminRouter.delete('/courses/:id', async (req, res, next) => {
       if (parsedThumb) evictThumbnailFromCache(parsedThumb.scope, parsedThumb.fileName);
       await deleteManagedThumbnailByUrl(course.thumbnail_url);
     }
+
+    // Remove course from explicit PDF links map
+    await removeCourseFromLinks(courseId, req.user!.id);
 
     // Attempt full deletion; if referenced by legacy records, cleanly archive so it vanishes immediately
     let mode: 'DELETED' | 'ARCHIVED' = 'DELETED';
@@ -564,6 +854,52 @@ adminRouter.post('/course-modules', validateBody(createModuleSchema), async (req
   }
 });
 
+adminRouter.patch('/course-modules/:id', validateBody(updateModuleSchema), async (req, res, next) => {
+  try {
+    const moduleId = assertValidUuid(req.params.id, 'module ID');
+    const updates: Record<string, unknown> = {};
+    if (req.body.title !== undefined) updates.title = req.body.title;
+    if (req.body.subjectId !== undefined) updates.subject_id = req.body.subjectId;
+    if (req.body.description !== undefined) updates.description = req.body.description;
+    if (req.body.displayOrder !== undefined) updates.display_order = req.body.displayOrder;
+
+    if (Object.keys(updates).length === 0) {
+      return next(Errors.badRequest('No module fields provided to update'));
+    }
+
+    const { data, error } = await supabaseAdmin
+      .from('course_modules')
+      .update(updates)
+      .eq('id', moduleId)
+      .select('*, subjects(id, name, code)')
+      .maybeSingle();
+
+    if (error) return next(error);
+    if (!data) return next(Errors.notFound('Course module not found'));
+    return sendSuccess(res, data, 'Module updated');
+  } catch (err) {
+    return next(err);
+  }
+});
+
+adminRouter.delete('/course-modules/:id', async (req, res, next) => {
+  try {
+    const moduleId = assertValidUuid(req.params.id, 'module ID');
+    const { data, error } = await supabaseAdmin
+      .from('course_modules')
+      .delete()
+      .eq('id', moduleId)
+      .select('id, title')
+      .maybeSingle();
+
+    if (error) return next(error);
+    if (!data) return next(Errors.notFound('Course module not found'));
+    return sendSuccess(res, { deleted: true, moduleId: data.id }, 'Module deleted');
+  } catch (err) {
+    return next(err);
+  }
+});
+
 adminRouter.post('/lessons', validateBody(createLessonSchema), async (req, res, next) => {
   try {
     const { data, error } = await supabaseAdmin
@@ -590,23 +926,300 @@ adminRouter.post('/lessons', validateBody(createLessonSchema), async (req, res, 
   }
 });
 
-// Notes & Private Supabase Storage Master PDF Upload
+adminRouter.patch('/lessons/:id', validateBody(updateLessonSchema), async (req, res, next) => {
+  try {
+    const lessonId = assertValidUuid(req.params.id, 'lesson ID');
+    const updates: Record<string, unknown> = {};
+    if (req.body.title !== undefined) updates.title = req.body.title;
+    if (req.body.description !== undefined) updates.description = req.body.description;
+    if (req.body.videoProvider !== undefined) updates.video_provider = req.body.videoProvider;
+    if (req.body.videoReference !== undefined) updates.video_reference = req.body.videoReference;
+    if (req.body.durationSeconds !== undefined) updates.duration_seconds = req.body.durationSeconds;
+    if (req.body.isFreePreview !== undefined) updates.is_free_preview = req.body.isFreePreview;
+    if (req.body.displayOrder !== undefined) updates.display_order = req.body.displayOrder;
+    if (req.body.status !== undefined) updates.status = req.body.status;
+
+    if (Object.keys(updates).length === 0) {
+      return next(Errors.badRequest('No lesson fields provided to update'));
+    }
+
+    const { data, error } = await supabaseAdmin
+      .from('lessons')
+      .update(updates)
+      .eq('id', lessonId)
+      .select('*')
+      .maybeSingle();
+
+    if (error) return next(error);
+    if (!data) return next(Errors.notFound('Lesson not found'));
+    return sendSuccess(res, data, 'Lesson updated');
+  } catch (err) {
+    return next(err);
+  }
+});
+
+adminRouter.delete('/lessons/:id', async (req, res, next) => {
+  try {
+    const lessonId = assertValidUuid(req.params.id, 'lesson ID');
+    const { data, error } = await supabaseAdmin
+      .from('lessons')
+      .delete()
+      .eq('id', lessonId)
+      .select('id, title')
+      .maybeSingle();
+
+    if (error) return next(error);
+    if (!data) return next(Errors.notFound('Lesson not found'));
+    return sendSuccess(res, { deleted: true, lessonId: data.id }, 'Lesson deleted');
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Notes & Private Supabase Storage Master PDF Upload & Full Management
+adminRouter.get('/notes', async (_req, res, next) => {
+  try {
+    const { data, error } = await supabaseAdmin
+      .from('notes')
+      .select(
+        'id, product_id, programme_id, subject_id, chapter_id, topic_id, title, slug, summary, preview_object_key, is_free, access_mode, page_count, current_version, status, created_at, academic_programmes(id, name), subjects(id, name, code), chapters(id, name)'
+      )
+      .neq('status', 'ARCHIVED')
+      .order('created_at', { ascending: false })
+      .limit(300);
+
+    if (error) return next(error);
+
+    const productIds = (data ?? []).map((n) => n.product_id).filter((id): id is string => Boolean(id));
+    let productMap = new Map<string, { id: string; price_inr: number; mrp_inr: number; is_active: boolean }>();
+    if (productIds.length > 0) {
+      const { data: prods } = await supabaseAdmin
+        .from('products')
+        .select('id, price_inr, mrp_inr, is_active')
+        .in('id', productIds);
+      productMap = new Map((prods ?? []).map((p) => [p.id, p]));
+    }
+
+    const enriched = (data ?? []).map((n) => ({
+      ...n,
+      thumbnail_url: n.preview_object_key ?? null,
+      products: n.product_id ? productMap.get(n.product_id) ?? null : null,
+    }));
+
+    return sendSuccess(res, enriched);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+adminRouter.patch('/notes/:id', validateBody(updateNoteSchema), async (req, res, next) => {
+  try {
+    const noteId = assertValidUuid(req.params.id, 'note ID');
+    const { data: existing } = await supabaseAdmin
+      .from('notes')
+      .select(
+        'id, product_id, programme_id, subject_id, chapter_id, title, summary, preview_object_key, is_free, access_mode, status'
+      )
+      .eq('id', noteId)
+      .maybeSingle();
+
+    if (!existing) {
+      return next(Errors.notFound('Study note not found'));
+    }
+
+    const updates: Record<string, unknown> = {};
+    if (req.body.programmeId !== undefined) updates.programme_id = req.body.programmeId;
+    if (req.body.subjectId !== undefined) updates.subject_id = req.body.subjectId;
+    if (req.body.chapterId !== undefined) updates.chapter_id = req.body.chapterId;
+    if (req.body.title !== undefined) updates.title = req.body.title;
+    if (req.body.summary !== undefined) updates.summary = req.body.summary;
+    if (req.body.thumbnailUrl !== undefined) updates.preview_object_key = req.body.thumbnailUrl;
+    if (req.body.isFree !== undefined) updates.is_free = req.body.isFree;
+    if (req.body.accessMode !== undefined) updates.access_mode = req.body.accessMode;
+    if (req.body.status !== undefined) updates.status = req.body.status;
+
+    const hasPricingInput = req.body.priceInr !== undefined || req.body.mrpInr !== undefined;
+    if (Object.keys(updates).length === 0 && !hasPricingInput) {
+      return next(Errors.badRequest('No study note fields provided to update'));
+    }
+
+    const finalTitle = (req.body.title ?? existing.title) as string;
+    const finalSummary = (req.body.summary !== undefined ? req.body.summary : existing.summary) as string | null;
+    const finalProgrammeId = (req.body.programmeId ?? existing.programme_id) as string;
+    const finalSubjectId = (req.body.subjectId ?? existing.subject_id) as string;
+    const finalIsFree = (req.body.isFree !== undefined ? req.body.isFree : existing.is_free) as boolean;
+    const finalStatus = (req.body.status ?? existing.status) as string;
+
+    // Ensure chapter folder always matches the final subject (prevents dangling cross-subject chapter links)
+    const targetChapterId = (
+      req.body.chapterId !== undefined ? req.body.chapterId : existing.chapter_id
+    ) as string | null;
+    if (targetChapterId) {
+      const { data: chapterRow } = await supabaseAdmin
+        .from('chapters')
+        .select('id, subject_id')
+        .eq('id', targetChapterId)
+        .maybeSingle();
+      if (!chapterRow || chapterRow.subject_id !== finalSubjectId) {
+        if (req.body.chapterId !== undefined && req.body.chapterId !== null) {
+          return next(Errors.badRequest('Selected chapter folder does not belong to the selected subject.'));
+        }
+        updates.chapter_id = null;
+      }
+    }
+
+    let linkedProduct: { id: string; price_inr: number; mrp_inr: number; is_active: boolean } | null = null;
+    if (existing.product_id) {
+      const { data: existingProd } = await supabaseAdmin
+        .from('products')
+        .select('id, price_inr, mrp_inr, is_active')
+        .eq('id', existing.product_id)
+        .maybeSingle();
+      linkedProduct = existingProd ?? null;
+    }
+
+    if (!finalIsFree) {
+      const nextPrice = Number(
+        req.body.priceInr !== undefined ? req.body.priceInr : linkedProduct?.price_inr ?? 0
+      );
+      if (nextPrice < 1) {
+        return next(Errors.badRequest('Paid study PDFs must have a price of at least ₹1.'));
+      }
+      const nextMrp = Math.max(
+        nextPrice,
+        Number(req.body.mrpInr !== undefined ? req.body.mrpInr : linkedProduct?.mrp_inr ?? nextPrice)
+      );
+
+      const { data: upsertedProd, error: prodErr } = await supabaseAdmin
+        .from('products')
+        .upsert(
+          {
+            product_type: 'NOTE',
+            reference_id: noteId,
+            programme_id: finalProgrammeId,
+            title: finalTitle,
+            description: finalSummary,
+            price_inr: nextPrice,
+            mrp_inr: nextMrp,
+            is_active: finalStatus === 'PUBLISHED',
+          },
+          { onConflict: 'product_type,reference_id' }
+        )
+        .select('id, price_inr, mrp_inr, is_active')
+        .single();
+
+      if (prodErr || !upsertedProd) return next(prodErr);
+      linkedProduct = upsertedProd;
+      updates.product_id = upsertedProd.id;
+    } else if (existing.product_id) {
+      await supabaseAdmin
+        .from('products')
+        .update({
+          title: finalTitle,
+          description: finalSummary,
+          programme_id: finalProgrammeId,
+          is_active: false,
+        })
+        .eq('id', existing.product_id);
+      linkedProduct = null;
+    }
+
+    let updated;
+    if (Object.keys(updates).length > 0) {
+      const { data, error } = await supabaseAdmin
+        .from('notes')
+        .update(updates)
+        .eq('id', noteId)
+        .select(
+          'id, product_id, programme_id, subject_id, chapter_id, topic_id, title, slug, summary, preview_object_key, is_free, access_mode, page_count, current_version, status, created_at, academic_programmes(id, name), subjects(id, name, code), chapters(id, name)'
+        )
+        .single();
+      if (error || !data) return next(error);
+      updated = data;
+    } else {
+      const { data, error } = await supabaseAdmin
+        .from('notes')
+        .select(
+          'id, product_id, programme_id, subject_id, chapter_id, topic_id, title, slug, summary, preview_object_key, is_free, access_mode, page_count, current_version, status, created_at, academic_programmes(id, name), subjects(id, name, code), chapters(id, name)'
+        )
+        .eq('id', noteId)
+        .single();
+      if (error || !data) return next(error);
+      updated = data;
+    }
+
+    if (
+      req.body.thumbnailUrl !== undefined &&
+      existing.preview_object_key &&
+      existing.preview_object_key !== req.body.thumbnailUrl
+    ) {
+      const parsedOld = parseManagedThumbnailUrl(existing.preview_object_key);
+      if (parsedOld) evictThumbnailFromCache(parsedOld.scope, parsedOld.fileName);
+      await deleteManagedThumbnailByUrl(existing.preview_object_key);
+    }
+
+    await recordAuditLog({
+      actorId: req.user!.id,
+      actorRole: 'ADMIN',
+      action: 'NOTE_UPDATED',
+      entityType: 'NOTE',
+      entityId: noteId,
+      metadata: { updatedFields: Object.keys(updates), finalIsFree, finalStatus },
+    });
+
+    return sendSuccess(
+      res,
+      {
+        ...updated,
+        thumbnail_url: updated.preview_object_key ?? null,
+        products: linkedProduct,
+      },
+      'Study note updated successfully'
+    );
+  } catch (err) {
+    return next(err);
+  }
+});
+
 adminRouter.post('/notes', upload.single('pdfFile'), async (req, res, next) => {
   try {
     const meta = createNoteMetadataSchema.parse(req.body);
     if (!req.file) {
       return next(Errors.badRequest('Master PDF file (pdfFile) is required'));
     }
+    if (req.file.buffer.length < 5 || req.file.buffer.subarray(0, 5).toString('ascii') !== '%PDF-') {
+      return next(Errors.badRequest('Uploaded file must be a valid PDF document (.pdf)'));
+    }
+
+    let resolvedProgrammeId = meta.programmeId;
+    let verifiedCourseId: string | null = null;
+    if (meta.courseId) {
+      const { data: targetCourse } = await supabaseAdmin
+        .from('courses')
+        .select('id, programme_id')
+        .eq('id', meta.courseId)
+        .neq('status', 'ARCHIVED')
+        .maybeSingle();
+      if (!targetCourse) {
+        return next(Errors.notFound('Target course not found for attaching PDF'));
+      }
+      verifiedCourseId = targetCourse.id;
+      if (targetCourse.programme_id) {
+        resolvedProgrammeId = targetCourse.programme_id;
+      }
+    }
+
+    const safeSlug = await ensureUniqueSlug('notes', meta.slug);
 
     const { data: note, error } = await supabaseAdmin
       .from('notes')
       .insert({
-        programme_id: meta.programmeId,
+        programme_id: resolvedProgrammeId,
         subject_id: meta.subjectId,
         chapter_id: meta.chapterId ?? null,
         topic_id: meta.topicId ?? null,
         title: meta.title,
-        slug: meta.slug,
+        slug: safeSlug,
         summary: meta.summary ?? null,
         preview_object_key: meta.thumbnailUrl ?? null,
         is_free: meta.isFree,
@@ -673,16 +1286,27 @@ adminRouter.post('/notes', upload.single('pdfFile'), async (req, res, next) => {
       }
     }
 
+    if (verifiedCourseId) {
+      await attachNoteToCourse(verifiedCourseId, note.id, req.user!.id);
+    }
+
     await recordAuditLog({
       actorId: req.user!.id,
       actorRole: 'ADMIN',
       action: 'NOTE_UPLOADED_TO_PRIVATE_STORAGE',
       entityType: 'NOTE',
       entityId: note.id,
-      metadata: { sha256Hash, objectKey },
+      metadata: { sha256Hash, objectKey, attachedCourseId: verifiedCourseId },
     });
 
-    return sendSuccess(res, { note, version }, 'Study note uploaded to private storage', 201);
+    return sendSuccess(
+      res,
+      { note, version, attachedCourseId: verifiedCourseId },
+      verifiedCourseId
+        ? 'Study PDF uploaded and linked directly into course content'
+        : 'Study note uploaded to private storage',
+      201
+    );
   } catch (err) {
     return next(err);
   }
@@ -690,15 +1314,19 @@ adminRouter.post('/notes', upload.single('pdfFile'), async (req, res, next) => {
 
 adminRouter.post('/notes/:id/versions', upload.single('pdfFile'), async (req, res, next) => {
   try {
+    const noteId = assertValidUuid(req.params.id, 'note ID');
     if (!req.file) {
       return next(Errors.badRequest('Master PDF file (pdfFile) is required'));
+    }
+    if (req.file.buffer.length < 5 || req.file.buffer.subarray(0, 5).toString('ascii') !== '%PDF-') {
+      return next(Errors.badRequest('Uploaded file must be a valid PDF document (.pdf)'));
     }
 
     const { data: note } = await supabaseAdmin
       .from('notes')
       .select('id, current_version')
-      .eq('id', req.params.id)
-      .single();
+      .eq('id', noteId)
+      .maybeSingle();
 
     if (!note) {
       return next(Errors.notFound('Study note not found'));
@@ -856,6 +1484,7 @@ adminRouter.delete('/notes/:id', async (req, res, next) => {
       .eq('note_id', note.id)
       .is('purged_at', null);
 
+    await removeNoteFromAllCourses(note.id, req.user!.id);
     await supabaseAdmin.from('note_files').delete().eq('note_id', note.id);
     await supabaseAdmin.from('notes').update({ status: 'ARCHIVED', preview_object_key: null }).eq('id', note.id);
 

@@ -1,5 +1,6 @@
 {
   "files.associations": {
-    "supabase/**/*.sql": "pgsql"
+    "**/supabase/**/*.sql": "plaintext",
+    "*.sql": "plaintext"
   }
 }

@@ -31,10 +31,14 @@ export const createCourseSchema = z.object({
 });
 
 export const updateCourseSchema = z.object({
-  title: z.string().min(3).max(200).optional(),
-  subtitle: z.string().max(300).nullable().optional(),
-  description: z.string().max(5000).nullable().optional(),
+  programmeId: z.string().uuid().optional(),
+  title: z.string().trim().min(3).max(200).optional(),
+  subtitle: z.string().trim().max(300).nullable().optional(),
+  description: z.string().trim().max(5000).nullable().optional(),
   thumbnailUrl: safeThumbnailUrlSchema.nullable().optional(),
+  isFree: z.boolean().optional(),
+  priceInr: z.coerce.number().min(0).optional(),
+  mrpInr: z.coerce.number().min(0).optional(),
   status: z.enum(['DRAFT', 'PUBLISHED', 'ARCHIVED']).optional(),
 });
 
@@ -44,6 +48,13 @@ export const createModuleSchema = z.object({
   title: z.string().min(2).max(200),
   description: z.string().max(2000).nullable().optional(),
   displayOrder: z.coerce.number().int().default(1),
+});
+
+export const updateModuleSchema = z.object({
+  subjectId: z.string().uuid().nullable().optional(),
+  title: z.string().trim().min(2).max(200).optional(),
+  description: z.string().trim().max(2000).nullable().optional(),
+  displayOrder: z.coerce.number().int().optional(),
 });
 
 export const createLessonSchema = z.object({
@@ -58,6 +69,17 @@ export const createLessonSchema = z.object({
   isFreePreview: z.boolean().default(false),
   displayOrder: z.coerce.number().int().default(1),
   status: z.enum(['DRAFT', 'PUBLISHED', 'ARCHIVED']).default('PUBLISHED'),
+});
+
+export const updateLessonSchema = z.object({
+  title: z.string().trim().min(2).max(200).optional(),
+  description: z.string().trim().max(4000).nullable().optional(),
+  videoProvider: z.enum(['YOUTUBE_UNLISTED', 'VIMEO', 'SUPABASE_STORAGE', 'CUSTOM']).optional(),
+  videoReference: z.string().trim().min(3).max(500).optional(),
+  durationSeconds: z.coerce.number().int().min(0).optional(),
+  isFreePreview: z.boolean().optional(),
+  displayOrder: z.coerce.number().int().optional(),
+  status: z.enum(['DRAFT', 'PUBLISHED', 'ARCHIVED']).optional(),
 });
 
 export const updateLessonProgressSchema = z.object({

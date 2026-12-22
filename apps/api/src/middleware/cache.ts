@@ -31,7 +31,7 @@ export function publicResponseCache(ttlSeconds = 60, staleWhileRevalidateSeconds
     const cached = responseCache.get(cacheKey);
 
     if (cached && cached.expiresAt > now) {
-      res.setHeader('Cache-Control', `public, max-age=${ttlSeconds}, stale-while-revalidate=${staleWhileRevalidateSeconds}`);
+      res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
       res.setHeader('ETag', cached.etag);
       res.setHeader('X-Cache', 'HIT');
 
@@ -55,7 +55,7 @@ export function publicResponseCache(ttlSeconds = 60, staleWhileRevalidateSeconds
           etag,
           expiresAt: Date.now() + ttlSeconds * 1000,
         });
-        res.setHeader('Cache-Control', `public, max-age=${ttlSeconds}, stale-while-revalidate=${staleWhileRevalidateSeconds}`);
+        res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
         res.setHeader('ETag', etag);
         res.setHeader('X-Cache', 'MISS');
       }

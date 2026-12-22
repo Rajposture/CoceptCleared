@@ -14,9 +14,10 @@ import {
   FileText,
   GraduationCap,
   HardDrive,
-  Image as ImageIcon,
+  HelpCircle,
   Layers,
   MessageSquare,
+  Pencil,
   Plus,
   RefreshCw,
   Save,
@@ -41,6 +42,12 @@ import { AdminTestsTab } from '@/components/admin/AdminTestsTab';
 import { AdminChatPanel } from '@/components/admin/AdminChatPanel';
 import { ThumbnailUploader } from '@/components/admin/ThumbnailUploader';
 import { MediaThumbnail } from '@/components/MediaThumbnail';
+import { AdminNoteEditPanel, type EditableNote } from '@/components/admin/AdminNoteEditPanel';
+import {
+  AdminContextHint,
+  AdminGuidedTour,
+  hasSeenAdminGuide,
+} from '@/components/admin/AdminGuidedTour';
 
 type AdminTab = 'overview' | 'courses' | 'tests' | 'notes' | 'payments' | 'chat' | 'students' | 'security';
 
@@ -72,16 +79,7 @@ interface AdminStudentRow {
   devices?: Array<{ id: string; device_label: string; is_active: boolean }>;
 }
 
-interface AdminNoteRow {
-  id: string;
-  title: string;
-  thumbnail_url?: string | null;
-  is_free: boolean;
-  access_mode: string;
-  page_count: number;
-  current_version: number;
-  status: string;
-}
+type AdminNoteRow = EditableNote;
 
 interface AuditLogRow {
   id: string;
@@ -135,7 +133,10 @@ export default function AdminConsolePage() {
   const [securityEvents, setSecurityEvents] = useState<SecurityEventRow[]>([]);
   const [programmes, setProgrammes] = useState<OptionItem[]>([]);
   const [subjects, setSubjects] = useState<OptionItem[]>([]);
+  const [adminCourses, setAdminCourses] = useState<Array<{ id: string; title: string; status: string }>>([]);
   const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [guideStep, setGuideStep] = useState(0);
   const [chatUnread, setChatUnread] = useState(0);
   const [cleaningStorage, setCleaningStorage] = useState(false);
   const [merchantUpiId, setMerchantUpiId] = useState('conceptcleared@okaxis');
@@ -157,19 +158,18 @@ export default function AdminConsolePage() {
 
   // Master PDF upload state
   const [title, setTitle] = useState('');
-  const [slug, setSlug] = useState('');
   const [programmeId, setProgrammeId] = useState('');
   const [subjectId, setSubjectId] = useState('');
   const [chapters, setChapters] = useState<OptionItem[]>([]);
   const [chapterId, setChapterId] = useState('');
+  const [attachCourseId, setAttachCourseId] = useState('');
   const [newChapterName, setNewChapterName] = useState('');
   const [creatingChapter, setCreatingChapter] = useState(false);
   const [isFree, setIsFree] = useState(false);
   const [accessMode, setAccessMode] = useState<'WATERMARKED_DOWNLOAD' | 'VIEW_ONLY'>('WATERMARKED_DOWNLOAD');
   const [priceInr, setPriceInr] = useState('199');
   const [noteThumbnailUrl, setNoteThumbnailUrl] = useState<string | null>(null);
-  const [editingThumbNoteId, setEditingThumbNoteId] = useState<string | null>(null);
-  const [savingThumbNoteId, setSavingThumbNoteId] = useState<string | null>(null);
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [pdfFile, setPdfFile] = useState<File | null>(null);
 
   useEffect(() => {
@@ -192,11 +192,18 @@ export default function AdminConsolePage() {
   const loadData = useCallback(async () => {
     setRefreshing(true);
     try {
-      const [ov, pay, stu, nRes, aud, sec, prog, subj, settingsRes, storageRes, chatUnreadRes] = await Promise.all([
+      const [ov, pay, stu, nRes, crsRes, aud, sec, prog, subj, settingsRes, storageRes, chatUnreadRes] = await Promise.all([
         apiRequest<OverviewStats>('/admin/overview', { auth: true }),
         apiRequest<AdminPaymentRow[]>('/admin/payments', { auth: true }),
         apiRequest<AdminStudentRow[]>('/admin/students', { auth: true }),
-        apiRequest<AdminNoteRow[]>('/notes?limit=50'),
+        apiRequest<AdminNoteRow[]>('/admin/notes', { auth: true }).catch(() =>
+          apiRequest<AdminNoteRow[]>('/notes?limit=100')
+        ),
+        apiRequest<Array<{ id: string; title: string; status: string }>>('/admin/courses', { auth: true }).catch(() =>
+          apiRequest<Array<{ id: string; title: string; status: string }>>('/courses?limit=100').catch(() => ({
+            data: [],
+          }))
+        ),
         apiRequest<AuditLogRow[]>('/admin/audit-logs', { auth: true }),
         apiRequest<SecurityEventRow[]>('/admin/security-events', { auth: true }),
         cachedApiRequest<OptionItem[]>('/academics/programmes', { ttlMs: 15 * 60_000 }),
@@ -225,6 +232,7 @@ export default function AdminConsolePage() {
       setPayments(pay.data);
       setStudents(stu.data);
       setNotes(nRes.data);
+      setAdminCourses(crsRes.data);
       setAuditLogs(aud.data.slice(0, 20));
       setSecurityEvents(sec.data.slice(0, 20));
       setProgrammes(prog.data);
@@ -252,8 +260,17 @@ export default function AdminConsolePage() {
   useEffect(() => {
     if (profile?.role === 'ADMIN') {
       void loadData();
+      if (!hasSeenAdminGuide()) {
+        setGuideStep(0);
+        setGuideOpen(true);
+      }
     }
   }, [profile, loadData]);
+
+  const openGuideAt = useCallback((stepIdx: number) => {
+    setGuideStep(stepIdx);
+    setGuideOpen(true);
+  }, []);
 
   const filteredSubjects = React.useMemo(() => {
     if (!programmeId) return subjects;
@@ -435,9 +452,13 @@ export default function AdminConsolePage() {
       form.append('programmeId', programmeId);
       form.append('subjectId', subjectId);
       if (chapterId) form.append('chapterId', chapterId);
+      if (attachCourseId) form.append('courseId', attachCourseId);
       if (noteThumbnailUrl) form.append('thumbnailUrl', noteThumbnailUrl);
-      form.append('title', title);
-      form.append('slug', slug || title.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
+      form.append('title', title.trim());
+      form.append(
+        'slug',
+        `${title.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'study-pdf'}-${Date.now().toString(36)}`
+      );
       form.append('isFree', String(isFree));
       form.append('accessMode', accessMode);
       form.append('priceInr', isFree ? '0' : priceInr);
@@ -450,36 +471,20 @@ export default function AdminConsolePage() {
         body: form,
       });
       invalidateCache('pub:');
+      invalidateCache('auth:');
+      const linkedCourse = adminCourses.find((c) => c.id === attachCourseId);
       setTitle('');
-      setSlug('');
+      setAttachCourseId('');
       setNoteThumbnailUrl(null);
       setPdfFile(null);
-      setStatusMsg('Master PDF uploaded to private Supabase Storage and published.');
+      setStatusMsg(
+        linkedCourse
+          ? `Master PDF uploaded & linked directly inside "${linkedCourse.title}" Content tab!`
+          : 'Master PDF uploaded to private Supabase Storage and published.'
+      );
       await loadData();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Upload failed');
-    }
-  };
-
-  const handleUpdateNoteThumbnail = async (noteId: string, nextUrl: string | null) => {
-    setSavingThumbNoteId(noteId);
-    setError(null);
-    try {
-      await apiRequest(`/admin/notes/${noteId}/thumbnail`, {
-        method: 'PATCH',
-        auth: true,
-        body: { thumbnailUrl: nextUrl },
-      });
-      invalidateCache('pub:');
-      invalidateCache('auth:');
-      setNotes((prev) =>
-        prev.map((n) => (n.id === noteId ? { ...n, thumbnail_url: nextUrl } : n))
-      );
-      setStatusMsg(nextUrl ? 'PDF cover thumbnail updated.' : 'PDF cover thumbnail removed.');
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Unable to update note thumbnail');
-    } finally {
-      setSavingThumbNoteId(null);
     }
   };
 
@@ -488,6 +493,8 @@ export default function AdminConsolePage() {
     try {
       await apiRequest(`/admin/notes/${noteId}`, { method: 'DELETE', auth: true });
       invalidateCache('pub:');
+      invalidateCache('auth:');
+      if (editingNoteId === noteId) setEditingNoteId(null);
       setStatusMsg(`Deleted storage files and archived "${noteTitle}".`);
       await loadData();
     } catch (err) {
@@ -619,6 +626,14 @@ export default function AdminConsolePage() {
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => openGuideAt(0)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-bold text-sky-700 transition hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300"
+          >
+            <HelpCircle className="h-3.5 w-3.5" />
+            Admin Guide
+          </button>
           <Link
             href="/"
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
@@ -656,14 +671,24 @@ export default function AdminConsolePage() {
                       : 'Student Chat'}
             </h1>
           </div>
-          <button
-            type="button"
-            onClick={() => void loadData()}
-            aria-label="Refresh admin data"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-2xs transition active:scale-95 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
-          >
-            <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => openGuideAt(0)}
+              className="inline-flex h-9 items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-3 text-xs font-bold text-sky-700 shadow-2xs transition active:scale-95 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300"
+            >
+              <HelpCircle className="h-3.5 w-3.5" />
+              Guide
+            </button>
+            <button
+              type="button"
+              onClick={() => void loadData()}
+              aria-label="Refresh admin data"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-2xs transition active:scale-95 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
+            >
+              <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
         </div>
 
         {/* Native 3-way Segmented Control for Content Studio */}
@@ -857,6 +882,11 @@ export default function AdminConsolePage() {
 
       {tab === 'overview' && overview && (
         <div className="space-y-4 md:space-y-6">
+          <AdminContextHint
+            title="New here?"
+            message="Follow our 60-second step-by-step walkthrough to publish courses with PDFs, manage UPI orders, and reply to students effortlessly."
+            onOpenGuide={() => openGuideAt(0)}
+          />
           {/* Mobile Stripe-Style Executive Revenue & Ops Card */}
           <div className="space-y-3 md:hidden">
             <div className="relative overflow-hidden rounded-3xl bg-slate-950 p-5 text-white shadow-lg ring-1 ring-white/10">
@@ -1251,6 +1281,8 @@ export default function AdminConsolePage() {
         <AdminCoursesTab
           programmes={programmes}
           subjects={subjects}
+          allNotes={notes}
+          onOpenGuide={() => openGuideAt(1)}
           onSuccess={(msg) => {
             setError(null);
             setStatusMsg(msg);
@@ -1281,6 +1313,11 @@ export default function AdminConsolePage() {
 
       {tab === 'notes' && (
         <div className="space-y-5">
+          <AdminContextHint
+            title="Master PDFs Tip"
+            message="Publish standalone PDFs directly in the Student Store, or select a Course below to also include this PDF inside that Course's Content tab."
+            onOpenGuide={() => openGuideAt(2)}
+          />
           <form
             onSubmit={handleUploadNote}
             className="space-y-4 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900 sm:p-6"
@@ -1313,15 +1350,20 @@ export default function AdminConsolePage() {
               </div>
               <div>
                 <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                  URL Slug (Optional)
+                  Also Include Inside a Course? (Optional)
                 </label>
-                <input
-                  type="text"
-                  value={slug}
-                  onChange={(e) => setSlug(e.target.value)}
-                  placeholder="Auto-generated if left blank"
+                <select
+                  value={attachCourseId}
+                  onChange={(e) => setAttachCourseId(e.target.value)}
                   className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm outline-none focus:border-baby-400 focus:bg-white dark:border-slate-700 dark:bg-slate-950"
-                />
+                >
+                  <option value="">Standalone Study PDF only (Not inside a course)</option>
+                  {adminCourses.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      Attach to Course: {c.title}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div>
                 <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
@@ -1502,10 +1544,10 @@ export default function AdminConsolePage() {
 
           <div className="space-y-2">
             <h3 className="px-0.5 text-xs font-bold uppercase tracking-wider text-slate-400">
-              Published Master PDFs ({notes.length})
+              Manage Master PDFs ({notes.length})
             </h3>
             {notes.map((n) => {
-              const isEditingThumb = editingThumbNoteId === n.id;
+              const isEditing = editingNoteId === n.id;
               return (
                 <div
                   key={n.id}
@@ -1526,11 +1568,26 @@ export default function AdminConsolePage() {
                         />
                       </div>
                       <div className="min-w-0">
-                        <div className="truncate text-sm font-semibold text-slate-900 dark:text-white">{n.title}</div>
+                        <div className="flex items-center gap-2">
+                          <span className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                            {n.title}
+                          </span>
+                          {n.status === 'DRAFT' && (
+                            <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
+                              DRAFT
+                            </span>
+                          )}
+                        </div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
                           <span>v{n.current_version}</span>
                           <span>•</span>
-                          <span>{n.is_free ? 'Free' : 'Paid'}</span>
+                          <span>
+                            {n.is_free ? 'Free' : `₹${n.products?.price_inr ?? 0}`}
+                          </span>
+                          <span>•</span>
+                          <span>{n.subjects?.name || 'Subject'}</span>
+                          <span>•</span>
+                          <span>{n.chapters?.name || 'Standalone'}</span>
                           <span>•</span>
                           <span>{n.access_mode === 'VIEW_ONLY' ? 'View-Only' : 'Watermarked'}</span>
                         </div>
@@ -1539,15 +1596,15 @@ export default function AdminConsolePage() {
                     <div className="flex shrink-0 items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => setEditingThumbNoteId(isEditingThumb ? null : n.id)}
+                        onClick={() => setEditingNoteId(isEditing ? null : n.id)}
                         className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 font-semibold transition active:scale-95 ${
-                          isEditingThumb
+                          isEditing
                             ? 'border-baby-400 bg-baby-50 text-baby-700 dark:border-baby-500/50 dark:bg-baby-500/15 dark:text-baby-300'
                             : 'border-slate-200 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800'
                         }`}
                       >
-                        <ImageIcon className="h-3.5 w-3.5" />
-                        <span className="hidden sm:inline">{n.thumbnail_url ? 'Cover' : 'Add Cover'}</span>
+                        <Pencil className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">{isEditing ? 'Close' : 'Edit'}</span>
                       </button>
                       <button
                         type="button"
@@ -1561,20 +1618,28 @@ export default function AdminConsolePage() {
                     </div>
                   </div>
 
-                  {isEditingThumb && (
-                    <div className="border-t border-slate-100 pt-3 dark:border-slate-800">
-                      <ThumbnailUploader
-                        scope="notes"
-                        value={n.thumbnail_url ?? null}
-                        compact
-                        label={
-                          savingThumbNoteId === n.id
-                            ? 'Saving PDF thumbnail...'
-                            : `Update Cover Thumbnail for "${n.title}"`
-                        }
-                        onChange={(nextUrl) => void handleUpdateNoteThumbnail(n.id, nextUrl)}
-                      />
-                    </div>
+                  {isEditing && (
+                    <AdminNoteEditPanel
+                      note={n}
+                      programmes={programmes}
+                      subjects={subjects}
+                      onClose={() => setEditingNoteId(null)}
+                      onSaved={(updated) => {
+                        setNotes((prev) =>
+                          prev.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))
+                        );
+                        setEditingNoteId(null);
+                      }}
+                      onSuccess={(msg) => {
+                        setError(null);
+                        setStatusMsg(msg);
+                        void loadData();
+                      }}
+                      onError={(msg) => {
+                        setStatusMsg(null);
+                        setError(msg);
+                      }}
+                    />
                   )}
                 </div>
               );
@@ -1585,6 +1650,11 @@ export default function AdminConsolePage() {
 
       {tab === 'payments' && (
         <div className="space-y-4">
+          <AdminContextHint
+            title="UPI Auto-Unlock"
+            message="Orders unlock automatically upon student UPI confirmation. Verify UTR numbers here and tap Revoke Access anytime if a payment looks suspicious."
+            onOpenGuide={() => openGuideAt(4)}
+          />
           {/* Collapsible Merchant UPI Scanner Settings Accordion */}
           <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs dark:border-slate-800 dark:bg-slate-900">
             <button
@@ -1999,6 +2069,13 @@ export default function AdminConsolePage() {
           </div>
         </nav>
       )}
+
+      <AdminGuidedTour
+        open={guideOpen}
+        initialStepIndex={guideStep}
+        onClose={() => setGuideOpen(false)}
+        onNavigateTab={(targetTab) => setTab(targetTab)}
+      />
     </div>
   );
 }

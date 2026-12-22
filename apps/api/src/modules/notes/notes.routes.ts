@@ -10,6 +10,7 @@ import { downloadPrivateMasterBuffer } from '../../services/storage.service';
 import { watermarkPdfInNode } from '../../utils/pdfWatermark';
 import { assertValidUuid, sanitizeSearchQuery } from '../../utils/sanitize';
 import { recordAuditLog } from '../../utils/audit';
+import { getCourseIdsForNote } from '../../services/course-links.service';
 import { env } from '../../config/env';
 
 export const notesRouter = Router();
@@ -101,18 +102,32 @@ notesRouter.post('/:id/access', requireAuth, pdfDownloadRateLimiter, async (req,
     let licenseRef = note.is_free ? `FREE-${note.id.slice(0, 8).toUpperCase()}` : 'ADMIN-PREVIEW';
     let requiresStrictDeviceCheck = false;
 
-    // For PAID notes, ONLY grant programme-bundle access if student holds an ACTIVE, NON-EXPIRED PAID COURSE ENTITLEMENT
-    // (Enrolling in a FREE demo course can NEVER unlock paid PDFs!)
-    if (!authorized && note.programme_id) {
+    // For PAID notes, ONLY grant course-bundle access if student holds an ACTIVE, NON-EXPIRED PAID COURSE ENTITLEMENT
+    // for a course this PDF is explicitly attached to (or legacy programme-level paid course when unlinked).
+    // Enrolling in a FREE demo course can NEVER unlock paid PDFs!
+    if (!authorized) {
       const nowIso = new Date().toISOString();
-      const { data: paidProgCourses } = await supabaseAdmin
-        .from('courses')
-        .select('id')
-        .eq('programme_id', note.programme_id)
-        .eq('status', 'PUBLISHED')
-        .eq('is_free', false);
+      const linkedCourseIds = await getCourseIdsForNote(note.id);
+      let paidCourseIds: string[] = [];
 
-      const paidCourseIds = (paidProgCourses ?? []).map((c) => c.id);
+      if (linkedCourseIds.length > 0) {
+        const { data: linkedPaidCourses } = await supabaseAdmin
+          .from('courses')
+          .select('id')
+          .in('id', linkedCourseIds)
+          .eq('status', 'PUBLISHED')
+          .eq('is_free', false);
+        paidCourseIds = (linkedPaidCourses ?? []).map((c) => c.id);
+      } else if (note.programme_id) {
+        const { data: paidProgCourses } = await supabaseAdmin
+          .from('courses')
+          .select('id')
+          .eq('programme_id', note.programme_id)
+          .eq('status', 'PUBLISHED')
+          .eq('is_free', false);
+        paidCourseIds = (paidProgCourses ?? []).map((c) => c.id);
+      }
+
       if (paidCourseIds.length > 0) {
         const { data: activeCourseEnt } = await supabaseAdmin
           .from('entitlements')

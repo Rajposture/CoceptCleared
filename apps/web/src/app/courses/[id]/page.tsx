@@ -235,7 +235,9 @@ export default function CourseDetailPage() {
     if (level.kind === 'subject_chapter_pdfs') {
       navigateLevel({ kind: 'subject_pdfs', subject: level.subject }, -1);
     } else if (level.kind === 'subject_videos' || level.kind === 'subject_pdfs') {
-      navigateLevel({ kind: 'subject', subject: level.subject }, -1);
+      const bucket = subjectBuckets.find((b) => b.subject === level.subject);
+      const hasBoth = Boolean(bucket && bucket.videoCount > 0 && bucket.notes.length > 0);
+      navigateLevel(hasBoth ? { kind: 'subject', subject: level.subject } : { kind: 'root' }, -1);
     } else if (level.kind === 'subject' || level.kind === 'module' || level.kind === 'tests') {
       navigateLevel({ kind: 'root' }, -1);
     } else {
@@ -636,7 +638,11 @@ export default function CourseDetailPage() {
                 type="button"
                 onClick={() => {
                   setTab('content');
-                  setLevel({ kind: 'root' });
+                  if (subjectBuckets.length === 1 && subjectBuckets[0].notes.length > 0) {
+                    setLevel({ kind: 'subject_pdfs', subject: subjectBuckets[0].subject });
+                  } else {
+                    setLevel({ kind: 'root' });
+                  }
                 }}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200/80 bg-rose-50/70 px-3 py-1.5 text-xs font-bold text-rose-800 dark:border-rose-800/50 dark:bg-rose-950/40 dark:text-rose-300"
               >
@@ -1040,13 +1046,19 @@ export default function CourseDetailPage() {
                         {subjectBuckets.map((bucket) => {
                           const parts: string[] = [];
                           if (bucket.videoCount > 0) parts.push(`${bucket.videoCount} video(s)`);
-                          if (bucket.notes.length > 0) parts.push(`${bucket.notes.length} file(s)`);
+                          if (bucket.notes.length > 0) parts.push(`${bucket.notes.length} PDF(s)`);
+                          const targetLevel: ContentLevel =
+                            bucket.videoCount > 0 && bucket.notes.length > 0
+                              ? { kind: 'subject', subject: bucket.subject }
+                              : bucket.notes.length > 0
+                                ? { kind: 'subject_pdfs', subject: bucket.subject }
+                                : { kind: 'subject_videos', subject: bucket.subject };
                           return (
                             <FolderListRow
                               key={bucket.subject}
                               title={`${bucket.subject.toUpperCase()} CET COURSE`}
                               subtitle={parts.join(', ') || 'Open folder'}
-                              onClick={() => navigateLevel({ kind: 'subject', subject: bucket.subject }, 1)}
+                              onClick={() => navigateLevel(targetLevel, 1)}
                             />
                           );
                         })}

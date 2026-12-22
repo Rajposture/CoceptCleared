@@ -5,6 +5,7 @@ import { sendSuccess } from '../../utils/response';
 import { Errors } from '../../utils/errors';
 import { buildPaginationMeta, parsePagination } from '../../utils/pagination';
 import { assertValidUuid, sanitizeSearchQuery } from '../../utils/sanitize';
+import { getCoursePdfLinkMap, getNoteIdsForCourse } from '../../services/course-links.service';
 
 export const coursesRouter = Router();
 
@@ -20,7 +21,10 @@ coursesRouter.get('/', async (req, res, next) => {
     const cleanSearch = sanitizeSearchQuery(req.query.search);
     if (cleanSearch) query = query.ilike('title', `%${cleanSearch}%`);
 
-    const { data, count, error } = await query.order('created_at', { ascending: false }).range(from, to);
+    const [{ data, count, error }, linkMap] = await Promise.all([
+      query.order('created_at', { ascending: false }).range(from, to),
+      getCoursePdfLinkMap(),
+    ]);
     if (error) return next(error);
 
     const productIds = (data ?? []).map((c) => c.product_id).filter((id): id is string => Boolean(id));
@@ -33,9 +37,21 @@ coursesRouter.get('/', async (req, res, next) => {
       productMap = new Map((prods ?? []).map((p) => [p.id, p]));
     }
 
+    const allLinkedIds = Array.from(new Set((data ?? []).flatMap((c) => linkMap[c.id] ?? [])));
+    let publishedNoteIds = new Set<string>();
+    if (allLinkedIds.length > 0) {
+      const { data: pubNotes } = await supabaseAdmin
+        .from('notes')
+        .select('id')
+        .in('id', allLinkedIds)
+        .eq('status', 'PUBLISHED');
+      publishedNoteIds = new Set((pubNotes ?? []).map((n) => n.id));
+    }
+
     const enriched = (data ?? []).map((c) => ({
       ...c,
       products: c.product_id ? productMap.get(c.product_id) ?? null : null,
+      pdf_count: (linkMap[c.id] ?? []).filter((id) => publishedNoteIds.has(id)).length,
     }));
 
     return sendSuccess(res, enriched, undefined, 200, buildPaginationMeta(page, limit, count ?? 0));
@@ -67,20 +83,20 @@ coursesRouter.get('/:id', async (req, res, next) => {
       product = prod ?? null;
     }
 
-    // Fetch published study notes under the same programme so the Course Content tab can show Subject -> Chapter -> PDF folders
+    // Fetch all PUBLISHED study PDFs explicitly attached to this course (never leaks across unrelated courses,
+    // and works even if the course's programme or the PDF's subject is edited later)
     let relatedNotes: Array<Record<string, unknown>> = [];
-    if (course.programme_id) {
-      const { data: progNotes } = await supabaseAdmin
+    const explicitNoteIds = await getNoteIdsForCourse(course.id);
+    if (explicitNoteIds.length > 0) {
+      const { data: linkedNotes } = await supabaseAdmin
         .from('notes')
         .select(
           'id, product_id, programme_id, subject_id, chapter_id, title, summary, preview_object_key, is_free, access_mode, page_count, current_version, subjects(name, code), chapters(name)'
         )
-        .eq('programme_id', course.programme_id)
-        .eq('status', 'PUBLISHED')
-        .order('created_at', { ascending: false })
-        .limit(500);
+        .in('id', explicitNoteIds)
+        .eq('status', 'PUBLISHED');
 
-      const noteProdIds = (progNotes ?? [])
+      const noteProdIds = (linkedNotes ?? [])
         .map((n) => n.product_id)
         .filter((id): id is string => Boolean(id));
       let noteProdMap = new Map<string, { id: string; price_inr: number; mrp_inr: number }>();
@@ -92,11 +108,20 @@ coursesRouter.get('/:id', async (req, res, next) => {
         noteProdMap = new Map((nProds ?? []).map((p) => [p.id, p]));
       }
 
-      relatedNotes = (progNotes ?? []).map((n) => ({
-        ...n,
-        thumbnail_url: n.preview_object_key ?? null,
-        products: n.product_id ? noteProdMap.get(n.product_id) ?? null : null,
-      }));
+      const byId = new Map(
+        (linkedNotes ?? []).map((n) => [
+          n.id,
+          {
+            ...n,
+            thumbnail_url: n.preview_object_key ?? null,
+            products: n.product_id ? noteProdMap.get(n.product_id) ?? null : null,
+          },
+        ])
+      );
+
+      relatedNotes = explicitNoteIds
+        .map((id) => byId.get(id))
+        .filter((item): item is NonNullable<typeof item> => Boolean(item));
     }
 
     // Fetch published CBT tests under the same programme so Course Content shows video(s), file(s), AND test(s)
