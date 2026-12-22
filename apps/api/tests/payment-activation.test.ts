@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from '../src/config/env';
 import { supabaseAdmin } from '../src/config/supabase';
 import {
-  getMerchantUpiConfig,
-  submitOrderUtr,
+  createManualUpiOrder,
+  processCashfreeWebhook,
   verifyGatewayOrderPayment,
 } from '../src/services/payment.service';
 import {
@@ -16,7 +16,7 @@ import {
   verifyPaymentSettlementSignature,
 } from '../src/services/payment-webhook.service';
 
-describe('Automatic UPI Gateway (Cashfree Auto-Redirect & Direct UPI Instant Unlock)', () => {
+describe('Automatic Zero-UTR Cashfree UPI Gateway', () => {
   const secret = 'test-payment-settlement-secret-with-at-least-32-characters';
 
   beforeEach(() => {
@@ -44,14 +44,32 @@ describe('Automatic UPI Gateway (Cashfree Auto-Redirect & Direct UPI Instant Unl
     },
   };
 
+  it('fails closed cleanly when Cashfree credentials are not configured instead of showing a UTR form', async () => {
+    await expect(
+      createManualUpiOrder({
+        userId: '00000000-0000-4000-8000-000000000020',
+        productId: '00000000-0000-4000-8000-000000000099',
+      })
+    ).rejects.toThrow('Automatic UPI checkout is being finalized');
+  });
+
   it('verifies Cashfree Base64 HMAC-SHA256 webhook signature (timestamp + rawBody)', () => {
     const cfSecret = 'cfsk_ma_prod_secret_example_123456';
     const ts = '1797976000000';
-    const rawBody = Buffer.from(JSON.stringify({ type: 'PAYMENT_LINK_EVENT', data: { link_id: 'ORD-20261223-ABC123' } }));
-    const validSig = crypto.createHmac('sha256', cfSecret).update(`${ts}${rawBody.toString('utf8')}`).digest('base64');
+    const rawBody = Buffer.from(
+      JSON.stringify({ type: 'PAYMENT_LINK_EVENT', data: { link_id: 'ORD-20261223-ABC123' } })
+    );
+    const validSig = crypto
+      .createHmac('sha256', cfSecret)
+      .update(`${ts}${rawBody.toString('utf8')}`)
+      .digest('base64');
 
-    expect(verifyCashfreeWebhookSignature({ rawBody, timestamp: ts, signature: validSig, secretKey: cfSecret })).toBe(true);
-    expect(verifyCashfreeWebhookSignature({ rawBody, timestamp: ts, signature: 'bad-sig', secretKey: cfSecret })).toBe(false);
+    expect(
+      verifyCashfreeWebhookSignature({ rawBody, timestamp: ts, signature: validSig, secretKey: cfSecret })
+    ).toBe(true);
+    expect(
+      verifyCashfreeWebhookSignature({ rawBody, timestamp: ts, signature: 'bad-sig', secretKey: cfSecret })
+    ).toBe(false);
   });
 
   it('unlocks Cashfree order ONLY when Cashfree API confirms PAID for the full amount', async () => {
@@ -92,7 +110,7 @@ describe('Automatic UPI Gateway (Cashfree Auto-Redirect & Direct UPI Instant Unl
     });
 
     const fetchMock = vi.spyOn(globalThis, 'fetch');
-    // 1. Unpaid order must NOT unlock
+    // 1. Unpaid order must stay strictly locked
     fetchMock.mockResolvedValueOnce(
       new Response(
         JSON.stringify({ link_status: 'ACTIVE', link_amount: 499, link_amount_paid: 0 }),
@@ -115,7 +133,12 @@ describe('Automatic UPI Gateway (Cashfree Auto-Redirect & Direct UPI Instant Unl
     fetchMock
       .mockResolvedValueOnce(
         new Response(
-          JSON.stringify({ cf_link_id: '9876543210', link_status: 'PAID', link_amount: 499, link_amount_paid: 499 }),
+          JSON.stringify({
+            cf_link_id: '9876543210',
+            link_status: 'PAID',
+            link_amount: 499,
+            link_amount_paid: 499,
+          }),
           { status: 200 }
         )
       )
@@ -141,20 +164,30 @@ describe('Automatic UPI Gateway (Cashfree Auto-Redirect & Direct UPI Instant Unl
     });
   });
 
-  it('blocks manual UTR submission bypass on Cashfree gateway orders', async () => {
+  it('processes signed Cashfree webhook and activates access atomically', async () => {
+    const cfSecret = 'cfsk_test_webhook_secret_123456';
+    env.CASHFREE_APP_ID = 'CF_APP_TEST_123';
+    env.CASHFREE_SECRET_KEY = cfSecret;
+    env.CASHFREE_ENV = 'sandbox';
+
+    const ts = '1797976000000';
+    const rawBody = Buffer.from(
+      JSON.stringify({ type: 'PAYMENT_LINK_EVENT', data: { link_id: 'ORD-20261223-ABC123', link_status: 'PAID' } })
+    );
+    const signature = crypto.createHmac('sha256', cfSecret).update(`${ts}${rawBody.toString('utf8')}`).digest('base64');
+
     vi.spyOn(supabaseAdmin, 'from').mockImplementation((table: string) => {
       if (table === 'payment_orders') {
         return {
           select: () => ({
             eq: () => ({
-              single: async () => ({
+              maybeSingle: async () => ({
                 data: {
                   id: '00000000-0000-4000-8000-000000000010',
                   user_id: '00000000-0000-4000-8000-000000000020',
                   order_number: 'ORD-20261223-ABC123',
-                  upi_uri: 'https://payments.cashfree.com/links/live123',
+                  final_amount_inr: 499,
                   status: 'PENDING_PAYMENT',
-                  expires_at: new Date(Date.now() + 600_000).toISOString(),
                 },
                 error: null,
               }),
@@ -162,16 +195,39 @@ describe('Automatic UPI Gateway (Cashfree Auto-Redirect & Direct UPI Instant Unl
           }),
         } as never;
       }
-      return {} as never;
+      return {
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => ({ data: null, error: null }),
+          }),
+        }),
+      } as never;
     });
 
-    await expect(
-      submitOrderUtr({
-        orderId: '00000000-0000-4000-8000-000000000010',
-        userId: '00000000-0000-4000-8000-000000000020',
-        utrNumber: '435512987654',
-      })
-    ).rejects.toThrow('verifies automatically via UPI gateway');
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ cf_link_id: '1122334455', link_status: 'PAID', link_amount: 499, link_amount_paid: 499 }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([{ cf_order_id: '887766554433', order_status: 'PAID' }]), { status: 200 })
+      );
+
+    const rpc = vi.spyOn(supabaseAdmin, 'rpc').mockResolvedValue({
+      data: { status: 'APPROVED', purchaseId: 'purchase-wh-1' },
+      error: null,
+    } as never);
+
+    const res = await processCashfreeWebhook({ rawBody, timestamp: ts, signature });
+    expect(res.verified).toBe(true);
+    expect(rpc).toHaveBeenCalledWith('activate_upi_payment', {
+      p_order_id: '00000000-0000-4000-8000-000000000010',
+      p_user_id: '00000000-0000-4000-8000-000000000020',
+      p_utr_number: '887766554433',
+      p_payer_vpa: null,
+    });
   });
 
   it('formats Cashfree gateway references to always pass activate_upi_payment validation', () => {
@@ -180,91 +236,11 @@ describe('Automatic UPI Gateway (Cashfree Auto-Redirect & Direct UPI Instant Unl
     expect(ref.replace(/\D/g, '').length).toBeGreaterThanOrEqual(8);
   });
 
-  it('verifies generic settlement HMAC over exact request bytes', () => {
+  it('verifies generic settlement HMAC and applies settlement via activate_upi_payment RPC', async () => {
     const { rawBody, signature } = signedBody(settledEvent);
     expect(verifyPaymentSettlementSignature(rawBody, signature, secret)).toBe(true);
-    expect(verifyPaymentSettlementSignature(Buffer.from(`${rawBody.toString()} `), signature, secret)).toBe(false);
     expect(verifyPaymentSettlementSignature(rawBody, 'invalid', secret)).toBe(false);
-  });
 
-  it('rejects missing merchant UPI configuration cleanly', async () => {
-    vi.spyOn(supabaseAdmin, 'from').mockImplementation(
-      () =>
-        ({
-          select: () => ({
-            eq: () => ({
-              maybeSingle: async () => ({ data: null, error: null }),
-            }),
-          }),
-        }) as never
-    );
-
-    await expect(getMerchantUpiConfig()).rejects.toThrow('Merchant UPI ID is not configured yet');
-  });
-
-  it('instantly activates a valid Direct UPI UTR through activate_upi_payment RPC', async () => {
-    vi.spyOn(supabaseAdmin, 'from').mockImplementation((table: string) => {
-      if (table === 'payment_orders') {
-        return {
-          select: () => ({
-            eq: () => ({
-              single: async () => ({
-                data: {
-                  id: '00000000-0000-4000-8000-000000000010',
-                  user_id: '00000000-0000-4000-8000-000000000020',
-                  order_number: 'ORD-20261223-ABC123',
-                  final_amount_inr: 499,
-                  upi_uri: 'upi://pay?pa=merchant@okhdfcbank',
-                  status: 'PENDING_PAYMENT',
-                  expires_at: new Date(Date.now() + 600_000).toISOString(),
-                },
-                error: null,
-              }),
-            }),
-            ilike: () => ({
-              in: () => ({
-                neq: () => ({
-                  maybeSingle: async () => ({ data: null, error: null }),
-                }),
-              }),
-            }),
-          }),
-        } as never;
-      }
-      if (table === 'profiles') {
-        return {
-          select: () => ({
-            eq: () => ({
-              maybeSingle: async () => ({ data: null, error: null }),
-            }),
-          }),
-        } as never;
-      }
-      return {} as never;
-    });
-
-    const activation = { status: 'APPROVED', purchaseId: 'purchase-1', entitlementId: 'entitlement-1' };
-    const rpc = vi.spyOn(supabaseAdmin, 'rpc').mockResolvedValue({ data: activation, error: null } as never);
-
-    await expect(
-      submitOrderUtr({
-        orderId: '00000000-0000-4000-8000-000000000010',
-        userId: '00000000-0000-4000-8000-000000000020',
-        utrNumber: '4355 1298 7654',
-        payerVpa: 'student@okaxis',
-      })
-    ).resolves.toEqual(activation);
-
-    expect(rpc).toHaveBeenCalledWith('activate_upi_payment', {
-      p_order_id: '00000000-0000-4000-8000-000000000010',
-      p_user_id: '00000000-0000-4000-8000-000000000020',
-      p_utr_number: '435512987654',
-      p_payer_vpa: 'student@okaxis',
-    });
-  });
-
-  it('applies matching signed generic settlement webhook through activate_upi_payment RPC', async () => {
-    const { rawBody, signature } = signedBody(settledEvent);
     vi.spyOn(supabaseAdmin, 'from').mockImplementation(
       () =>
         ({

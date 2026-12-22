@@ -28,7 +28,7 @@ export interface PaymentOrderRow {
   final_amount_inr: number;
   status: string;
   utr_number: string | null;
-  merchant_upi_id?: string | null;
+  expires_at?: string | null;
   created_at?: string;
   products?: { title: string; product_type: string } | null;
 }
@@ -206,14 +206,15 @@ export function PaymentsTab({
               >
                 {ord.status === 'APPROVED' ? 'Unlocked' : ord.status.replace('_', ' ')}
               </span>
-              {ord.status === 'PENDING_PAYMENT' && (
-                <Link
-                  href={`/checkout/${ord.id}`}
-                  className="rounded-lg bg-emerald-600 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-700"
-                >
-                  Complete UPI Payment
-                </Link>
-              )}
+              {ord.status === 'PENDING_PAYMENT' &&
+                (!ord.expires_at || new Date(ord.expires_at).getTime() > Date.now()) && (
+                  <Link
+                    href={`/checkout/${ord.id}`}
+                    className="rounded-lg bg-emerald-600 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-700"
+                  >
+                    Complete UPI Payment
+                  </Link>
+                )}
             </div>
           </div>
         </div>

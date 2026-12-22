@@ -3,14 +3,14 @@ import { env } from '../config/env';
 
 const CASHFREE_API_VERSION = '2023-08-01';
 
-export type PaymentGatewayMode = 'CASHFREE' | 'DIRECT_UPI';
+export type PaymentGatewayMode = 'CASHFREE' | 'UNCONFIGURED';
 
 export function isCashfreeConfigured(): boolean {
   return Boolean(env.CASHFREE_APP_ID && env.CASHFREE_SECRET_KEY);
 }
 
 export function getActivePaymentGatewayMode(): PaymentGatewayMode {
-  return isCashfreeConfigured() ? 'CASHFREE' : 'DIRECT_UPI';
+  return isCashfreeConfigured() ? 'CASHFREE' : 'UNCONFIGURED';
 }
 
 function getCashfreeBaseUrl(): string {

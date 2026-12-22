@@ -28,7 +28,7 @@ export function UpiPaymentModal({
     try {
       const res = await apiRequest<{
         id: string;
-        gatewayMode?: 'CASHFREE' | 'DIRECT_UPI';
+        gatewayMode?: 'CASHFREE';
         paymentUrl?: string | null;
       }>('/payments/orders', {
         method: 'POST',
@@ -103,7 +103,7 @@ export function UpiPaymentModal({
           </button>
           <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
-            Unlocks automatically after UPI payment — zero admin wait
+            Unlocks automatically after UPI payment — zero UTR or admin wait
           </div>
         </div>
       </div>

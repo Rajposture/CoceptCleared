@@ -20,7 +20,6 @@ import {
   RefreshCw,
   Save,
   Search,
-  Settings2,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -136,10 +135,6 @@ export default function AdminConsolePage() {
   const [guideStep, setGuideStep] = useState(0);
   const [chatUnread, setChatUnread] = useState(0);
   const [cleaningStorage, setCleaningStorage] = useState(false);
-  const [merchantUpiId, setMerchantUpiId] = useState('');
-  const [merchantName, setMerchantName] = useState('ConceptCleared Education');
-  const [savingUpi, setSavingUpi] = useState(false);
-  const [upiSettingsOpen, setUpiSettingsOpen] = useState(false);
   const [examCountdownOpen, setExamCountdownOpen] = useState(false);
   const [examTitleSetting, setExamTitleSetting] = useState('MHT-CET 2027');
   const [examDateSetting, setExamDateSetting] = useState('2027-04-18');
@@ -147,7 +142,7 @@ export default function AdminConsolePage() {
   const [savingExamCountdown, setSavingExamCountdown] = useState(false);
   const [paymentFilter, setPaymentFilter] = useState<'ALL' | 'APPROVED' | 'REJECTED'>('ALL');
   const [gatewayStatus, setGatewayStatus] = useState<{
-    gatewayMode: 'CASHFREE' | 'DIRECT_UPI';
+    gatewayMode: 'CASHFREE' | 'UNCONFIGURED';
     cashfreeEnabled: boolean;
     cashfreeEnv: string;
   } | null>(null);
@@ -224,7 +219,7 @@ export default function AdminConsolePage() {
           data: { unreadCount: 0 },
         })),
         apiRequest<{
-          gatewayMode: 'CASHFREE' | 'DIRECT_UPI';
+          gatewayMode: 'CASHFREE' | 'UNCONFIGURED';
           cashfreeEnabled: boolean;
           cashfreeEnv: string;
         }>('/admin/payment-gateway/status', { auth: true }).catch(() => ({ data: null })),
@@ -240,9 +235,6 @@ export default function AdminConsolePage() {
       setProgrammes(prog.data);
       setSubjects(subj.data);
       setStorageStats(storageRes.data);
-      const upiSetting = settingsRes.data.find((s) => s.key === 'merchant_upi');
-      if (upiSetting?.value?.upiId) setMerchantUpiId(upiSetting.value.upiId);
-      if (upiSetting?.value?.merchantName) setMerchantName(upiSetting.value.merchantName);
       const countdownSetting = settingsRes.data.find((s) => s.key === 'exam_countdown');
       if (countdownSetting?.value?.examTitle) setExamTitleSetting(countdownSetting.value.examTitle);
       if (countdownSetting?.value?.targetDate) {
@@ -505,31 +497,6 @@ export default function AdminConsolePage() {
       setError(err instanceof ApiClientError ? err.message : 'Unable to save exam countdown');
     } finally {
       setSavingExamCountdown(false);
-    }
-  };
-
-  const handleSaveUpiSettings = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSavingUpi(true);
-    setError(null);
-    setStatusMsg(null);
-    try {
-      await apiRequest('/admin/settings/merchant_upi', {
-        method: 'PUT',
-        auth: true,
-        body: {
-          value: {
-            upiId: merchantUpiId.trim(),
-            merchantName: merchantName.trim(),
-          },
-          description: 'Merchant UPI ID & display name for student checkout QR codes',
-        },
-      });
-      setStatusMsg(`Updated Merchant UPI ID to ${merchantUpiId.trim()}`);
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Unable to save UPI settings');
-    } finally {
-      setSavingUpi(false);
     }
   };
 
@@ -938,7 +905,7 @@ export default function AdminConsolePage() {
                           {ord.products?.title || ord.order_number}
                         </p>
                         <p className="truncate text-[10px] text-slate-500">
-                          {ord.profiles?.email} • {ord.utr_number ? `UTR ${ord.utr_number}` : ord.status}
+                          {ord.profiles?.email} • {ord.utr_number ? `Ref ${ord.utr_number}` : ord.status}
                         </p>
                       </div>
                       <div className="shrink-0 text-right">
@@ -1054,7 +1021,7 @@ export default function AdminConsolePage() {
                           {ord.products?.title || ord.order_number}
                         </p>
                         <p className="truncate text-[10px] text-slate-500">
-                          {ord.profiles?.email} • {ord.utr_number ? `UTR ${ord.utr_number}` : ord.status}
+                          {ord.profiles?.email} • {ord.utr_number ? `Ref ${ord.utr_number}` : ord.status}
                         </p>
                       </div>
                       <div className="shrink-0 text-right">
@@ -1602,90 +1569,40 @@ export default function AdminConsolePage() {
             onOpenGuide={() => openGuideAt(4)}
           />
 
-          {/* Automatic UPI Gateway Status */}
-          <div className="rounded-2xl border border-emerald-200/80 bg-emerald-50/60 p-4 dark:border-emerald-900/50 dark:bg-emerald-950/20">
+          {/* Automatic Cashfree UPI Gateway Status */}
+          <div
+            className={`rounded-2xl border p-4 ${
+              gatewayStatus?.cashfreeEnabled
+                ? 'border-emerald-200/80 bg-emerald-50/60 dark:border-emerald-900/50 dark:bg-emerald-950/20'
+                : 'border-amber-200/80 bg-amber-50/60 dark:border-amber-900/50 dark:bg-amber-950/20'
+            }`}
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-bold text-emerald-800 dark:text-emerald-300">
+              <div
+                className={`flex items-center gap-2 text-xs font-bold ${
+                  gatewayStatus?.cashfreeEnabled
+                    ? 'text-emerald-800 dark:text-emerald-300'
+                    : 'text-amber-900 dark:text-amber-300'
+                }`}
+              >
                 <ShieldCheck className="h-4 w-4 shrink-0" />
                 {gatewayStatus?.cashfreeEnabled
-                  ? `Cashfree UPI Auto-Redirect Active (${gatewayStatus.cashfreeEnv})`
-                  : 'Direct UPI Instant Unlock Active'}
+                  ? `Cashfree Automatic UPI Active (${gatewayStatus.cashfreeEnv})`
+                  : 'Action Required: Connect Cashfree UPI Credentials on Render'}
               </div>
-              <span className="rounded-full bg-emerald-600 px-2.5 py-0.5 text-[10px] font-bold text-white">
-                ZERO ADMIN APPROVALS
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold text-white ${
+                  gatewayStatus?.cashfreeEnabled ? 'bg-emerald-600' : 'bg-amber-600'
+                }`}
+              >
+                ZERO UTR • ZERO ADMIN APPROVAL
               </span>
             </div>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-emerald-900/80 dark:text-emerald-200/80">
+            <p className="mt-1.5 text-[11px] leading-relaxed text-slate-700 dark:text-slate-300">
               {gatewayStatus?.cashfreeEnabled
-                ? 'Students pay in GPay / PhonePe / Paytm, redirect straight back into ConceptCleared, and unlock automatically after bank verification.'
-                : 'No requests ever come to Admin. To enable 1-tap UPI app redirect without UTR entry, add CASHFREE_APP_ID and CASHFREE_SECRET_KEY in Render Environment Variables.'}
+                ? 'Students pay in GPay / PhonePe / Paytm, redirect straight back into ConceptCleared, and unlock Courses & Master PDFs automatically with zero UTR entry.'
+                : 'Manual UTR and UPI ID entry have been completely removed. Add CASHFREE_APP_ID, CASHFREE_SECRET_KEY, CASHFREE_ENV=production, and BACKEND_PUBLIC_URL in Render Environment Variables to activate live UPI checkout.'}
             </p>
-          </div>
-          {/* Collapsible Merchant UPI Scanner Settings Accordion */}
-          <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs dark:border-slate-800 dark:bg-slate-900">
-            <button
-              type="button"
-              onClick={() => setUpiSettingsOpen((o) => !o)}
-              className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left"
-            >
-              <div className="flex min-w-0 items-center gap-2.5">
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                  <Settings2 className="h-4 w-4" />
-                </span>
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-slate-900 dark:text-white">Merchant UPI ID</div>
-                  <div className="truncate font-mono text-[11px] text-slate-500">{merchantUpiId}</div>
-                </div>
-              </div>
-              <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-baby-600 dark:text-baby-400">
-                {upiSettingsOpen ? 'Close' : 'Edit'}
-                <ChevronDown className={`h-4 w-4 transition-transform ${upiSettingsOpen ? 'rotate-180' : ''}`} />
-              </span>
-            </button>
-
-            {upiSettingsOpen && (
-              <form
-                onSubmit={handleSaveUpiSettings}
-                className="space-y-3 border-t border-slate-100 bg-slate-50/60 p-4 dark:border-slate-800 dark:bg-slate-950/50"
-              >
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                      Merchant UPI ID
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={merchantUpiId}
-                      onChange={(e) => setMerchantUpiId(e.target.value)}
-                      placeholder="yourname@okaxis"
-                      className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                      Merchant Display Name
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={merchantName}
-                      onChange={(e) => setMerchantName(e.target.value)}
-                      placeholder="ConceptCleared Education"
-                      className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
-                    />
-                  </div>
-                </div>
-                <button
-                  type="submit"
-                  disabled={savingUpi}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 dark:bg-baby-500"
-                >
-                  <Save className="h-3.5 w-3.5" />
-                  {savingUpi ? 'Saving...' : 'Save UPI Settings'}
-                </button>
-              </form>
-            )}
           </div>
 
           {/* Search & Status Filters */}
@@ -1696,7 +1613,7 @@ export default function AdminConsolePage() {
                 type="text"
                 value={paymentSearch}
                 onChange={(e) => setPaymentSearch(e.target.value)}
-                placeholder="Search by email, UTR, product, or order #..."
+                placeholder="Search by email, reference, product, or order #..."
                 className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3.5 text-xs outline-none focus:border-baby-400 dark:border-slate-800 dark:bg-slate-900 sm:text-sm"
               />
             </div>

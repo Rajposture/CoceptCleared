@@ -1,31 +1,8 @@
 import { z } from 'zod';
-import { validateUpiUtr } from '../utils/sanitize';
 
 export const createPaymentOrderSchema = z.object({
   productId: z.string().uuid(),
   couponCode: z.string().trim().toUpperCase().max(40).optional(),
-});
-
-export const submitUtrSchema = z.object({
-  utrNumber: z
-    .string()
-    .trim()
-    .superRefine((val, ctx) => {
-      const check = validateUpiUtr(val);
-      if (!check.valid) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: check.reason || 'Invalid UPI UTR / Reference number',
-        });
-      }
-    }),
-  payerVpa: z
-    .string()
-    .trim()
-    .max(100)
-    .regex(/^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+$/, 'Invalid UPI ID format (e.g., name@okaxis)')
-    .optional()
-    .or(z.literal('')),
 });
 
 export const customSettlementWebhookSchema = z.object({
@@ -38,11 +15,6 @@ export const customSettlementWebhookSchema = z.object({
     currency: z.literal('INR'),
     status: z.literal('SUCCESS'),
   }),
-});
-
-export const adminVerifyPaymentSchema = z.object({
-  verifiedAmountInr: z.coerce.number().nonnegative(),
-  notes: z.string().max(1000).optional(),
 });
 
 export const adminRejectPaymentSchema = z.object({

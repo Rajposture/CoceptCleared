@@ -2,53 +2,21 @@ import crypto from 'crypto';
 import { supabaseAdmin } from '../config/supabase';
 import { env } from '../config/env';
 import { Errors } from '../utils/errors';
-import { buildUpiPaymentUri } from '../utils/upi';
 import { recordAuditLog, recordSecurityEvent } from '../utils/audit';
-import { escapeHtml, validateUpiUtr } from '../utils/sanitize';
+import { escapeHtml } from '../utils/sanitize';
 import { createInAppNotification } from './notification.service';
 import { sendTransactionalEmail } from './email.service';
 import { deleteSupabaseGeneratedFile } from './storage.service';
 import {
   createCashfreePaymentLink,
   fetchCashfreeLinkStatus,
-  getActivePaymentGatewayMode,
   isCashfreeConfigured,
   normalizeGatewayPaymentRef,
   verifyCashfreeWebhookSignature,
-  type PaymentGatewayMode,
 } from './cashfree.service';
-
-const UPI_VPA_RE = /^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9.-]{2,64}$/;
 
 export function isCashfreeOrderRow(order: { upi_uri?: string | null }): boolean {
   return typeof order.upi_uri === 'string' && order.upi_uri.startsWith('https://');
-}
-
-export async function getMerchantUpiConfig(): Promise<{ upiId: string; merchantName: string }> {
-  const { data, error } = await supabaseAdmin
-    .from('platform_settings')
-    .select('value')
-    .eq('key', 'merchant_upi')
-    .maybeSingle();
-
-  if (error) {
-    throw new Error(`Failed to load merchant UPI settings: ${error.message}`);
-  }
-
-  const val = (data?.value as { upiId?: string; merchantName?: string } | undefined) ?? {};
-  const upiId = typeof val.upiId === 'string' ? val.upiId.trim() : '';
-  const merchantName =
-    typeof val.merchantName === 'string' && val.merchantName.trim()
-      ? val.merchantName.trim()
-      : 'ConceptCleared Education';
-
-  if (!UPI_VPA_RE.test(upiId)) {
-    throw Errors.serviceUnavailable(
-      'Merchant UPI ID is not configured yet. Please save a valid UPI ID in Admin → Payments.'
-    );
-  }
-
-  return { upiId, merchantName };
 }
 
 async function sendBestEffortUnlockEmail(params: {
@@ -70,7 +38,7 @@ async function sendBestEffortUnlockEmail(params: {
         to: student.email,
         templateName: 'PAYMENT_APPROVED',
         subject: `Access Unlocked — Order ${params.orderNumber}`,
-        html: `<p>Hi ${escapeHtml(student.full_name || 'Student')},</p><p>Your UPI payment for order <strong>${escapeHtml(params.orderNumber)}</strong> (INR ${params.amountInr}, Ref: <code>${escapeHtml(params.reference)}</code>) is confirmed and your study material is now unlocked.</p>`,
+        html: `<p>Hi ${escapeHtml(student.full_name || 'Student')},</p><p>Your UPI payment for order <strong>${escapeHtml(params.orderNumber)}</strong> (INR ${params.amountInr}, Ref: <code>${escapeHtml(params.reference)}</code>) has been verified and your study material is now unlocked.</p>`,
       });
     }
   } catch {
@@ -78,11 +46,22 @@ async function sendBestEffortUnlockEmail(params: {
   }
 }
 
+/**
+ * Creates a 100% automatic Cashfree UPI Payment Link order.
+ * Students pay in GPay / PhonePe / Paytm / BHIM and redirect directly back into ConceptCleared
+ * with zero UTR entry, zero UPI ID entry, and zero manual admin approvals.
+ */
 export async function createManualUpiOrder(params: {
   userId: string;
   productId: string;
   couponCode?: string;
 }) {
+  if (!isCashfreeConfigured()) {
+    throw Errors.serviceUnavailable(
+      'Automatic UPI checkout is being finalized. Please configure CASHFREE_APP_ID and CASHFREE_SECRET_KEY on the API server.'
+    );
+  }
+
   const { data: product, error: prodErr } = await supabaseAdmin
     .from('products')
     .select('*')
@@ -161,111 +140,7 @@ export async function createManualUpiOrder(params: {
     throw Errors.badRequest('Final payable amount must be at least ₹1 for UPI checkout.');
   }
 
-  const gatewayMode: PaymentGatewayMode = getActivePaymentGatewayMode();
-
-  // Mode 1: Cashfree UPI Payment Gateway (1-tap UPI intent + automatic return redirect + bank-verified unlock)
-  if (gatewayMode === 'CASHFREE') {
-    const minReusableExpiry = new Date(Date.now() + 10 * 60_000).toISOString();
-    let reusableQuery = supabaseAdmin
-      .from('payment_orders')
-      .select('*')
-      .eq('user_id', params.userId)
-      .eq('product_id', product.id)
-      .eq('status', 'PENDING_PAYMENT')
-      .eq('final_amount_inr', finalAmount)
-      .like('upi_uri', 'https://%')
-      .gt('expires_at', minReusableExpiry)
-      .order('created_at', { ascending: false })
-      .limit(1);
-
-    reusableQuery = couponId ? reusableQuery.eq('coupon_id', couponId) : reusableQuery.is('coupon_id', null);
-    const { data: reusableOrder } = await reusableQuery.maybeSingle();
-    if (reusableOrder) {
-      return {
-        ...reusableOrder,
-        gatewayMode: 'CASHFREE' as const,
-        paymentUrl: reusableOrder.upi_uri as string,
-      };
-    }
-
-    const { data: student } = await supabaseAdmin
-      .from('profiles')
-      .select('full_name, email, phone')
-      .eq('id', params.userId)
-      .single();
-
-    const orderNumber = `ORD-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${crypto
-      .randomBytes(3)
-      .toString('hex')
-      .toUpperCase()}`;
-
-    const expiresAt = new Date(Date.now() + 30 * 60_000).toISOString();
-
-    const { data: order, error: orderErr } = await supabaseAdmin
-      .from('payment_orders')
-      .insert({
-        order_number: orderNumber,
-        user_id: params.userId,
-        product_id: product.id,
-        coupon_id: couponId,
-        base_amount_inr: baseAmount,
-        discount_amount_inr: discountAmount,
-        final_amount_inr: finalAmount,
-        merchant_upi_id: 'cashfree@upi',
-        merchant_name: 'ConceptCleared Education',
-        upi_uri: 'https://pending.cashfree.local',
-        status: 'PENDING_PAYMENT',
-        expires_at: expiresAt,
-      })
-      .select('*')
-      .single();
-
-    if (orderErr || !order) {
-      throw new Error(`Failed to create payment order: ${orderErr?.message}`);
-    }
-
-    try {
-      const cfLink = await createCashfreePaymentLink({
-        orderId: order.id,
-        orderNumber: order.order_number,
-        amountInr: finalAmount,
-        purpose: `ConceptCleared — ${product.title}`,
-        customerName: student?.full_name || 'Student',
-        customerEmail: student?.email || 'student@conceptcleared.in',
-        customerPhone: student?.phone ?? null,
-        expiresAtIso: expiresAt,
-      });
-
-      const { data: updatedOrder, error: updErr } = await supabaseAdmin
-        .from('payment_orders')
-        .update({ upi_uri: cfLink.linkUrl })
-        .eq('id', order.id)
-        .select('*')
-        .single();
-
-      if (updErr || !updatedOrder) {
-        throw new Error(`Failed to save Cashfree checkout URL: ${updErr?.message}`);
-      }
-
-      return {
-        ...updatedOrder,
-        gatewayMode: 'CASHFREE' as const,
-        paymentUrl: cfLink.linkUrl,
-      };
-    } catch (cfErr) {
-      // Clean up the pending DB row if Cashfree link creation failed so no orphan orders linger
-      await supabaseAdmin.from('payment_orders').delete().eq('id', order.id);
-      throw Errors.serviceUnavailable(
-        cfErr instanceof Error
-          ? `Unable to start UPI checkout right now: ${cfErr.message}`
-          : 'Unable to start UPI checkout right now. Please try again.'
-      );
-    }
-  }
-
-  // Mode 2: Direct UPI Instant Checkout (out-of-the-box fallback when Cashfree env keys are not yet configured)
-  const merchant = await getMerchantUpiConfig();
-
+  // Reuse an existing fresh pending Cashfree checkout link if student tapped Buy twice
   const minReusableExpiry = new Date(Date.now() + 10 * 60_000).toISOString();
   let reusableQuery = supabaseAdmin
     .from('payment_orders')
@@ -274,8 +149,7 @@ export async function createManualUpiOrder(params: {
     .eq('product_id', product.id)
     .eq('status', 'PENDING_PAYMENT')
     .eq('final_amount_inr', finalAmount)
-    .eq('merchant_upi_id', merchant.upiId)
-    .like('upi_uri', 'upi://%')
+    .like('upi_uri', 'https://%')
     .gt('expires_at', minReusableExpiry)
     .order('created_at', { ascending: false })
     .limit(1);
@@ -285,23 +159,23 @@ export async function createManualUpiOrder(params: {
   if (reusableOrder) {
     return {
       ...reusableOrder,
-      gatewayMode: 'DIRECT_UPI' as const,
-      paymentUrl: null,
+      gatewayMode: 'CASHFREE' as const,
+      paymentUrl: reusableOrder.upi_uri as string,
     };
   }
+
+  const { data: student } = await supabaseAdmin
+    .from('profiles')
+    .select('full_name, email, phone')
+    .eq('id', params.userId)
+    .single();
 
   const orderNumber = `ORD-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${crypto
     .randomBytes(3)
     .toString('hex')
     .toUpperCase()}`;
 
-  const upiUri = buildUpiPaymentUri({
-    upiId: merchant.upiId,
-    merchantName: merchant.merchantName,
-    amountInr: finalAmount,
-    orderNumber,
-    note: product.title.slice(0, 40),
-  });
+  const expiresAt = new Date(Date.now() + 30 * 60_000).toISOString();
 
   const { data: order, error: orderErr } = await supabaseAdmin
     .from('payment_orders')
@@ -313,10 +187,11 @@ export async function createManualUpiOrder(params: {
       base_amount_inr: baseAmount,
       discount_amount_inr: discountAmount,
       final_amount_inr: finalAmount,
-      merchant_upi_id: merchant.upiId,
-      merchant_name: merchant.merchantName,
-      upi_uri: upiUri,
+      merchant_upi_id: 'cashfree@upi',
+      merchant_name: 'ConceptCleared Education',
+      upi_uri: 'https://pending.cashfree.local',
       status: 'PENDING_PAYMENT',
+      expires_at: expiresAt,
     })
     .select('*')
     .single();
@@ -325,17 +200,48 @@ export async function createManualUpiOrder(params: {
     throw new Error(`Failed to create payment order: ${orderErr?.message}`);
   }
 
-  return {
-    ...order,
-    gatewayMode: 'DIRECT_UPI' as const,
-    paymentUrl: null,
-  };
+  try {
+    const cfLink = await createCashfreePaymentLink({
+      orderId: order.id,
+      orderNumber: order.order_number,
+      amountInr: finalAmount,
+      purpose: `ConceptCleared — ${product.title}`,
+      customerName: student?.full_name || 'Student',
+      customerEmail: student?.email || 'student@conceptcleared.in',
+      customerPhone: student?.phone ?? null,
+      expiresAtIso: expiresAt,
+    });
+
+    const { data: updatedOrder, error: updErr } = await supabaseAdmin
+      .from('payment_orders')
+      .update({ upi_uri: cfLink.linkUrl })
+      .eq('id', order.id)
+      .select('*')
+      .single();
+
+    if (updErr || !updatedOrder) {
+      throw new Error(`Failed to save Cashfree checkout URL: ${updErr?.message}`);
+    }
+
+    return {
+      ...updatedOrder,
+      gatewayMode: 'CASHFREE' as const,
+      paymentUrl: cfLink.linkUrl,
+    };
+  } catch (cfErr) {
+    await supabaseAdmin.from('payment_orders').delete().eq('id', order.id);
+    throw Errors.serviceUnavailable(
+      cfErr instanceof Error
+        ? `Unable to start UPI checkout right now: ${cfErr.message}`
+        : 'Unable to start UPI checkout right now. Please try again.'
+    );
+  }
 }
 
 /**
  * Authoritative post-payment verification for Cashfree UPI orders.
- * Called immediately when the UPI app redirects the student back to `/checkout/[orderId]?cf_return=1`.
- * Content unlocks ONLY if Cashfree confirms `link_status === 'PAID'` for the full order amount.
+ * Called automatically when the UPI app redirects the student back to `/checkout/[orderId]?cf_return=1`.
+ * Content unlocks ONLY when Cashfree confirms `link_status === 'PAID'` for the full order amount.
  */
 export async function verifyGatewayOrderPayment(params: { orderId: string; userId: string }) {
   const { data: order, error: orderErr } = await supabaseAdmin
@@ -491,7 +397,6 @@ export async function processCashfreeWebhook(params: {
     return { processed: true, alreadyApproved: true };
   }
 
-  // Always double-verify payment status directly with Cashfree API
   const cfStatus = await fetchCashfreeLinkStatus(order.order_number);
   if (!cfStatus.paid || cfStatus.amountPaidInr < Number(order.final_amount_inr)) {
     return { processed: true, verified: false, gatewayStatus: cfStatus.linkStatus };
@@ -516,133 +421,6 @@ export async function processCashfreeWebhook(params: {
   });
 
   return { processed: true, verified: true, activation };
-}
-
-/**
- * Direct UPI instant unlock (used ONLY for Direct UPI orders when Cashfree is not configured).
- * Cashfree gateway orders cannot be bypassed with student-typed UTRs.
- */
-export async function submitOrderUtr(params: {
-  orderId: string;
-  userId: string;
-  utrNumber: string;
-  payerVpa?: string;
-}) {
-  const utrCheck = validateUpiUtr(params.utrNumber);
-  if (!utrCheck.valid) {
-    throw Errors.badRequest(utrCheck.reason || 'Invalid UPI UTR reference number');
-  }
-  const normalizedUtr = utrCheck.normalized;
-
-  const { data: order, error: orderErr } = await supabaseAdmin
-    .from('payment_orders')
-    .select('*')
-    .eq('id', params.orderId)
-    .single();
-
-  if (orderErr) {
-    if (orderErr.code === 'PGRST116') throw Errors.notFound('Payment order not found');
-    throw new Error(`Failed to load payment order: ${orderErr.message}`);
-  }
-  if (!order) {
-    throw Errors.notFound('Payment order not found');
-  }
-  if (order.user_id !== params.userId) {
-    throw Errors.forbidden('You cannot submit payment details for another student order');
-  }
-
-  if (isCashfreeOrderRow(order)) {
-    throw Errors.badRequest(
-      'This order verifies automatically via UPI gateway after payment. Complete the UPI payment to unlock.'
-    );
-  }
-
-  // Idempotent return if this order was already unlocked with the same UTR
-  if (order.status === 'APPROVED') {
-    if (order.utr_number && order.utr_number.toUpperCase() !== normalizedUtr) {
-      throw Errors.conflict('This order has already been unlocked with a different UTR.');
-    }
-    const { data: existingPurchase } = await supabaseAdmin
-      .from('purchases')
-      .select('id, purchase_code')
-      .eq('payment_order_id', order.id)
-      .maybeSingle();
-
-    return {
-      ...order,
-      status: 'APPROVED',
-      purchaseId: existingPurchase?.id ?? null,
-      purchaseCode: existingPurchase?.purchase_code ?? null,
-    };
-  }
-
-  if (order.status !== 'PENDING_PAYMENT') {
-    throw Errors.badRequest(`Cannot confirm payment when order status is ${order.status}`);
-  }
-
-  if (new Date(order.expires_at) <= new Date()) {
-    await supabaseAdmin
-      .from('payment_orders')
-      .update({ status: 'EXPIRED' })
-      .eq('id', order.id)
-      .eq('status', 'PENDING_PAYMENT');
-    throw Errors.badRequest('This payment order has expired. Please create a new order.');
-  }
-
-  // Anti-fraud check: ensure this UTR has NEVER been claimed on any other order
-  const { data: duplicateUtr } = await supabaseAdmin
-    .from('payment_orders')
-    .select('id, order_number')
-    .ilike('utr_number', normalizedUtr)
-    .in('status', ['UNDER_REVIEW', 'APPROVED'])
-    .neq('id', order.id)
-    .maybeSingle();
-
-  if (duplicateUtr) {
-    await recordSecurityEvent({
-      userId: params.userId,
-      eventType: 'DUPLICATE_UTR_ATTEMPT',
-      severity: 'HIGH',
-      description: `Student attempted to reuse already-claimed UTR ${normalizedUtr} on order ${order.order_number} (originally used on ${duplicateUtr.order_number}).`,
-    });
-    throw Errors.conflict('This UTR / transaction reference has already been used for another order.');
-  }
-
-  const { data: activation, error: activationErr } = await supabaseAdmin.rpc('activate_upi_payment', {
-    p_order_id: order.id,
-    p_user_id: params.userId,
-    p_utr_number: normalizedUtr,
-    p_payer_vpa: params.payerVpa?.trim() || null,
-  });
-
-  if (activationErr) {
-    if (activationErr.code === '23505') {
-      await recordSecurityEvent({
-        userId: params.userId,
-        eventType: 'DUPLICATE_UTR_ATTEMPT',
-        severity: 'HIGH',
-        description: `Student attempted to reuse already-claimed UTR ${normalizedUtr} on order ${order.order_number}.`,
-      });
-      throw Errors.conflict('This UTR / transaction reference has already been used for another order.');
-    }
-    if (activationErr.code === 'P0001') {
-      throw Errors.badRequest(activationErr.message);
-    }
-    throw new Error(`Failed to activate payment: ${activationErr.message}`);
-  }
-
-  if (!activation) {
-    throw new Error('Payment activation returned no result');
-  }
-
-  await sendBestEffortUnlockEmail({
-    userId: params.userId,
-    orderNumber: order.order_number,
-    amountInr: Number(order.final_amount_inr),
-    reference: normalizedUtr,
-  });
-
-  return activation;
 }
 
 export async function adminRejectPaymentOrder(params: {
@@ -741,14 +519,14 @@ export async function adminRejectPaymentOrder(params: {
     action: 'PAYMENT_REVOKED_AFTER_APPROVAL',
     entityType: 'PAYMENT_ORDER',
     entityId: order.id,
-    metadata: { orderNumber: order.order_number, utrNumber: order.utr_number, reason: params.rejectionReason },
+    metadata: { orderNumber: order.order_number, paymentRef: order.utr_number, reason: params.rejectionReason },
   });
 
   await createInAppNotification({
     userId: order.user_id,
     category: 'PAYMENT',
-    title: 'Access Revoked — Payment Not Verified',
-    message: `Order ${order.order_number} was revoked: ${params.rejectionReason}`,
+    title: 'Access Revoked — Order Refunded / Revoked',
+    message: `Order ${order.order_number} access was revoked: ${params.rejectionReason}`,
     actionUrl: '/dashboard',
   });
 }

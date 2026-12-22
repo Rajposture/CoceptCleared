@@ -1,13 +1,11 @@
 import { Router } from 'express';
 import { requireAuth } from '../../middleware/auth';
 import { validateBody } from '../../middleware/validate';
-import { paymentSubmitRateLimiter } from '../../middleware/rateLimit';
-import { createPaymentOrderSchema, submitUtrSchema } from '../../validators/payments.schema';
+import { createPaymentOrderSchema } from '../../validators/payments.schema';
 import {
   createManualUpiOrder,
   isCashfreeOrderRow,
   processCashfreeWebhook,
-  submitOrderUtr,
   verifyGatewayOrderPayment,
 } from '../../services/payment.service';
 import { processPaymentSettlementWebhook } from '../../services/payment-webhook.service';
@@ -35,7 +33,7 @@ paymentsRouter.post('/orders', requireAuth, validateBody(createPaymentOrderSchem
         gatewayMode: order.gatewayMode,
         paymentUrl: order.paymentUrl,
       },
-      'UPI payment order created',
+      'Automatic UPI checkout ready',
       201
     );
   } catch (err) {
@@ -78,11 +76,9 @@ paymentsRouter.get('/orders/:id/qr', requireAuth, async (req, res, next) => {
       orderId: order.id,
       orderNumber: order.order_number,
       amountInr: Number(order.final_amount_inr),
-      merchantUpiId: order.merchant_upi_id,
       merchantName: order.merchant_name,
-      upiUri: isGateway ? null : order.upi_uri,
       paymentUrl: isGateway ? order.upi_uri : null,
-      gatewayMode: isGateway ? 'CASHFREE' : 'DIRECT_UPI',
+      gatewayMode: 'CASHFREE',
       status: order.status,
       expiresAt: order.expires_at,
       purchaseId,
@@ -111,33 +107,16 @@ paymentsRouter.post('/orders/:id/verify', requireAuth, async (req, res, next) =>
   }
 });
 
-// Direct UPI UTR confirmation (used ONLY for Direct UPI fallback orders when Cashfree is not configured)
-paymentsRouter.post(
-  '/orders/:id/submit',
-  requireAuth,
-  paymentSubmitRateLimiter,
-  validateBody(submitUtrSchema),
-  async (req, res, next) => {
-    try {
-      const orderId = assertValidUuid(req.params.id, 'order ID');
-      const activated = await submitOrderUtr({
-        orderId,
-        userId: req.user!.id,
-        utrNumber: req.body.utrNumber,
-        payerVpa: req.body.payerVpa || undefined,
-      });
-      return sendSuccess(
-        res,
-        activated,
-        'Payment confirmed! Your study material is unlocked immediately.'
-      );
-    } catch (err) {
-      return next(err);
-    }
-  }
+// Manual student UTR / UPI ID submission has been permanently removed
+paymentsRouter.post('/orders/:id/submit', requireAuth, (_req, _res, next) =>
+  next(
+    Errors.gone(
+      'Manual UTR and UPI ID submission has been removed. Complete your UPI payment to unlock access automatically.'
+    )
+  )
 );
 
-// Signed Cashfree UPI webhook (server-to-server automatic unlock even if student closes tab right after paying)
+// Signed Cashfree UPI webhook (server-to-server automatic unlock even if student closes app right after paying)
 paymentsRouter.post('/webhooks/cashfree', async (req, res, next) => {
   try {
     if (!Buffer.isBuffer(req.body)) {
@@ -180,7 +159,7 @@ paymentsRouter.get('/history', requireAuth, async (req, res, next) => {
   try {
     const { data, error } = await supabaseAdmin
       .from('payment_orders')
-      .select('id, order_number, final_amount_inr, status, utr_number, created_at, products(title, product_type)')
+      .select('id, order_number, final_amount_inr, status, utr_number, expires_at, created_at, products(title, product_type)')
       .eq('user_id', req.user!.id)
       .order('created_at', { ascending: false });
     if (error) return next(error);

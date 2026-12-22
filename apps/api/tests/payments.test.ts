@@ -2,13 +2,15 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../src/app';
 import { supabaseAdmin } from '../src/config/supabase';
-import { buildUpiPaymentUri } from '../src/utils/upi';
+import { env } from '../src/config/env';
 
-describe('Automatic UPI Payment Verification & Integrity Tests (Scenarios 6, 7, 8)', () => {
+describe('Automatic Cashfree UPI Payment Security & Zero-UTR Tests (Scenarios 6, 7, 8)', () => {
   const app = createApp();
 
   beforeEach(() => {
     vi.restoreAllMocks();
+    env.CASHFREE_APP_ID = undefined;
+    env.CASHFREE_SECRET_KEY = undefined;
   });
 
   it('requires a signature on the optional settlement webhook endpoint', async () => {
@@ -29,19 +31,6 @@ describe('Automatic UPI Payment Verification & Integrity Tests (Scenarios 6, 7, 
 
     expect(res.status).toBe(400);
     expect(res.body.error.message).toBe('Cashfree webhook signature headers are required.');
-  });
-
-  it('Generates valid NPCI UPI deep link URI with exact amount and order reference', () => {
-    const uri = buildUpiPaymentUri({
-      upiId: 'conceptcleared@okaxis',
-      merchantName: 'ConceptCleared Education',
-      amountInr: 499,
-      orderNumber: 'ORD-20261211-ABC123',
-    });
-    expect(uri).toContain('upi://pay?');
-    expect(uri).toContain('pa=conceptcleared%40okaxis');
-    expect(uri).toContain('am=499.00');
-    expect(uri).toContain('tr=ORD-20261211-ABC123');
   });
 
   it('Scenario 6: Student cannot access admin payment endpoints', async () => {
@@ -73,7 +62,7 @@ describe('Automatic UPI Payment Verification & Integrity Tests (Scenarios 6, 7, 
     expect(res.status).toBe(403);
   });
 
-  it('Scenario 7: Duplicate UTR across two orders is rejected with 409 Conflict', async () => {
+  it('Scenario 7: Manual student UTR / UPI ID submission endpoint is permanently removed (410 Gone)', async () => {
     vi.spyOn(supabaseAdmin.auth, 'getUser').mockResolvedValue({
       data: { user: { id: 'stu-1', email: 'stu@test.com', email_confirmed_at: '2026-01-01T00:00:00Z' } as never },
       error: null,
@@ -92,37 +81,6 @@ describe('Automatic UPI Payment Verification & Integrity Tests (Scenarios 6, 7, 
           }),
         } as never;
       }
-      if (table === 'payment_orders') {
-        return {
-          select: () => ({
-            eq: () => ({
-              single: async () => ({
-                data: {
-                  id: '00000000-0000-4000-8000-000000000002',
-                  order_number: 'ORD-TEST-2',
-                  user_id: 'stu-1',
-                  upi_uri: 'upi://pay?pa=test@okaxis',
-                  status: 'PENDING_PAYMENT',
-                  expires_at: new Date(Date.now() + 3600_000).toISOString(),
-                },
-                error: null,
-              }),
-            }),
-            ilike: () => ({
-              in: () => ({
-                neq: () => ({
-                  maybeSingle: async () => ({
-                    data: { id: '00000000-0000-4000-8000-000000000001', order_number: 'ORD-EXISTING' },
-                  }),
-                }),
-              }),
-            }),
-          }),
-        } as never;
-      }
-      if (table === 'security_events') {
-        return { insert: async () => ({ error: null }) } as never;
-      }
       return {} as never;
     });
 
@@ -131,8 +89,8 @@ describe('Automatic UPI Payment Verification & Integrity Tests (Scenarios 6, 7, 
       .set('Authorization', 'Bearer student-jwt')
       .send({ utrNumber: '435512987654' });
 
-    expect(res.status).toBe(409);
-    expect(res.body.error.code).toBe('CONFLICT');
+    expect(res.status).toBe(410);
+    expect(res.body.error.code).toBe('GONE');
   });
 
   it('Scenario 8: Manual admin payment approval endpoint is permanently removed (410 Gone)', async () => {
