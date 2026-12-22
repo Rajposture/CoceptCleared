@@ -65,3 +65,5 @@ services:
         sync: false
       - key: EMAIL_FROM
         sync: false
+      - key: FIREBASE_PROJECT_ID
+        sync: false

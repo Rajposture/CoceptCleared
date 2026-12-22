@@ -43,6 +43,8 @@ interface ChatThread {
 interface StudentChatPanelProps {
   onUnreadCleared?: () => void;
   onBack?: () => void;
+  /** When mounted on the dedicated /chat tab, stays cleanly framed above the 3-tab bottom bar */
+  embeddedTab?: boolean;
 }
 
 const STARTER_PROMPTS = [
@@ -69,7 +71,11 @@ function mergeUniqueMessages(existing: ChatMessage[], incoming: ChatMessage[]): 
   );
 }
 
-export function StudentChatPanel({ onUnreadCleared, onBack }: StudentChatPanelProps) {
+export function StudentChatPanel({
+  onUnreadCleared,
+  onBack,
+  embeddedTab = false,
+}: StudentChatPanelProps) {
   const [thread, setThread] = useState<ChatThread | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState('');
@@ -319,8 +325,12 @@ export function StudentChatPanel({ onUnreadCleared, onBack }: StudentChatPanelPr
     }
   };
 
+  const shellClass = embeddedTab
+    ? 'flex h-[calc(100dvh-8.25rem)] flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-[#f4f7fb] shadow-sm dark:border-slate-800 dark:bg-slate-950 md:h-[calc(100dvh-7.5rem)] lg:h-[640px] lg:bg-white lg:dark:bg-slate-900'
+    : 'fixed inset-0 z-50 flex h-[100dvh] flex-col overflow-hidden bg-[#f4f7fb] dark:bg-slate-950 lg:static lg:z-auto lg:h-[620px] lg:rounded-2xl lg:border lg:border-slate-200 lg:bg-white lg:shadow-sm lg:dark:border-slate-800 lg:dark:bg-slate-900';
+
   return (
-    <div className="fixed inset-0 z-50 flex h-[100dvh] flex-col overflow-hidden bg-[#f4f7fb] dark:bg-slate-950 lg:static lg:z-auto lg:h-[620px] lg:rounded-2xl lg:border lg:border-slate-200 lg:bg-white lg:shadow-sm lg:dark:border-slate-800 lg:dark:bg-slate-900">
+    <div className={shellClass}>
       {/* Native Android Top App Bar (Full-Screen on Mobile, Card Header on Desktop) */}
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-white px-3 pb-2.5 pt-[max(0.65rem,env(safe-area-inset-top))] shadow-2xs dark:border-slate-800 dark:bg-slate-900 lg:bg-slate-50/70 lg:px-4 lg:py-3 lg:shadow-none lg:dark:bg-slate-950/60">
         <div className="flex min-w-0 items-center gap-2.5">

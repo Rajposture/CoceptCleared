@@ -17,7 +17,7 @@ const DEFAULT_LOCAL_APK_PATH = '/downloads/ConceptCleared.apk';
 export function AndroidAppDownloadButton({
   variant = 'hero',
 }: {
-  variant?: 'hero' | 'footer';
+  variant?: 'hero' | 'footer' | 'banner';
 }) {
   const [hidden, setHidden] = useState(false);
   const [mounted, setMounted] = useState(false);
@@ -122,26 +122,65 @@ export function AndroidAppDownloadButton({
 
   return (
     <>
-      <button type="button" disabled={checking} onClick={() => void handleClick()} className={buttonClasses}>
-        <Smartphone
-          className={
-            variant === 'hero'
-              ? 'h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400'
-              : 'h-3.5 w-3.5 shrink-0'
-          }
-        />
-        <span className="truncate">{checking ? 'Preparing App...' : 'Download Android App'}</span>
-        <span
-          className={
-            variant === 'hero'
-              ? 'inline-flex shrink-0 items-center gap-1 rounded-md bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white'
-              : 'inline-flex shrink-0 items-center gap-0.5 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300 dark:bg-emerald-600/15 dark:text-emerald-700'
-          }
-        >
-          <Download className="h-2.5 w-2.5" />
-          APK
-        </span>
-      </button>
+      {variant === 'banner' ? (
+        <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-emerald-600 via-teal-600 to-sky-700 p-3.5 text-white shadow-md ring-1 ring-white/15 sm:p-4">
+          <div className="pointer-events-none absolute -right-8 -top-8 h-28 w-28 rounded-full bg-white/15 blur-2xl" />
+          <div className="relative flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white/20 shadow-inner ring-1 ring-white/25 backdrop-blur-sm">
+                <Smartphone className="h-6 w-6 text-white" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-sm font-extrabold tracking-tight text-white sm:text-base">
+                    Get the ConceptCleared Android App
+                  </span>
+                  <span className="rounded-full bg-amber-300 px-2 py-0.5 text-[9px] font-black uppercase tracking-wider text-slate-950">
+                    OFFICIAL APK
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11px] font-medium text-emerald-50/95 sm:text-xs">
+                  Faster PDFs • Instant UPI Unlock • Live Mentor Chat &amp; MHT-CET Alerts
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={checking}
+              onClick={() => void handleClick()}
+              className="inline-flex w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-xs font-extrabold text-slate-950 shadow-md transition active:scale-[0.98] hover:bg-emerald-50 disabled:opacity-70 sm:w-auto sm:px-5 sm:text-sm"
+            >
+              <Download className="h-4 w-4 text-emerald-600" />
+              <span>{checking ? 'Preparing App...' : 'Download Android App'}</span>
+              <span className="rounded-md bg-emerald-600 px-1.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">
+                APK
+              </span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button type="button" disabled={checking} onClick={() => void handleClick()} className={buttonClasses}>
+          <Smartphone
+            className={
+              variant === 'hero'
+                ? 'h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400'
+                : 'h-3.5 w-3.5 shrink-0'
+            }
+          />
+          <span className="truncate">{checking ? 'Preparing App...' : 'Download Android App'}</span>
+          <span
+            className={
+              variant === 'hero'
+                ? 'inline-flex shrink-0 items-center gap-1 rounded-md bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white'
+                : 'inline-flex shrink-0 items-center gap-0.5 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300 dark:bg-emerald-600/15 dark:text-emerald-700'
+            }
+          >
+            <Download className="h-2.5 w-2.5" />
+            APK
+          </span>
+        </button>
+      )}
 
       {mounted &&
         createPortal(
@@ -151,17 +190,18 @@ export function AndroidAppDownloadButton({
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm"
+                className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/65 p-0 backdrop-blur-sm sm:items-center sm:p-4"
                 onClick={() => setModalOpen(false)}
               >
                 <motion.div
-                  initial={{ opacity: 0, scale: 0.95, y: 10 }}
-                  animate={{ opacity: 1, scale: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.96, y: 8 }}
+                  initial={{ opacity: 0, y: 24 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: 20 }}
                   transition={{ duration: 0.2 }}
                   onClick={(e) => e.stopPropagation()}
-                  className="relative max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-3xl border border-slate-200/80 bg-white p-5 shadow-2xl dark:border-white/10 dark:bg-slate-900 sm:p-6"
+                  className="relative max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-slate-200/80 bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl dark:border-white/10 dark:bg-slate-900 sm:rounded-3xl sm:p-6"
                 >
+                  <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 dark:bg-slate-700 sm:hidden" />
                   <button
                     type="button"
                     onClick={() => setModalOpen(false)}

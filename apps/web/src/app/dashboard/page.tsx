@@ -26,10 +26,11 @@ import { apiRequest, cachedApiRequest, ApiClientError } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { SpotlightCard } from '@/components/motion/SpotlightCard';
 import { CountUpNumber, FadeInView } from '@/components/motion/MotionPrimitives';
-import { WhatsAppRequestCard } from '@/components/WhatsAppRequestCard';
 import { ScoreTrendChart, SubjectAccuracyList } from '@/components/dashboard/AnalyticsCharts';
 import { SecurityProfileTab, type DeviceHistoryRow } from '@/components/dashboard/SecurityProfileTab';
 import { StudentChatPanel } from '@/components/dashboard/StudentChatPanel';
+import { TargetCountdownCard } from '@/components/dashboard/TargetCountdownCard';
+import { MediaThumbnail } from '@/components/MediaThumbnail';
 import {
   AssignmentsTab,
   PaymentsTab,
@@ -54,7 +55,7 @@ interface ProgressPayload {
     course_id: string;
     status: string;
     expires_at: string;
-    courses?: { id: string; title: string; slug: string } | null;
+    courses?: { id: string; title: string; slug: string; thumbnail_url?: string | null } | null;
   }>;
   recentResults: Array<{
     id: string;
@@ -332,7 +333,7 @@ export default function DashboardPage() {
                   Hi, {profile.full_name.split(' ')[0]}
                 </h1>
                 <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
-                  {(profile.target_exam || 'MHT_CET_PCM').replace(/_/g, ' ')}
+                  {(profile.target_exam?.startsWith('MHT_CET') ? profile.target_exam : 'MHT_CET_PCM').replace(/_/g, ' ')}
                   {profile.target_year ? ` • ${profile.target_year}` : ''}
                 </p>
               </div>
@@ -441,7 +442,8 @@ export default function DashboardPage() {
               </div>
               <h1 className="mt-1.5 text-2xl font-bold tracking-tight">{profile.full_name}</h1>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                {profile.email} • Target: {(profile.target_exam || 'MHT_CET_PCM').replace(/_/g, ' ')}
+                {profile.email} • Target:{' '}
+                {(profile.target_exam?.startsWith('MHT_CET') ? profile.target_exam : 'MHT_CET_PCM').replace(/_/g, ' ')}
                 {profile.target_year ? ` (${profile.target_year})` : ''}
               </p>
             </div>
@@ -528,6 +530,13 @@ export default function DashboardPage() {
             <div className="h-64 animate-pulse rounded-2xl bg-slate-200/70 dark:bg-slate-800/70" />
           ) : tab === 'overview' ? (
             <>
+              <TargetCountdownCard
+                userId={profile.id}
+                targetExam={profile.target_exam}
+                targetYear={profile.target_year}
+                variant="full"
+              />
+
               <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
                 <FadeInView delay={0}>
                   <SpotlightCard className="p-5">
@@ -716,22 +725,36 @@ export default function DashboardPage() {
                       <Link
                         key={enr.id}
                         href={`/courses/${enr.course_id}`}
-                        className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-4 transition hover:border-baby-300 dark:border-slate-800 dark:bg-slate-900"
+                        className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 transition hover:border-baby-300 dark:border-slate-800 dark:bg-slate-900"
                       >
-                        <div>
-                          <div className="text-sm font-semibold">{enr.courses?.title || 'Enrolled Course'}</div>
-                          <div className="text-xs text-slate-500">
-                            Valid until {new Date(enr.expires_at).toLocaleDateString()}
+                        <div className="flex min-w-0 items-center gap-3">
+                          <div className="h-14 w-20 shrink-0 overflow-hidden rounded-xl bg-slate-900">
+                            <MediaThumbnail
+                              src={enr.courses?.thumbnail_url}
+                              alt={enr.courses?.title || 'Enrolled Course'}
+                              className="h-full w-full object-cover"
+                              fallback={
+                                <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-slate-900 to-sky-800 text-sky-300">
+                                  <GraduationCap className="h-5 w-5" />
+                                </div>
+                              }
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="truncate text-sm font-semibold">{enr.courses?.title || 'Enrolled Course'}</div>
+                            <div className="text-xs text-slate-500">
+                              Valid until {new Date(enr.expires_at).toLocaleDateString()}
+                            </div>
                           </div>
                         </div>
-                        <span className="text-xs font-semibold text-baby-600 dark:text-baby-400">Resume &rarr;</span>
+                        <span className="shrink-0 text-xs font-semibold text-baby-600 dark:text-baby-400">
+                          Resume &rarr;
+                        </span>
                       </Link>
                     ))}
                   </div>
                 )}
               </section>
-
-              <WhatsAppRequestCard compact />
             </div>
           ) : tab === 'assignments' ? (
             <AssignmentsTab assignments={assignments} onSubmitted={() => loadDashboard(true)} />

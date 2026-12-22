@@ -4,6 +4,7 @@ export interface FolderNoteInput {
   chapter_id?: string | null;
   title: string;
   summary?: string | null;
+  thumbnail_url?: string | null;
   is_free: boolean;
   access_mode: 'VIEW_ONLY' | 'WATERMARKED_DOWNLOAD';
   page_count: number;

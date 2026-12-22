@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { FilePlus2, HelpCircle, Trophy } from 'lucide-react';
 import { apiRequest, ApiClientError } from '@/lib/api';
+import { invalidateCache } from '@/lib/cache';
 
 interface OptionItem {
   id: string;
@@ -141,6 +142,7 @@ export function AdminTestsTab({
           status: 'PUBLISHED',
         },
       });
+      invalidateCache('pub:');
       setSeriesTitle('');
       setSeriesSlug('');
       setSeriesDesc('');
@@ -227,6 +229,7 @@ export function AdminTestsTab({
           questionIds: selectedQuestionIds,
         },
       });
+      invalidateCache('pub:');
       setTestTitle('');
       setSelectedQuestionIds([]);
       onSuccess('CBT Examination created and published.');

@@ -16,7 +16,9 @@ services/pdf-processor/.env
 
 # Build Outputs
 .next/
+.next-verify/
 apps/web/.next/
+apps/web/.next-verify/
 apps/web/out/
 dist/
 apps/api/dist/

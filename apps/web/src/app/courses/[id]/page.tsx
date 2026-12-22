@@ -1,10 +1,12 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   ArrowLeft,
+  Bell,
   BookOpen,
   CheckCircle2,
   ChevronRight,
@@ -15,7 +17,9 @@ import {
   Lock,
   PlayCircle,
   Search,
+  Share2,
   ShieldCheck,
+  Trophy,
   Video,
   X,
 } from 'lucide-react';
@@ -28,6 +32,7 @@ import {
 } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { UpiPaymentModal } from '@/components/UpiPaymentModal';
+import { MediaThumbnail } from '@/components/MediaThumbnail';
 import {
   buildEntitlementLookup,
   getBaseSubjectName,
@@ -46,6 +51,8 @@ interface ModuleRow {
   id: string;
   title: string;
   description: string | null;
+  subject_id?: string | null;
+  subjects?: { id: string; name: string; code?: string | null } | null;
   lessons: LessonRow[];
 }
 
@@ -63,16 +70,34 @@ interface RelatedNoteRow {
   products?: { id: string; price_inr: number; mrp_inr: number } | null;
 }
 
+interface RelatedTestRow {
+  id: string;
+  title: string;
+  exam_type: string;
+  duration_minutes: number;
+  total_marks: number;
+  is_free: boolean;
+}
+
+interface AnnouncementRow {
+  id: string;
+  title: string;
+  body: string;
+  publish_at: string;
+}
+
 interface CourseDetail {
   id: string;
   title: string;
   subtitle?: string | null;
   description: string | null;
+  thumbnail_url?: string | null;
   is_free: boolean;
   academic_programmes?: { name: string; class_level?: string | null } | null;
   products?: { id: string; price_inr: number; mrp_inr: number } | null;
   course_modules: ModuleRow[];
   related_notes?: RelatedNoteRow[];
+  related_tests?: RelatedTestRow[];
 }
 
 interface ActiveLessonData {
@@ -86,13 +111,58 @@ interface ActiveLessonData {
   progress: { completion_percent: number; is_completed: boolean } | null;
 }
 
-type ContentFolder =
+type CourseTab = 'overview' | 'content' | 'notices';
+
+type ContentLevel =
   | { kind: 'root' }
+  | { kind: 'subject'; subject: string }
+  | { kind: 'subject_videos'; subject: string }
+  | { kind: 'subject_pdfs'; subject: string }
+  | { kind: 'subject_chapter_pdfs'; subject: string; chapter: string }
   | { kind: 'module'; moduleId: string }
-  | { kind: 'notes_subject'; subject: string }
-  | { kind: 'notes_chapter'; subject: string; chapter: string };
+  | { kind: 'tests' };
 
 const EASE = [0.22, 1, 0.36, 1] as const;
+
+function normalizeSubjectLabel(raw?: string | null): string {
+  const cleaned = (raw || 'General')
+    .replace(/\s*\(Class\s*\d+\)\s*/gi, '')
+    .replace(/\s*Class\s*\d+\s*/gi, '')
+    .trim();
+  return cleaned || 'General';
+}
+
+function FolderListRow({
+  title,
+  subtitle,
+  onClick,
+}: {
+  title: string;
+  subtitle: string;
+  onClick: () => void;
+}) {
+  return (
+    <motion.button
+      type="button"
+      onClick={onClick}
+      whileTap={{ scale: 0.99 }}
+      className="group flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-3.5 py-3.5 text-left shadow-2xs transition hover:border-sky-300 hover:bg-sky-50/30 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-sky-500/40"
+    >
+      <div className="flex min-w-0 items-center gap-3.5">
+        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-50 ring-1 ring-amber-200/60 dark:bg-amber-500/15 dark:ring-amber-500/25">
+          <Folder className="h-6 w-6 fill-amber-400 text-amber-500 dark:fill-amber-400/80 dark:text-amber-300" />
+        </div>
+        <div className="min-w-0">
+          <p className="truncate text-sm font-bold tracking-tight text-slate-900 dark:text-white">
+            {title}
+          </p>
+          <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">{subtitle}</p>
+        </div>
+      </div>
+      <ChevronRight className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-sky-500" />
+    </motion.button>
+  );
+}
 
 export default function CourseDetailPage() {
   const params = useParams<{ id: string }>();
@@ -101,13 +171,17 @@ export default function CourseDetailPage() {
   const { profile, activeDevice, registerDevice } = useAuth();
 
   const [course, setCourse] = useState<CourseDetail | null>(null);
+  const [announcements, setAnnouncements] = useState<AnnouncementRow[]>([]);
   const [notePurchaseMap, setNotePurchaseMap] = useState<Record<string, string>>({});
   const [isCourseOwned, setIsCourseOwned] = useState(false);
-  const [tab, setTab] = useState<'overview' | 'content'>('content');
-  const [folder, setFolder] = useState<ContentFolder>({ kind: 'root' });
+  const [tab, setTab] = useState<CourseTab>('overview');
+  const [level, setLevel] = useState<ContentLevel>({ kind: 'root' });
   const [navDir, setNavDir] = useState<1 | -1>(1);
   const [search, setSearch] = useState('');
+  const [expandedDesc, setExpandedDesc] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
   const [activeLesson, setActiveLesson] = useState<ActiveLessonData | null>(null);
+  const [enrollingFree, setEnrollingFree] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [checkoutTarget, setCheckoutTarget] = useState<{
     productId: string;
@@ -125,6 +199,7 @@ export default function CourseDetailPage() {
     if (!profile) {
       setNotePurchaseMap({});
       setIsCourseOwned(false);
+      setAnnouncements([]);
       return;
     }
     cachedApiRequest<PurchaseEntitlementRow[]>('/purchases/entitlements', { auth: true, ttlMs: 60_000 })
@@ -140,10 +215,71 @@ export default function CourseDetailPage() {
         setNotePurchaseMap({});
         setIsCourseOwned(false);
       });
+
+    cachedApiRequest<AnnouncementRow[]>('/notifications/announcements', { auth: true, ttlMs: 180_000 })
+      .then((res) => setAnnouncements(res.data ?? []))
+      .catch(() => setAnnouncements([]));
   }, [profile, params.id, course?.products?.id]);
 
   const getNotePurchaseId = (n: RelatedNoteRow) =>
     notePurchaseMap[n.id] || (n.product_id ? notePurchaseMap[`prod:${n.product_id}`] : undefined);
+
+  const navigateLevel = (next: ContentLevel, dir: 1 | -1 = 1) => {
+    setNavDir(dir);
+    setLevel(next);
+    setSearch('');
+  };
+
+  const handleBackFromContent = () => {
+    if (level.kind === 'subject_chapter_pdfs') {
+      navigateLevel({ kind: 'subject_pdfs', subject: level.subject }, -1);
+    } else if (level.kind === 'subject_videos' || level.kind === 'subject_pdfs') {
+      navigateLevel({ kind: 'subject', subject: level.subject }, -1);
+    } else if (level.kind === 'subject' || level.kind === 'module' || level.kind === 'tests') {
+      navigateLevel({ kind: 'root' }, -1);
+    } else {
+      router.push('/courses');
+    }
+  };
+
+  const handleShare = async () => {
+    if (typeof window === 'undefined' || !course) return;
+    const shareUrl = window.location.href;
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: course.title, url: shareUrl });
+        return;
+      } catch {
+        // Fallback to clipboard
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setShareCopied(true);
+      window.setTimeout(() => setShareCopied(false), 2000);
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleFreeEnroll = async () => {
+    if (!profile) {
+      router.push('/login');
+      return;
+    }
+    if (!course) return;
+    setEnrollingFree(true);
+    setError(null);
+    try {
+      await apiRequest(`/courses/${course.id}/enroll`, { method: 'POST', auth: true });
+      setIsCourseOwned(true);
+      setTab('content');
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to enroll');
+    } finally {
+      setEnrollingFree(false);
+    }
+  };
 
   const openLesson = async (lessonId: string) => {
     if (!profile) {
@@ -159,7 +295,7 @@ export default function CourseDetailPage() {
     }
   };
 
-  const openFreeNote = async (noteId: string) => {
+  const openProtectedNote = async (noteId: string) => {
     if (!profile) {
       router.push('/login');
       return;
@@ -167,7 +303,6 @@ export default function CourseDetailPage() {
     setError(null);
     try {
       const targetNote = (course?.related_notes ?? []).find((n) => n.id === noteId);
-      // Auto-bind study device for paid course-unlocked PDFs so enforceSingleDevice succeeds immediately
       if (!targetNote?.is_free && !activeDevice && profile.role === 'STUDENT') {
         await registerDevice('Primary Study Device');
       }
@@ -203,638 +338,976 @@ export default function CourseDetailPage() {
 
   const modules = course?.course_modules ?? [];
   const relatedNotes = course?.related_notes ?? [];
+  const relatedTests = course?.related_tests ?? [];
 
   const totalVideos = useMemo(
     () => modules.reduce((sum, m) => sum + (m.lessons?.length ?? 0), 0),
     [modules]
   );
+  const totalStudyMaterials = totalVideos + relatedNotes.length + relatedTests.length;
 
-  // Group course-related PDFs by Subject -> Chapter (normalized base subject names)
-  const noteSubjects = useMemo(() => {
-    const map = new Map<string, { files: number; chapters: Set<string> }>();
-    for (const n of relatedNotes) {
-      const subj = getBaseSubjectName(n);
-      const entry = map.get(subj) || { files: 0, chapters: new Set<string>() };
-      entry.files += 1;
-      if (n.chapters?.name?.trim()) {
-        entry.chapters.add(getChapterFolderName(n));
+  // Build unified Subject Folders combining Modules (Videos) + Related Notes (PDFs) just like Screenshot 3 & 4
+  const subjectBuckets = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        subject: string;
+        modules: ModuleRow[];
+        videoCount: number;
+        notes: RelatedNoteRow[];
       }
-      map.set(subj, entry);
+    >();
+
+    const ensure = (subject: string) => {
+      let bucket = map.get(subject);
+      if (!bucket) {
+        bucket = { subject, modules: [], videoCount: 0, notes: [] };
+        map.set(subject, bucket);
+      }
+      return bucket;
+    };
+
+    for (const mod of modules) {
+      const subjName = mod.subjects?.name ? normalizeSubjectLabel(mod.subjects.name) : null;
+      if (subjName) {
+        const b = ensure(subjName);
+        b.modules.push(mod);
+        b.videoCount += mod.lessons?.length ?? 0;
+      }
     }
-    return Array.from(map.entries())
-      .map(([name, meta]) => ({ name, files: meta.files, chapterCount: meta.chapters.size }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [relatedNotes]);
 
-  const activeNoteChapters = useMemo(() => {
-    if (folder.kind !== 'notes_subject') return [];
-    const map = new Map<string, number>();
-    for (const n of relatedNotes) {
-      if (getBaseSubjectName(n) !== folder.subject) continue;
-      if (!n.chapters?.name?.trim()) continue;
-      const ch = getChapterFolderName(n);
-      map.set(ch, (map.get(ch) || 0) + 1);
+    for (const note of relatedNotes) {
+      const subjName = getBaseSubjectName(note);
+      const b = ensure(subjName);
+      b.notes.push(note);
     }
-    return Array.from(map.entries())
-      .map(([name, files]) => ({ name, files }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [relatedNotes, folder]);
 
-  // Direct PDFs inside a subject that don't belong to a chapter (shown alongside chapter folders, just like the video)
-  const directSubjectPdfs = useMemo(() => {
-    if (folder.kind !== 'notes_subject') return [];
-    return relatedNotes.filter(
-      (n) => getBaseSubjectName(n) === folder.subject && !n.chapters?.name?.trim()
-    );
-  }, [relatedNotes, folder]);
+    return Array.from(map.values()).sort((a, b) => a.subject.localeCompare(b.subject));
+  }, [modules, relatedNotes]);
 
-  const activeChapterPdfs = useMemo(() => {
-    if (folder.kind !== 'notes_chapter') return [];
-    return relatedNotes.filter(
-      (n) => getBaseSubjectName(n) === folder.subject && getChapterFolderName(n) === folder.chapter
-    );
-  }, [relatedNotes, folder]);
+  const ungroupedModules = useMemo(
+    () => modules.filter((m) => !m.subjects?.name),
+    [modules]
+  );
 
-  const activeModule = useMemo(() => {
-    if (folder.kind !== 'module') return null;
-    return modules.find((m) => m.id === folder.moduleId) ?? null;
-  }, [modules, folder]);
+  const activeSubjectBucket = useMemo(() => {
+    if (
+      level.kind === 'subject' ||
+      level.kind === 'subject_videos' ||
+      level.kind === 'subject_pdfs' ||
+      level.kind === 'subject_chapter_pdfs'
+    ) {
+      return subjectBuckets.find((b) => b.subject === level.subject) ?? null;
+    }
+    return null;
+  }, [level, subjectBuckets]);
 
-  const isSearching = search.trim().length > 0;
-  const searchMatches = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return { lessons: [] as Array<{ moduleTitle: string; lesson: LessonRow }>, notes: [] as RelatedNoteRow[] };
+  const activeSubjectChapters = useMemo(() => {
+    if (!activeSubjectBucket) return { chapters: [] as Array<{ name: string; count: number }>, directPdfs: [] as RelatedNoteRow[] };
+    const chapterMap = new Map<string, number>();
+    const directPdfs: RelatedNoteRow[] = [];
+    for (const n of activeSubjectBucket.notes) {
+      if (n.chapters?.name?.trim()) {
+        const ch = getChapterFolderName(n);
+        chapterMap.set(ch, (chapterMap.get(ch) ?? 0) + 1);
+      } else {
+        directPdfs.push(n);
+      }
+    }
+    return {
+      chapters: Array.from(chapterMap.entries())
+        .map(([name, count]) => ({ name, count }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+      directPdfs,
+    };
+  }, [activeSubjectBucket]);
+
+  const searchQ = search.trim().toLowerCase();
+
+  const searchResults = useMemo(() => {
+    if (!searchQ) return null;
     const matchedLessons: Array<{ moduleTitle: string; lesson: LessonRow }> = [];
     for (const m of modules) {
       for (const l of m.lessons ?? []) {
-        if (`${l.title} ${m.title}`.toLowerCase().includes(q)) {
+        if (l.title.toLowerCase().includes(searchQ) || m.title.toLowerCase().includes(searchQ)) {
           matchedLessons.push({ moduleTitle: m.title, lesson: l });
         }
       }
     }
-    const matchedNotes = relatedNotes.filter((n) =>
-      `${n.title} ${n.subjects?.name || ''} ${n.chapters?.name || ''}`.toLowerCase().includes(q)
+    const matchedNotes = relatedNotes.filter(
+      (n) =>
+        n.title.toLowerCase().includes(searchQ) ||
+        (n.subjects?.name || '').toLowerCase().includes(searchQ) ||
+        (n.chapters?.name || '').toLowerCase().includes(searchQ)
     );
-    return { lessons: matchedLessons, notes: matchedNotes };
-  }, [search, modules, relatedNotes]);
-
-  const goBackFolder = () => {
-    setNavDir(-1);
-    if (folder.kind === 'notes_chapter') {
-      setFolder({ kind: 'notes_subject', subject: folder.subject });
-    } else {
-      setFolder({ kind: 'root' });
-    }
-  };
+    const matchedTests = relatedTests.filter((t) => t.title.toLowerCase().includes(searchQ));
+    return { matchedLessons, matchedNotes, matchedTests };
+  }, [searchQ, modules, relatedNotes, relatedTests]);
 
   if (!course) {
-    return <div className="text-sm text-slate-500">{error || 'Loading course...'}</div>;
+    return (
+      <div className="mx-auto max-w-3xl space-y-3">
+        <div className="h-12 animate-pulse rounded-2xl bg-slate-200/70 dark:bg-slate-800/70" />
+        <div className="h-56 animate-pulse rounded-2xl bg-slate-200/70 dark:bg-slate-800/70" />
+        {error && <p className="text-sm text-red-600">{error}</p>}
+      </div>
+    );
   }
 
-  const totalItems = totalVideos + relatedNotes.length;
-  const folderTitle =
-    folder.kind === 'module'
-      ? activeModule?.title || 'Module'
-      : folder.kind === 'notes_subject'
-        ? `${folder.subject} · PDF Notes`
-        : folder.kind === 'notes_chapter'
-          ? folder.chapter
-          : `${totalItems} Study Material${totalItems === 1 ? '' : 's'}`;
+  const isDrilledIn = tab === 'content' && level.kind !== 'root';
+  const drilledTitle =
+    level.kind === 'subject'
+      ? `${level.subject.toUpperCase()} COURSE`
+      : level.kind === 'subject_videos'
+        ? `VIDEO LECTURES (${level.subject.toUpperCase()})`
+        : level.kind === 'subject_pdfs'
+          ? `PDF NOTES (${level.subject.toUpperCase()})`
+          : level.kind === 'subject_chapter_pdfs'
+            ? level.chapter
+            : level.kind === 'module'
+              ? modules.find((m) => m.id === level.moduleId)?.title || 'Module'
+              : level.kind === 'tests'
+                ? 'CBT MOCK TESTS'
+                : course.title;
+
+  const renderNoteAction = (n: RelatedNoteRow) => {
+    const purchaseId = getNotePurchaseId(n);
+    if (n.is_free || isCourseOwned) {
+      return (
+        <button
+          type="button"
+          onClick={() => void openProtectedNote(n.id)}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white transition active:scale-95 hover:bg-sky-500"
+        >
+          <Eye className="h-3.5 w-3.5" /> Open
+        </button>
+      );
+    }
+    if (purchaseId) {
+      return (
+        <button
+          type="button"
+          onClick={() => router.push(`/viewer/${purchaseId}`)}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition active:scale-95 hover:bg-emerald-500"
+        >
+          <Eye className="h-3.5 w-3.5" /> View PDF
+        </button>
+      );
+    }
+    return (
+      <button
+        type="button"
+        onClick={() =>
+          profile
+            ? n.products
+              ? setCheckoutTarget({
+                  productId: n.products.id,
+                  title: n.title,
+                  priceInr: n.products.price_inr,
+                })
+              : course.products
+                ? setCheckoutTarget({
+                    productId: course.products.id,
+                    title: course.title,
+                    priceInr: course.products.price_inr,
+                  })
+                : router.push('/notes')
+            : router.push('/login')
+        }
+        className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-700 hover:bg-sky-100 dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-300"
+      >
+        <Lock className="h-3.5 w-3.5" /> ₹{n.products?.price_inr ?? course.products?.price_inr ?? 0}
+      </button>
+    );
+  };
 
   return (
-    <div className="space-y-5">
-      {/* Course Header + Overview / Content Tabs (Matching client video flow) */}
-      <div className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white/95 shadow-xs dark:border-white/10 dark:bg-slate-900/90">
-        <div className="flex flex-col justify-between gap-4 p-5 sm:flex-row sm:items-start sm:p-6">
-          <div className="min-w-0">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-sky-50 px-2.5 py-0.5 text-[11px] font-semibold text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">
-              <GraduationCap className="h-3.5 w-3.5" />
-              {course.academic_programmes?.name || 'MHT-CET Course'}
-            </span>
-            <h1 className="mt-2 text-xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
-              {course.title}
-            </h1>
-            <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
-              <span className="inline-flex items-center gap-1">
-                <Video className="h-3.5 w-3.5 text-sky-500" /> {totalVideos} Videos
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <FileText className="h-3.5 w-3.5 text-rose-500" /> {relatedNotes.length} PDFs
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <BookOpen className="h-3.5 w-3.5 text-amber-500" /> {modules.length} Modules
-              </span>
-            </div>
-          </div>
-
-          {isCourseOwned ? (
-            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-50 px-3.5 py-1.5 text-xs font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
-              <CheckCircle2 className="h-3.5 w-3.5" /> Enrolled · Active
-            </span>
-          ) : !course.is_free && course.products ? (
-            <button
-              type="button"
-              onClick={() =>
-                profile
-                  ? setCheckoutTarget({
-                      productId: course.products!.id,
-                      title: course.title,
-                      priceInr: course.products!.price_inr,
-                    })
-                  : router.push('/login')
-              }
-              className="shrink-0 rounded-xl bg-sky-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-sky-500"
-            >
-              Enroll via UPI (₹{course.products.price_inr})
-            </button>
-          ) : (
-            <span className="inline-flex shrink-0 items-center rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
-              Free Access
-            </span>
-          )}
+    <div className="mx-auto max-w-4xl space-y-4 pb-24 md:pb-10">
+      {/* Native Android Top App Bar (Blue bar when drilled into Subject Folder like Screenshot 4, clean white bar otherwise like Screenshot 2 & 3) */}
+      <div
+        className={`-mx-3 -mt-3.5 flex items-center justify-between gap-2 px-3 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] shadow-2xs sm:mx-0 sm:mt-0 sm:rounded-2xl sm:px-4 sm:py-3 ${
+          isDrilledIn
+            ? 'bg-sky-500 text-white'
+            : 'border-b border-slate-200/80 bg-white text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-white sm:border'
+        }`}
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
+          <button
+            type="button"
+            onClick={isDrilledIn ? handleBackFromContent : () => router.back()}
+            aria-label="Go back"
+            className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition active:scale-95 ${
+              isDrilledIn
+                ? 'text-white hover:bg-white/15'
+                : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
+            }`}
+          >
+            <ArrowLeft className="h-5 w-5" />
+          </button>
+          <h1 className="truncate text-sm font-bold tracking-tight sm:text-base">
+            {isDrilledIn ? drilledTitle : course.title}
+          </h1>
         </div>
 
-        {/* Overview | Content tab bar */}
-        <div className="flex border-t border-slate-100 px-4 dark:border-white/10 sm:px-6">
-          {(['overview', 'content'] as const).map((t) => {
-            const active = tab === t;
+        {!isDrilledIn && (
+          <button
+            type="button"
+            onClick={() => void handleShare()}
+            aria-label="Share course"
+            className="inline-flex h-9 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            <Share2 className="h-4 w-4" />
+            {shareCopied && <span className="text-[11px] text-emerald-600">Copied</span>}
+          </button>
+        )}
+      </div>
+
+      {/* Horizontal Pill Tab Bar matching Screenshots 2 & 3 (hidden when drilled into a sub-folder like Screenshot 4) */}
+      {!isDrilledIn && (
+        <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-0.5">
+          {(
+            [
+              { id: 'overview', label: 'Overview' },
+              { id: 'content', label: `Content (${totalStudyMaterials})` },
+              { id: 'notices', label: 'Notice Board' },
+            ] as const
+          ).map((t) => {
+            const active = tab === t.id;
             return (
               <button
-                key={t}
+                key={t.id}
                 type="button"
-                onClick={() => setTab(t)}
-                className={`relative px-4 py-3 text-sm font-semibold capitalize transition-colors ${
+                onClick={() => {
+                  setTab(t.id);
+                  if (t.id === 'content') setLevel({ kind: 'root' });
+                }}
+                className={`shrink-0 rounded-full px-4 py-2 text-xs font-semibold transition sm:text-sm ${
                   active
-                    ? 'text-sky-600 dark:text-sky-400'
-                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                    ? 'bg-sky-600 text-white shadow-sm'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
                 }`}
               >
-                {t}
-                {active && (
-                  <motion.span
-                    layoutId="course-tab-underline"
-                    className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-sky-600 dark:bg-sky-400"
-                  />
-                )}
+                {t.label}
               </button>
             );
           })}
         </div>
-      </div>
+      )}
 
       {error && (
-        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
-          {error}
-        </div>
-      )}
-
-      {/* Active Lesson Player Card */}
-      {activeLesson && (
-        <div className="rounded-2xl border border-sky-200 bg-white p-5 shadow-xs dark:border-sky-500/30 dark:bg-slate-900">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-sky-600">
-                {activeLesson.lesson.video_provider}
-              </span>
-              <h2 className="truncate text-base font-semibold text-slate-900 dark:text-white">
-                {activeLesson.lesson.title}
-              </h2>
-            </div>
-            <button
-              type="button"
-              onClick={() => markComplete(activeLesson.lesson.id)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
-            >
-              <CheckCircle2 className="h-4 w-4" />
-              {activeLesson.progress?.is_completed ? 'Completed' : 'Mark Complete'}
-            </button>
-          </div>
-          <p className="mt-2 break-all text-xs text-slate-500">
-            Video Reference: {activeLesson.lesson.video_reference}
-          </p>
-        </div>
-      )}
-
-      {/* OVERVIEW TAB */}
-      {tab === 'overview' && (
-        <div className="space-y-4 rounded-3xl border border-slate-200/80 bg-white/95 p-6 dark:border-white/10 dark:bg-slate-900/80">
-          <h2 className="text-base font-semibold text-slate-900 dark:text-white">About This Course</h2>
-          <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-            {course.description ||
-              'Structured MHT-CET batch with chapter-wise video lectures, protected PDF notes, and exam-oriented practice.'}
-          </p>
-          <div className="grid grid-cols-3 gap-3 pt-2">
-            <div className="rounded-2xl border border-slate-200/70 bg-slate-50/70 p-3.5 text-center dark:border-white/10 dark:bg-white/[0.03]">
-              <p className="text-lg font-bold text-slate-900 dark:text-white">{totalVideos}</p>
-              <p className="text-[11px] text-slate-500">Video Lectures</p>
-            </div>
-            <div className="rounded-2xl border border-slate-200/70 bg-slate-50/70 p-3.5 text-center dark:border-white/10 dark:bg-white/[0.03]">
-              <p className="text-lg font-bold text-slate-900 dark:text-white">{relatedNotes.length}</p>
-              <p className="text-[11px] text-slate-500">Protected PDFs</p>
-            </div>
-            <div className="rounded-2xl border border-slate-200/70 bg-slate-50/70 p-3.5 text-center dark:border-white/10 dark:bg-white/[0.03]">
-              <p className="text-lg font-bold text-slate-900 dark:text-white">{modules.length}</p>
-              <p className="text-[11px] text-slate-500">Chapters / Modules</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setTab('content')}
-            className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-white dark:text-slate-900"
-          >
-            Open Course Content Folders <ChevronRight className="h-4 w-4" />
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)}>
+            <X className="h-4 w-4" />
           </button>
         </div>
       )}
 
-      {/* CONTENT TAB (Hierarchical Folder Drill-Down) */}
-      {tab === 'content' && (
-        <div className="space-y-4">
-          {/* Folder bar + Search */}
-          <div className="rounded-2xl border border-slate-200/80 bg-white/95 p-4 shadow-xs dark:border-white/10 dark:bg-slate-900/80">
-            <div className="flex items-center gap-2.5">
-              {folder.kind !== 'root' && !isSearching && (
-                <button
-                  type="button"
-                  onClick={goBackFolder}
-                  aria-label="Back to parent folder"
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-slate-200"
-                >
-                  <ArrowLeft className="h-4 w-4" />
-                </button>
-              )}
-              <h2 className="truncate text-sm font-bold text-slate-900 dark:text-white sm:text-base">
-                {isSearching ? 'Search Results' : folderTitle}
+      {/* =====================================================================
+          TAB 1: OVERVIEW (Exact Screenshot 2 Anatomy — Clean & Simple)
+         ===================================================================== */}
+      {tab === 'overview' && (
+        <div className="space-y-5">
+          <div className="space-y-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900 sm:p-6">
+            <div>
+              <h2 className="text-xl font-extrabold leading-snug tracking-tight text-slate-900 dark:text-white sm:text-2xl">
+                {course.title}
               </h2>
+              <p className="mt-1 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                {course.academic_programmes?.name || 'MHT-CET'} • ALL SUBJECTS
+              </p>
             </div>
 
-            <div className="relative mt-3">
-              <Search className="pointer-events-none absolute left-3.5 top-2.5 h-4 w-4 text-slate-400" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search content in this course..."
-                className="w-full rounded-xl border border-slate-200 bg-slate-50/70 py-2 pl-10 pr-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-400 focus:bg-white focus:outline-none dark:border-white/10 dark:bg-slate-950 dark:text-white"
-              />
-              {search && (
+            {/* 3 Content-Type Badges (TEST | PDFS | VIDEOS — matching Screenshot 2) */}
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setTab('content');
+                  setLevel(relatedTests.length > 0 ? { kind: 'tests' } : { kind: 'root' });
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200/80 bg-amber-50/70 px-3 py-1.5 text-xs font-bold text-amber-800 dark:border-amber-800/50 dark:bg-amber-950/40 dark:text-amber-300"
+              >
+                <Trophy className="h-3.5 w-3.5 text-amber-500" />
+                {relatedTests.length} TESTS
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTab('content');
+                  setLevel({ kind: 'root' });
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200/80 bg-rose-50/70 px-3 py-1.5 text-xs font-bold text-rose-800 dark:border-rose-800/50 dark:bg-rose-950/40 dark:text-rose-300"
+              >
+                <FileText className="h-3.5 w-3.5 text-rose-500" />
+                {relatedNotes.length} PDFS
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTab('content');
+                  setLevel({ kind: 'root' });
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200/80 bg-sky-50/70 px-3 py-1.5 text-xs font-bold text-sky-800 dark:border-sky-800/50 dark:bg-sky-950/40 dark:text-sky-300"
+              >
+                <Video className="h-3.5 w-3.5 text-sky-500" />
+                {totalVideos} VIDEOS
+              </button>
+            </div>
+
+            {/* Course Cover Thumbnail (Admin-uploaded 16:9 image OR branded ConceptCleared fallback) */}
+            {course.thumbnail_url ? (
+              <div className="relative overflow-hidden rounded-2xl border border-slate-200/80 bg-slate-950 shadow-md dark:border-slate-800">
+                <div className="aspect-video w-full overflow-hidden">
+                  <MediaThumbnail
+                    src={course.thumbnail_url}
+                    alt={course.title}
+                    className="h-full w-full object-cover"
+                    fallback={
+                      <div className="flex h-full w-full flex-col justify-between bg-gradient-to-br from-slate-950 via-sky-950 to-blue-900 p-5 text-white sm:p-7">
+                        <span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-amber-400/20 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-amber-300">
+                          <GraduationCap className="h-3.5 w-3.5" />
+                          ConceptCleared Batch
+                        </span>
+                        <h3 className="text-lg font-extrabold tracking-tight sm:text-2xl">{course.title}</h3>
+                      </div>
+                    }
+                  />
+                </div>
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 bg-gradient-to-t from-slate-950/90 via-slate-950/40 to-transparent px-4 pb-3 pt-10 text-white">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/20 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-300 backdrop-blur-sm">
+                    <GraduationCap className="h-3 w-3" />
+                    ConceptCleared
+                  </span>
+                  <span className="rounded-full bg-white/20 px-3 py-0.5 text-xs font-bold backdrop-blur-sm">
+                    {course.is_free ? 'FREE ACCESS' : `₹${course.products?.price_inr ?? 0}`}
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-slate-950 via-sky-950 to-blue-900 p-5 text-white shadow-md sm:p-7">
+                <div className="pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full bg-sky-400/20 blur-3xl" />
+                <div className="relative flex flex-wrap items-center justify-between gap-3">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/20 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-amber-300">
+                    <GraduationCap className="h-3.5 w-3.5" />
+                    ConceptCleared Batch
+                  </span>
+                  <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-bold">
+                    {course.is_free ? 'FREE ACCESS' : `₹${course.products?.price_inr ?? 0}`}
+                  </span>
+                </div>
+                <h3 className="relative mt-4 text-lg font-extrabold tracking-tight sm:text-2xl">
+                  {course.title}
+                </h3>
+                {course.subtitle && (
+                  <p className="relative mt-1 text-xs text-sky-100/90 sm:text-sm">{course.subtitle}</p>
+                )}
+                <div className="relative mt-4 flex flex-wrap gap-2">
+                  {(subjectBuckets.length > 0
+                    ? subjectBuckets.map((b) => b.subject)
+                    : ['Physics', 'Chemistry', 'Mathematics']
+                  ).map((s) => (
+                    <span
+                      key={s}
+                      className="rounded-lg bg-white/15 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-white backdrop-blur-sm"
+                    >
+                      {s}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* About This Course */}
+            <div className="space-y-1.5 pt-2">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">About This Course</h3>
+              <p
+                className={`text-sm leading-relaxed text-slate-600 dark:text-slate-300 ${
+                  expandedDesc ? '' : 'line-clamp-3'
+                }`}
+              >
+                {course.description ||
+                  course.subtitle ||
+                  'Complete HSC-aligned MHT-CET preparation featuring structured subject folders, recorded video lectures, watermarked chapter PDFs, and timed CBT mock tests with instant activation.'}
+              </p>
+              {(course.description?.length ?? 0) > 120 && (
                 <button
                   type="button"
-                  onClick={() => setSearch('')}
-                  className="absolute right-2.5 top-2 rounded-lg p-1 text-slate-400 hover:text-slate-700"
+                  onClick={() => setExpandedDesc((e) => !e)}
+                  className="text-xs font-semibold text-sky-600 hover:underline dark:text-sky-400"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  {expandedDesc ? 'Show Less' : 'Read More'}
+                </button>
+              )}
+            </div>
+
+            {/* Desktop Inline Action CTA */}
+            <div className="hidden flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4 dark:border-slate-800 md:flex">
+              <div className="flex items-center gap-2 text-xs text-slate-500">
+                <ShieldCheck className="h-4 w-4 text-emerald-500" />
+                <span>Instant UPI activation • Zero approval wait</span>
+              </div>
+              {isCourseOwned ? (
+                <button
+                  type="button"
+                  onClick={() => setTab('content')}
+                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-500"
+                >
+                  <PlayCircle className="h-4 w-4" />
+                  Start Learning (Open Content)
+                </button>
+              ) : course.is_free ? (
+                <button
+                  type="button"
+                  disabled={enrollingFree}
+                  onClick={() => void handleFreeEnroll()}
+                  className="inline-flex items-center gap-2 rounded-xl bg-sky-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-sky-500 disabled:opacity-60"
+                >
+                  {enrollingFree ? 'Enrolling...' : 'Enroll Free & Open Content'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() =>
+                    profile
+                      ? course.products
+                        ? setCheckoutTarget({
+                            productId: course.products.id,
+                            title: course.title,
+                            priceInr: course.products.price_inr,
+                          })
+                        : setError('Pricing not configured yet for this course.')
+                      : router.push('/login')
+                  }
+                  className="inline-flex items-center gap-2 rounded-xl bg-sky-600 px-6 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-sky-500"
+                >
+                  Buy Course • ₹{course.products?.price_inr ?? 0} (Instant Unlock)
                 </button>
               )}
             </div>
           </div>
 
-          {isSearching ? (
-            <div className="space-y-2.5">
-              {searchMatches.lessons.length === 0 && searchMatches.notes.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500 dark:border-white/10">
-                  No matching videos or PDFs found.
+          {/* Mobile Sticky Action Bar (Just above 3-tab bottom bar) */}
+          <div className="fixed inset-x-0 bottom-[62px] z-30 border-t border-slate-200/90 bg-white/95 px-4 py-2.5 shadow-lg backdrop-blur-xl dark:border-slate-800 dark:bg-slate-950/95 md:hidden">
+            <div className="mx-auto flex max-w-md items-center justify-between gap-3">
+              <div>
+                <div className="text-[10px] font-semibold uppercase text-slate-400">
+                  {isCourseOwned ? 'Active Batch' : 'Instant Unlock'}
                 </div>
+                <div className="text-base font-extrabold tabular-nums text-slate-900 dark:text-white">
+                  {isCourseOwned ? 'Enrolled ✓' : course.is_free ? 'Free' : `₹${course.products?.price_inr ?? 0}`}
+                </div>
+              </div>
+              {isCourseOwned ? (
+                <button
+                  type="button"
+                  onClick={() => setTab('content')}
+                  className="flex-1 rounded-xl bg-emerald-600 py-2.5 text-center text-sm font-bold text-white shadow-sm active:scale-[0.98]"
+                >
+                  Open Content →
+                </button>
+              ) : course.is_free ? (
+                <button
+                  type="button"
+                  disabled={enrollingFree}
+                  onClick={() => void handleFreeEnroll()}
+                  className="flex-1 rounded-xl bg-sky-600 py-2.5 text-center text-sm font-bold text-white shadow-sm active:scale-[0.98] disabled:opacity-60"
+                >
+                  {enrollingFree ? 'Unlocking...' : 'Start Free Course'}
+                </button>
               ) : (
-                <>
-                  {searchMatches.lessons.map(({ moduleTitle, lesson }) => (
-                    <button
-                      key={lesson.id}
-                      type="button"
-                      onClick={() => openLesson(lesson.id)}
-                      className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-4 py-3.5 text-left hover:border-sky-300 dark:border-white/10 dark:bg-slate-900/80"
-                    >
-                      <div className="flex min-w-0 items-center gap-3">
-                        <PlayCircle className="h-5 w-5 shrink-0 text-sky-500" />
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">{lesson.title}</p>
-                          <p className="truncate text-xs text-slate-500">{moduleTitle}</p>
-                        </div>
-                      </div>
-                      <span className="shrink-0 text-xs text-slate-500">
-                        {lesson.is_free_preview ? 'Free' : `${Math.round(lesson.duration_seconds / 60)} min`}
-                      </span>
-                    </button>
-                  ))}
-                  {searchMatches.notes.map((n) => (
-                    <div
-                      key={n.id}
-                      className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-4 py-3.5 dark:border-white/10 dark:bg-slate-900/80"
-                    >
-                      <div className="flex min-w-0 items-center gap-3">
-                        <div className="flex h-10 w-10 shrink-0 flex-col items-center justify-center rounded-xl bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400">
-                          <FileText className="h-4 w-4" />
-                          <span className="text-[8px] font-extrabold">PDF</span>
-                        </div>
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">{n.title}</p>
-                          <p className="truncate text-xs text-slate-500">
-                            {n.subjects?.name || 'MHT-CET'} · {n.chapters?.name || 'Notes'} · {n.page_count}p
-                          </p>
-                        </div>
-                      </div>
-                      {n.is_free || isCourseOwned ? (
-                        <button
-                          type="button"
-                          onClick={() => openFreeNote(n.id)}
-                          className="shrink-0 rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white"
-                        >
-                          Open PDF
-                        </button>
-                      ) : getNotePurchaseId(n) ? (
-                        <button
-                          type="button"
-                          onClick={() => router.push(`/viewer/${getNotePurchaseId(n)}`)}
-                          className="shrink-0 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white"
-                        >
-                          View PDF
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            profile
-                              ? n.products
-                                ? setCheckoutTarget({
-                                    productId: n.products.id,
-                                    title: n.title,
-                                    priceInr: n.products.price_inr,
-                                  })
-                                : router.push('/notes')
-                              : router.push('/login')
-                          }
-                          className="shrink-0 rounded-xl border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-700"
-                        >
-                          ₹{n.products?.price_inr ?? 0}
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </>
+                <button
+                  type="button"
+                  onClick={() =>
+                    profile
+                      ? course.products
+                        ? setCheckoutTarget({
+                            productId: course.products.id,
+                            title: course.title,
+                            priceInr: course.products.price_inr,
+                          })
+                        : setError('Pricing not configured yet for this course.')
+                      : router.push('/login')
+                  }
+                  className="flex-1 rounded-xl bg-sky-600 py-2.5 text-center text-sm font-bold text-white shadow-sm active:scale-[0.98]"
+                >
+                  Buy Now • Instant Access
+                </button>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          TAB 2: CONTENT (Exact Screenshots 3 & 4 Subject Folder Drill-Down!)
+         ===================================================================== */}
+      {tab === 'content' && (
+        <div className="space-y-4">
+          {/* Active Video Player Panel */}
+          {activeLesson && (
+            <div className="space-y-3 rounded-2xl border border-sky-200 bg-white p-4 shadow-sm dark:border-sky-800/60 dark:bg-slate-900">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-sky-600 dark:text-sky-400">
+                    Now Playing
+                  </span>
+                  <h3 className="truncate text-sm font-bold text-slate-900 dark:text-white">
+                    {activeLesson.lesson.title}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveLesson(null)}
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="overflow-hidden rounded-xl bg-slate-950">
+                {activeLesson.lesson.video_provider === 'YOUTUBE_UNLISTED' ? (
+                  <iframe
+                    title={activeLesson.lesson.title}
+                    src={
+                      activeLesson.lesson.video_reference.startsWith('http')
+                        ? activeLesson.lesson.video_reference.replace('watch?v=', 'embed/')
+                        : `https://www.youtube.com/embed/${activeLesson.lesson.video_reference}`
+                    }
+                    className="aspect-video w-full"
+                    allowFullScreen
+                  />
+                ) : (
+                  <video controls src={activeLesson.lesson.video_reference} className="aspect-video w-full" />
+                )}
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-slate-500">
+                  {activeLesson.progress?.is_completed ? 'Completed ✓' : 'Mark lesson complete to track progress'}
+                </span>
+                {!activeLesson.progress?.is_completed && (
+                  <button
+                    type="button"
+                    onClick={() => void markComplete(activeLesson.lesson.id)}
+                    className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Mark Complete
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Clean Search Bar matching Screenshot 3 & 4 */}
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search content"
+              className="w-full rounded-2xl border border-slate-200/90 bg-white py-2.5 pl-10 pr-9 text-sm outline-none focus:border-sky-400 dark:border-slate-800 dark:bg-slate-900"
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+
+          {searchResults ? (
+            <div className="space-y-2.5">
+              <p className="text-xs font-semibold text-slate-500">
+                Found {searchResults.matchedLessons.length + searchResults.matchedNotes.length + searchResults.matchedTests.length}{' '}
+                item(s)
+              </p>
+              {searchResults.matchedLessons.map(({ moduleTitle, lesson }) => (
+                <button
+                  key={lesson.id}
+                  type="button"
+                  onClick={() => void openLesson(lesson.id)}
+                  className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-4 py-3 text-left dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <PlayCircle className="h-5 w-5 shrink-0 text-sky-500" />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">{lesson.title}</p>
+                      <p className="truncate text-xs text-slate-500">{moduleTitle}</p>
+                    </div>
+                  </div>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+                </button>
+              ))}
+              {searchResults.matchedNotes.map((n) => (
+                <div
+                  key={n.id}
+                  className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300">
+                      <FileText className="h-5 w-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">{n.title}</p>
+                      <p className="truncate text-xs text-slate-500">{n.page_count} pages • Protected PDF</p>
+                    </div>
+                  </div>
+                  {renderNoteAction(n)}
+                </div>
+              ))}
+              {searchResults.matchedTests.map((t) => (
+                <Link
+                  key={t.id}
+                  href="/tests"
+                  className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Trophy className="h-5 w-5 shrink-0 text-amber-500" />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">{t.title}</p>
+                      <p className="text-xs text-slate-500">
+                        {t.duration_minutes} min • {t.total_marks} marks
+                      </p>
+                    </div>
+                  </div>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+                </Link>
+              ))}
             </div>
           ) : (
             <AnimatePresence mode="wait" initial={false}>
               <motion.div
-                key={JSON.stringify(folder)}
-                initial={reduce ? false : { opacity: 0, x: navDir * 16 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={reduce ? undefined : { opacity: 0, x: navDir * -16 }}
-                transition={{ duration: 0.2, ease: EASE }}
-                className="space-y-2.5"
+                key={JSON.stringify(level)}
+                initial={reduce ? undefined : { opacity: 0, x: navDir * 20 }}
+                animate={reduce ? undefined : { opacity: 1, x: 0 }}
+                exit={reduce ? undefined : { opacity: 0, x: navDir * -20 }}
+                transition={{ duration: 0.18, ease: EASE }}
+                className="space-y-3"
               >
-                {/* ROOT: Video Module Folders + Subject PDF Note Folders */}
-                {folder.kind === 'root' && (
+                {/* ROOT LEVEL (Screenshot 3: "N Study Materials" + Orange Subject Folders) */}
+                {level.kind === 'root' && (
                   <>
-                    {modules.map((mod) => (
-                      <button
-                        key={mod.id}
-                        type="button"
-                        onClick={() => {
-                          setNavDir(1);
-                          setFolder({ kind: 'module', moduleId: mod.id });
-                        }}
-                        className="group flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white/95 px-4 py-3.5 text-left transition hover:border-sky-300 dark:border-white/10 dark:bg-slate-900/80"
-                      >
-                        <div className="flex min-w-0 items-center gap-3.5">
-                          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-500 ring-1 ring-amber-200/70 dark:bg-amber-500/15 dark:ring-amber-500/25">
-                            <Folder className="h-6 w-6 fill-amber-400/80 text-amber-500 dark:fill-amber-400/70 dark:text-amber-300" />
-                          </div>
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-semibold text-slate-900 group-hover:text-sky-700 dark:text-white dark:group-hover:text-sky-300">
-                              {mod.title}
-                            </p>
-                            <p className="mt-0.5 text-xs text-slate-500">
-                              {mod.lessons?.length ?? 0} video{(mod.lessons?.length ?? 0) === 1 ? '' : 's'}
-                            </p>
-                          </div>
-                        </div>
-                        <ChevronRight className="h-4 w-4 shrink-0 text-slate-400 group-hover:text-sky-500" />
-                      </button>
-                    ))}
+                    <div className="flex items-center justify-between px-0.5">
+                      <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
+                        {totalStudyMaterials} Study Material{totalStudyMaterials === 1 ? '' : 's'}
+                      </h2>
+                      {!isCourseOwned && !course.is_free && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            profile
+                              ? course.products &&
+                                setCheckoutTarget({
+                                  productId: course.products.id,
+                                  title: course.title,
+                                  priceInr: course.products.price_inr,
+                                })
+                              : router.push('/login')
+                          }
+                          className="rounded-full bg-sky-100 px-3 py-1 text-[11px] font-bold text-sky-700 dark:bg-sky-950/60 dark:text-sky-300"
+                        >
+                          Unlock All • ₹{course.products?.price_inr ?? 0}
+                        </button>
+                      )}
+                    </div>
 
-                    {noteSubjects.map((subj) => (
-                      <button
-                        key={subj.name}
-                        type="button"
-                        onClick={() => {
-                          setNavDir(1);
-                          setFolder({ kind: 'notes_subject', subject: subj.name });
-                        }}
-                        className="group flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white/95 px-4 py-3.5 text-left transition hover:border-sky-300 dark:border-white/10 dark:bg-slate-900/80"
-                      >
-                        <div className="flex min-w-0 items-center gap-3.5">
-                          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-500 ring-1 ring-amber-200/70 dark:bg-amber-500/15 dark:ring-amber-500/25">
-                            <Folder className="h-6 w-6 fill-amber-400/80 text-amber-500 dark:fill-amber-400/70 dark:text-amber-300" />
-                          </div>
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-semibold text-slate-900 group-hover:text-sky-700 dark:text-white dark:group-hover:text-sky-300">
-                              PDF Notes · {subj.name}
-                            </p>
-                            <p className="mt-0.5 text-xs text-slate-500">
-                              {subj.files} file{subj.files === 1 ? '' : 's'}
-                              {subj.chapterCount > 0
-                                ? ` · ${subj.chapterCount} chapter${subj.chapterCount === 1 ? '' : 's'}`
-                                : ''}
-                            </p>
-                          </div>
-                        </div>
-                        <ChevronRight className="h-4 w-4 shrink-0 text-slate-400 group-hover:text-sky-500" />
-                      </button>
-                    ))}
+                    {totalStudyMaterials === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900">
+                        <BookOpen className="mx-auto h-8 w-8 text-slate-300" />
+                        <p className="mt-2 font-semibold text-slate-700 dark:text-slate-200">
+                          Course content is being uploaded
+                        </p>
+                        <p className="mt-1 text-xs text-slate-500">
+                          Lectures, chapter PDFs, and tests added by Admin appear here automatically.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {/* Subject Folders (Physics, Chemistry, Maths, Biology...) */}
+                        {subjectBuckets.map((bucket) => {
+                          const parts: string[] = [];
+                          if (bucket.videoCount > 0) parts.push(`${bucket.videoCount} video(s)`);
+                          if (bucket.notes.length > 0) parts.push(`${bucket.notes.length} file(s)`);
+                          return (
+                            <FolderListRow
+                              key={bucket.subject}
+                              title={`${bucket.subject.toUpperCase()} CET COURSE`}
+                              subtitle={parts.join(', ') || 'Open folder'}
+                              onClick={() => navigateLevel({ kind: 'subject', subject: bucket.subject }, 1)}
+                            />
+                          );
+                        })}
 
-                    {modules.length === 0 && noteSubjects.length === 0 && (
-                      <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500 dark:border-white/10">
-                        Study materials are being added to this batch.
+                        {/* General Course Video Modules (not tagged to a specific subject) */}
+                        {ungroupedModules.map((mod) => (
+                          <FolderListRow
+                            key={mod.id}
+                            title={mod.title.toUpperCase()}
+                            subtitle={`${mod.lessons?.length ?? 0} video(s)`}
+                            onClick={() => navigateLevel({ kind: 'module', moduleId: mod.id }, 1)}
+                          />
+                        ))}
+
+                        {/* Programme CBT Tests Folder */}
+                        {relatedTests.length > 0 && (
+                          <FolderListRow
+                            title="MHT-CET CBT TEST SERIES"
+                            subtitle={`${relatedTests.length} test(s)`}
+                            onClick={() => navigateLevel({ kind: 'tests' }, 1)}
+                          />
+                        )}
                       </div>
                     )}
                   </>
                 )}
 
-                {/* MODULE LESSONS */}
-                {folder.kind === 'module' && activeModule && (
-                  <>
-                    {(activeModule.lessons ?? []).map((lesson) => (
-                      <button
-                        key={lesson.id}
-                        type="button"
-                        onClick={() => openLesson(lesson.id)}
-                        className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white/95 px-4 py-3.5 text-left transition hover:border-sky-300 dark:border-white/10 dark:bg-slate-900/80"
-                      >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-300">
-                            <PlayCircle className="h-5 w-5" />
-                          </div>
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
-                              {lesson.title}
-                            </p>
-                            <p className="mt-0.5 text-xs text-slate-500">
-                              {lesson.is_free_preview
-                                ? 'Free Preview Lecture'
-                                : `${Math.max(1, Math.round(lesson.duration_seconds / 60))} min video`}
-                            </p>
-                          </div>
-                        </div>
-                        <span className="shrink-0 rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:bg-white/10 dark:text-slate-300">
-                          Play
-                        </span>
-                      </button>
-                    ))}
-                  </>
+                {/* SUBJECT DRILL-DOWN (Screenshot 4: VIDEO LECTURES + PDF NOTES sub-folders) */}
+                {level.kind === 'subject' && activeSubjectBucket && (
+                  <div className="space-y-2.5">
+                    {activeSubjectBucket.videoCount > 0 && (
+                      <FolderListRow
+                        title={`VIDEO LECTURES (${activeSubjectBucket.subject.toUpperCase()})`}
+                        subtitle={`${activeSubjectBucket.videoCount} video(s)`}
+                        onClick={() =>
+                          navigateLevel({ kind: 'subject_videos', subject: activeSubjectBucket.subject }, 1)
+                        }
+                      />
+                    )}
+                    {activeSubjectBucket.notes.length > 0 && (
+                      <FolderListRow
+                        title={`PDF NOTES & CHAPTER SHEETS (${activeSubjectBucket.subject.toUpperCase()})`}
+                        subtitle={`${activeSubjectBucket.notes.length} file(s)`}
+                        onClick={() =>
+                          navigateLevel({ kind: 'subject_pdfs', subject: activeSubjectBucket.subject }, 1)
+                        }
+                      />
+                    )}
+                  </div>
                 )}
 
-                {/* SUBJECT -> CHAPTER FOLDERS + DIRECT SUBJECT PDFs (matching video layout) */}
-                {folder.kind === 'notes_subject' && (
-                  <>
-                    {activeNoteChapters.map((ch) => (
-                      <button
-                        key={ch.name}
-                        type="button"
-                        onClick={() => {
-                          setNavDir(1);
-                          setFolder({ kind: 'notes_chapter', subject: folder.subject, chapter: ch.name });
-                        }}
-                        className="group flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white/95 px-4 py-3.5 text-left transition hover:border-sky-300 dark:border-white/10 dark:bg-slate-900/80"
-                      >
-                        <div className="flex min-w-0 items-center gap-3.5">
-                          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-500 ring-1 ring-amber-200/70 dark:bg-amber-500/15 dark:ring-amber-500/25">
-                            <Folder className="h-6 w-6 fill-amber-400/80 text-amber-500 dark:fill-amber-400/70 dark:text-amber-300" />
-                          </div>
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-semibold text-slate-900 group-hover:text-sky-700 dark:text-white dark:group-hover:text-sky-300">
-                              {ch.name}
-                            </p>
-                            <p className="mt-0.5 text-xs text-slate-500">
-                              {ch.files} PDF file{ch.files === 1 ? '' : 's'}
-                            </p>
-                          </div>
-                        </div>
-                        <ChevronRight className="h-4 w-4 shrink-0 text-slate-400 group-hover:text-sky-500" />
-                      </button>
+                {/* SUBJECT VIDEO LECTURES LIST */}
+                {level.kind === 'subject_videos' && activeSubjectBucket && (
+                  <div className="space-y-3">
+                    {activeSubjectBucket.modules.map((mod) => (
+                      <div key={mod.id} className="space-y-2">
+                        <h3 className="px-1 text-xs font-bold uppercase tracking-wider text-slate-400">
+                          {mod.title}
+                        </h3>
+                        {(mod.lessons ?? []).map((lesson) => {
+                          const canWatch = lesson.is_free_preview || course.is_free || isCourseOwned;
+                          return (
+                            <button
+                              key={lesson.id}
+                              type="button"
+                              onClick={() =>
+                                canWatch
+                                  ? void openLesson(lesson.id)
+                                  : profile
+                                    ? course.products &&
+                                      setCheckoutTarget({
+                                        productId: course.products.id,
+                                        title: course.title,
+                                        priceInr: course.products.price_inr,
+                                      })
+                                    : router.push('/login')
+                              }
+                              className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-4 py-3.5 text-left transition hover:border-sky-300 dark:border-slate-800 dark:bg-slate-900"
+                            >
+                              <div className="flex min-w-0 items-center gap-3">
+                                {canWatch ? (
+                                  <PlayCircle className="h-5 w-5 shrink-0 text-sky-500" />
+                                ) : (
+                                  <Lock className="h-4 w-4 shrink-0 text-slate-400" />
+                                )}
+                                <div className="min-w-0">
+                                  <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                                    {lesson.title}
+                                  </p>
+                                  <p className="text-xs text-slate-500">
+                                    {Math.max(1, Math.round((lesson.duration_seconds || 0) / 60))} min
+                                    {lesson.is_free_preview ? ' • Free Preview' : ''}
+                                  </p>
+                                </div>
+                              </div>
+                              <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+                            </button>
+                          );
+                        })}
+                      </div>
                     ))}
-                    {directSubjectPdfs.map((n) => (
+                  </div>
+                )}
+
+                {/* SUBJECT PDF NOTES (Chapter Folders + Direct PDFs) */}
+                {level.kind === 'subject_pdfs' && activeSubjectBucket && (
+                  <div className="space-y-2.5">
+                    {activeSubjectChapters.chapters.map((ch) => (
+                      <FolderListRow
+                        key={ch.name}
+                        title={ch.name}
+                        subtitle={`${ch.count} file(s)`}
+                        onClick={() =>
+                          navigateLevel(
+                            { kind: 'subject_chapter_pdfs', subject: activeSubjectBucket.subject, chapter: ch.name },
+                            1
+                          )
+                        }
+                      />
+                    ))}
+                    {activeSubjectChapters.directPdfs.map((n) => (
                       <div
                         key={n.id}
-                        className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white/95 px-4 py-3.5 dark:border-white/10 dark:bg-slate-900/80"
+                        className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-4 py-3.5 dark:border-slate-800 dark:bg-slate-900"
                       >
-                        <div className="flex min-w-0 items-center gap-3.5">
-                          <div className="flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-xl bg-rose-50 text-rose-600 ring-1 ring-rose-200/80 dark:bg-rose-500/15 dark:text-rose-400 dark:ring-rose-500/25">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300">
                             <FileText className="h-5 w-5" />
-                            <span className="mt-0.5 text-[8px] font-extrabold leading-none">PDF</span>
                           </div>
                           <div className="min-w-0">
                             <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">{n.title}</p>
-                            <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
-                              <span>{n.page_count} pages</span>
-                              <span>•</span>
-                              <ShieldCheck className="h-3 w-3 text-emerald-500" />
-                              <span>{n.access_mode === 'VIEW_ONLY' ? 'View-only' : 'Protected PDF'}</span>
+                            <p className="mt-0.5 text-xs text-slate-500">{n.page_count} pages • Protected PDF</p>
+                          </div>
+                        </div>
+                        {renderNoteAction(n)}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* CHAPTER PDF LIST */}
+                {level.kind === 'subject_chapter_pdfs' && activeSubjectBucket && (
+                  <div className="space-y-2.5">
+                    {activeSubjectBucket.notes
+                      .filter((n) => getChapterFolderName(n) === level.chapter)
+                      .map((n) => (
+                        <div
+                          key={n.id}
+                          className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-4 py-3.5 dark:border-slate-800 dark:bg-slate-900"
+                        >
+                          <div className="flex min-w-0 items-center gap-3">
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300">
+                              <FileText className="h-5 w-5" />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">{n.title}</p>
+                              <p className="mt-0.5 text-xs text-slate-500">{n.page_count} pages • Protected PDF</p>
+                            </div>
+                          </div>
+                          {renderNoteAction(n)}
+                        </div>
+                      ))}
+                  </div>
+                )}
+
+                {/* GENERAL MODULE LECTURES LIST */}
+                {level.kind === 'module' && (
+                  <div className="space-y-2.5">
+                    {(modules.find((m) => m.id === level.moduleId)?.lessons ?? []).map((lesson) => {
+                      const canWatch = lesson.is_free_preview || course.is_free || isCourseOwned;
+                      return (
+                        <button
+                          key={lesson.id}
+                          type="button"
+                          onClick={() =>
+                            canWatch
+                              ? void openLesson(lesson.id)
+                              : profile
+                                ? course.products &&
+                                  setCheckoutTarget({
+                                    productId: course.products.id,
+                                    title: course.title,
+                                    priceInr: course.products.price_inr,
+                                  })
+                                : router.push('/login')
+                          }
+                          className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-4 py-3.5 text-left transition hover:border-sky-300 dark:border-slate-800 dark:bg-slate-900"
+                        >
+                          <div className="flex min-w-0 items-center gap-3">
+                            {canWatch ? (
+                              <PlayCircle className="h-5 w-5 shrink-0 text-sky-500" />
+                            ) : (
+                              <Lock className="h-4 w-4 shrink-0 text-slate-400" />
+                            )}
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                                {lesson.title}
+                              </p>
+                              <p className="text-xs text-slate-500">
+                                {Math.max(1, Math.round((lesson.duration_seconds || 0) / 60))} min
+                                {lesson.is_free_preview ? ' • Free Preview' : ''}
+                              </p>
+                            </div>
+                          </div>
+                          <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* CBT TESTS LIST */}
+                {level.kind === 'tests' && (
+                  <div className="space-y-2.5">
+                    {relatedTests.map((t) => (
+                      <Link
+                        key={t.id}
+                        href="/tests"
+                        className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-4 py-3.5 transition hover:border-sky-300 dark:border-slate-800 dark:bg-slate-900"
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-300">
+                            <Trophy className="h-5 w-5" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">{t.title}</p>
+                            <p className="text-xs text-slate-500">
+                              {t.duration_minutes} min • {t.total_marks} marks • {t.is_free ? 'Free' : 'CBT Series'}
                             </p>
                           </div>
                         </div>
-                        {n.is_free || isCourseOwned ? (
-                          <button
-                            type="button"
-                            onClick={() => openFreeNote(n.id)}
-                            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-500"
-                          >
-                            <Eye className="h-3.5 w-3.5" /> Open
-                          </button>
-                        ) : getNotePurchaseId(n) ? (
-                          <button
-                            type="button"
-                            onClick={() => router.push(`/viewer/${getNotePurchaseId(n)}`)}
-                            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
-                          >
-                            <Eye className="h-3.5 w-3.5" /> View PDF
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              profile
-                                ? n.products
-                                  ? setCheckoutTarget({
-                                      productId: n.products.id,
-                                      title: n.title,
-                                      priceInr: n.products.price_inr,
-                                    })
-                                  : router.push('/notes')
-                                : router.push('/login')
-                            }
-                            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-700 hover:bg-sky-100 dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-300"
-                          >
-                            <Lock className="h-3.5 w-3.5" /> ₹{n.products?.price_inr ?? 0}
-                          </button>
-                        )}
-                      </div>
+                        <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+                      </Link>
                     ))}
-                  </>
+                  </div>
                 )}
-
-                {/* CHAPTER -> PDF FILES */}
-                {folder.kind === 'notes_chapter' &&
-                  activeChapterPdfs.map((n) => (
-                    <div
-                      key={n.id}
-                      className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white/95 px-4 py-3.5 dark:border-white/10 dark:bg-slate-900/80"
-                    >
-                      <div className="flex min-w-0 items-center gap-3.5">
-                        <div className="flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-xl bg-rose-50 text-rose-600 ring-1 ring-rose-200/80 dark:bg-rose-500/15 dark:text-rose-400 dark:ring-rose-500/25">
-                          <FileText className="h-5 w-5" />
-                          <span className="mt-0.5 text-[8px] font-extrabold leading-none">PDF</span>
-                        </div>
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">{n.title}</p>
-                          <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
-                            <span>{n.page_count} pages</span>
-                            <span>•</span>
-                            <ShieldCheck className="h-3 w-3 text-emerald-500" />
-                            <span>{n.access_mode === 'VIEW_ONLY' ? 'View-only' : 'Protected PDF'}</span>
-                          </p>
-                        </div>
-                      </div>
-
-                      {n.is_free || isCourseOwned ? (
-                        <button
-                          type="button"
-                          onClick={() => openFreeNote(n.id)}
-                          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-500"
-                        >
-                          <Eye className="h-3.5 w-3.5" /> Open
-                        </button>
-                      ) : getNotePurchaseId(n) ? (
-                        <button
-                          type="button"
-                          onClick={() => router.push(`/viewer/${getNotePurchaseId(n)}`)}
-                          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
-                        >
-                          <Eye className="h-3.5 w-3.5" /> View PDF
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            profile
-                              ? n.products
-                                ? setCheckoutTarget({
-                                    productId: n.products.id,
-                                    title: n.title,
-                                    priceInr: n.products.price_inr,
-                                  })
-                                : router.push('/notes')
-                              : router.push('/login')
-                          }
-                          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-700 hover:bg-sky-100 dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-300"
-                        >
-                          <Lock className="h-3.5 w-3.5" /> ₹{n.products?.price_inr ?? 0}
-                        </button>
-                      )}
-                    </div>
-                  ))}
               </motion.div>
             </AnimatePresence>
+          )}
+        </div>
+      )}
+
+      {/* =====================================================================
+          TAB 3: NOTICE BOARD (Real Announcements)
+         ===================================================================== */}
+      {tab === 'notices' && (
+        <div className="space-y-3">
+          {announcements.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900">
+              <Bell className="mx-auto h-7 w-7 text-slate-300" />
+              <p className="mt-2 font-semibold text-slate-700 dark:text-slate-200">No batch notices yet</p>
+              <p className="mt-1 text-xs text-slate-500">
+                Important MHT-CET schedule updates and batch announcements will appear here.
+              </p>
+            </div>
+          ) : (
+            announcements.map((a) => (
+              <div
+                key={a.id}
+                className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">{a.title}</h3>
+                  <span className="text-[11px] text-slate-400">
+                    {new Date(a.publish_at).toLocaleDateString()}
+                  </span>
+                </div>
+                <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">{a.body}</p>
+              </div>
+            ))
           )}
         </div>
       )}

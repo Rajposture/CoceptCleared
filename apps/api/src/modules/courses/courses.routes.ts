@@ -50,7 +50,7 @@ coursesRouter.get('/:id', async (req, res, next) => {
     const { data: course, error } = await supabaseAdmin
       .from('courses')
       .select(
-        '*, academic_programmes(name, class_level), course_modules(id, title, description, display_order, lessons(id, title, duration_seconds, is_free_preview, display_order, status))'
+        '*, academic_programmes(name, class_level), course_modules(id, title, description, subject_id, display_order, subjects(id, name, code), lessons(id, title, duration_seconds, is_free_preview, display_order, status))'
       )
       .eq('id', courseId)
       .eq('status', 'PUBLISHED')
@@ -73,12 +73,12 @@ coursesRouter.get('/:id', async (req, res, next) => {
       const { data: progNotes } = await supabaseAdmin
         .from('notes')
         .select(
-          'id, product_id, programme_id, subject_id, chapter_id, title, summary, is_free, access_mode, page_count, current_version, subjects(name, code), chapters(name)'
+          'id, product_id, programme_id, subject_id, chapter_id, title, summary, preview_object_key, is_free, access_mode, page_count, current_version, subjects(name, code), chapters(name)'
         )
         .eq('programme_id', course.programme_id)
         .eq('status', 'PUBLISHED')
         .order('created_at', { ascending: false })
-        .limit(100);
+        .limit(500);
 
       const noteProdIds = (progNotes ?? [])
         .map((n) => n.product_id)
@@ -94,11 +94,30 @@ coursesRouter.get('/:id', async (req, res, next) => {
 
       relatedNotes = (progNotes ?? []).map((n) => ({
         ...n,
+        thumbnail_url: n.preview_object_key ?? null,
         products: n.product_id ? noteProdMap.get(n.product_id) ?? null : null,
       }));
     }
 
-    return sendSuccess(res, { ...course, products: product, related_notes: relatedNotes });
+    // Fetch published CBT tests under the same programme so Course Content shows video(s), file(s), AND test(s)
+    let relatedTests: Array<Record<string, unknown>> = [];
+    if (course.programme_id) {
+      const { data: progTests } = await supabaseAdmin
+        .from('tests')
+        .select('id, title, exam_type, duration_minutes, total_marks, is_free')
+        .eq('programme_id', course.programme_id)
+        .eq('status', 'PUBLISHED')
+        .order('created_at', { ascending: false })
+        .limit(50);
+      relatedTests = progTests ?? [];
+    }
+
+    return sendSuccess(res, {
+      ...course,
+      products: product,
+      related_notes: relatedNotes,
+      related_tests: relatedTests,
+    });
   } catch (err) {
     return next(err);
   }

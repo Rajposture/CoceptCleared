@@ -1,16 +1,20 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import {
   Activity,
   BellRing,
+  CalendarClock,
   Check,
   ChevronDown,
   ChevronRight,
   CreditCard,
+  ExternalLink,
   FileText,
   GraduationCap,
   HardDrive,
+  Image as ImageIcon,
   Layers,
   MessageSquare,
   Plus,
@@ -28,12 +32,15 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest, cachedApiRequest, ApiClientError } from '@/lib/api';
+import { invalidateCache } from '@/lib/cache';
 import { useAuth } from '@/lib/auth-context';
 import { SpotlightCard } from '@/components/motion/SpotlightCard';
 import { CountUpNumber } from '@/components/motion/MotionPrimitives';
 import { AdminCoursesTab } from '@/components/admin/AdminCoursesTab';
 import { AdminTestsTab } from '@/components/admin/AdminTestsTab';
 import { AdminChatPanel } from '@/components/admin/AdminChatPanel';
+import { ThumbnailUploader } from '@/components/admin/ThumbnailUploader';
+import { MediaThumbnail } from '@/components/MediaThumbnail';
 
 type AdminTab = 'overview' | 'courses' | 'tests' | 'notes' | 'payments' | 'chat' | 'students' | 'security';
 
@@ -68,6 +75,7 @@ interface AdminStudentRow {
 interface AdminNoteRow {
   id: string;
   title: string;
+  thumbnail_url?: string | null;
   is_free: boolean;
   access_mode: string;
   page_count: number;
@@ -134,6 +142,11 @@ export default function AdminConsolePage() {
   const [merchantName, setMerchantName] = useState('ConceptCleared Education');
   const [savingUpi, setSavingUpi] = useState(false);
   const [upiSettingsOpen, setUpiSettingsOpen] = useState(false);
+  const [examCountdownOpen, setExamCountdownOpen] = useState(false);
+  const [examTitleSetting, setExamTitleSetting] = useState('MHT-CET 2027');
+  const [examDateSetting, setExamDateSetting] = useState('2027-04-18');
+  const [examGoalSetting, setExamGoalSetting] = useState('99+ Percentile');
+  const [savingExamCountdown, setSavingExamCountdown] = useState(false);
   const [paymentFilter, setPaymentFilter] = useState<'ALL' | 'APPROVED' | 'PENDING' | 'REJECTED'>('ALL');
   const [paymentSearch, setPaymentSearch] = useState('');
   const [studentSearch, setStudentSearch] = useState('');
@@ -154,7 +167,27 @@ export default function AdminConsolePage() {
   const [isFree, setIsFree] = useState(false);
   const [accessMode, setAccessMode] = useState<'WATERMARKED_DOWNLOAD' | 'VIEW_ONLY'>('WATERMARKED_DOWNLOAD');
   const [priceInr, setPriceInr] = useState('199');
+  const [noteThumbnailUrl, setNoteThumbnailUrl] = useState<string | null>(null);
+  const [editingThumbNoteId, setEditingThumbNoteId] = useState<string | null>(null);
+  const [savingThumbNoteId, setSavingThumbNoteId] = useState<string | null>(null);
   const [pdfFile, setPdfFile] = useState<File | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const requestedTab = new URLSearchParams(window.location.search).get('tab');
+    if (
+      requestedTab === 'overview' ||
+      requestedTab === 'courses' ||
+      requestedTab === 'tests' ||
+      requestedTab === 'notes' ||
+      requestedTab === 'payments' ||
+      requestedTab === 'chat' ||
+      requestedTab === 'students' ||
+      requestedTab === 'security'
+    ) {
+      setTab(requestedTab);
+    }
+  }, []);
 
   const loadData = useCallback(async () => {
     setRefreshing(true);
@@ -168,7 +201,18 @@ export default function AdminConsolePage() {
         apiRequest<SecurityEventRow[]>('/admin/security-events', { auth: true }),
         cachedApiRequest<OptionItem[]>('/academics/programmes', { ttlMs: 15 * 60_000 }),
         cachedApiRequest<OptionItem[]>('/academics/subjects', { ttlMs: 15 * 60_000 }),
-        apiRequest<Array<{ key: string; value: { upiId?: string; merchantName?: string } }>>('/admin/settings', {
+        apiRequest<
+          Array<{
+            key: string;
+            value: {
+              upiId?: string;
+              merchantName?: string;
+              examTitle?: string;
+              targetDate?: string;
+              targetGoal?: string;
+            };
+          }>
+        >('/admin/settings', {
           auth: true,
         }),
         apiRequest<StorageStats>('/admin/storage/stats', { auth: true }),
@@ -189,6 +233,13 @@ export default function AdminConsolePage() {
       const upiSetting = settingsRes.data.find((s) => s.key === 'merchant_upi');
       if (upiSetting?.value?.upiId) setMerchantUpiId(upiSetting.value.upiId);
       if (upiSetting?.value?.merchantName) setMerchantName(upiSetting.value.merchantName);
+      const countdownSetting = settingsRes.data.find((s) => s.key === 'exam_countdown');
+      if (countdownSetting?.value?.examTitle) setExamTitleSetting(countdownSetting.value.examTitle);
+      if (countdownSetting?.value?.targetDate) {
+        const parsedDate = countdownSetting.value.targetDate.slice(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(parsedDate)) setExamDateSetting(parsedDate);
+      }
+      if (countdownSetting?.value?.targetGoal) setExamGoalSetting(countdownSetting.value.targetGoal);
       if (prog.data[0]) setProgrammeId((prev) => prev || prog.data[0].id);
       if (subj.data[0]) setSubjectId((prev) => prev || subj.data[0].id);
     } catch (err) {
@@ -241,6 +292,33 @@ export default function AdminConsolePage() {
     }, 20_000);
     return () => window.clearInterval(id);
   }, [profile, tab]);
+
+  const filteredPayments = React.useMemo(() => {
+    const q = paymentSearch.trim().toLowerCase();
+    return payments.filter((ord) => {
+      if (paymentFilter === 'APPROVED' && ord.status !== 'APPROVED') return false;
+      if (paymentFilter === 'PENDING' && ord.status !== 'UNDER_REVIEW' && ord.status !== 'PENDING_PAYMENT') {
+        return false;
+      }
+      if (paymentFilter === 'REJECTED' && ord.status !== 'REJECTED' && ord.status !== 'EXPIRED') return false;
+      if (!q) return true;
+      return (
+        ord.order_number.toLowerCase().includes(q) ||
+        (ord.profiles?.email || '').toLowerCase().includes(q) ||
+        (ord.profiles?.full_name || '').toLowerCase().includes(q) ||
+        (ord.utr_number || '').toLowerCase().includes(q) ||
+        (ord.products?.title || '').toLowerCase().includes(q)
+      );
+    });
+  }, [payments, paymentFilter, paymentSearch]);
+
+  const filteredStudents = React.useMemo(() => {
+    const q = studentSearch.trim().toLowerCase();
+    if (!q) return students;
+    return students.filter(
+      (s) => s.full_name.toLowerCase().includes(q) || s.email.toLowerCase().includes(q)
+    );
+  }, [students, studentSearch]);
 
   if (authLoading) {
     return <div className="h-48 animate-pulse rounded-2xl bg-slate-200/70 dark:bg-slate-800/70" />;
@@ -357,6 +435,7 @@ export default function AdminConsolePage() {
       form.append('programmeId', programmeId);
       form.append('subjectId', subjectId);
       if (chapterId) form.append('chapterId', chapterId);
+      if (noteThumbnailUrl) form.append('thumbnailUrl', noteThumbnailUrl);
       form.append('title', title);
       form.append('slug', slug || title.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
       form.append('isFree', String(isFree));
@@ -370,8 +449,10 @@ export default function AdminConsolePage() {
         auth: true,
         body: form,
       });
+      invalidateCache('pub:');
       setTitle('');
       setSlug('');
+      setNoteThumbnailUrl(null);
       setPdfFile(null);
       setStatusMsg('Master PDF uploaded to private Supabase Storage and published.');
       await loadData();
@@ -380,14 +461,65 @@ export default function AdminConsolePage() {
     }
   };
 
+  const handleUpdateNoteThumbnail = async (noteId: string, nextUrl: string | null) => {
+    setSavingThumbNoteId(noteId);
+    setError(null);
+    try {
+      await apiRequest(`/admin/notes/${noteId}/thumbnail`, {
+        method: 'PATCH',
+        auth: true,
+        body: { thumbnailUrl: nextUrl },
+      });
+      invalidateCache('pub:');
+      invalidateCache('auth:');
+      setNotes((prev) =>
+        prev.map((n) => (n.id === noteId ? { ...n, thumbnail_url: nextUrl } : n))
+      );
+      setStatusMsg(nextUrl ? 'PDF cover thumbnail updated.' : 'PDF cover thumbnail removed.');
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to update note thumbnail');
+    } finally {
+      setSavingThumbNoteId(null);
+    }
+  };
+
   const handleDeleteNote = async (noteId: string, noteTitle: string) => {
     setError(null);
     try {
       await apiRequest(`/admin/notes/${noteId}`, { method: 'DELETE', auth: true });
+      invalidateCache('pub:');
       setStatusMsg(`Deleted storage files and archived "${noteTitle}".`);
       await loadData();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Delete failed');
+    }
+  };
+
+  const handleSaveExamCountdown = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingExamCountdown(true);
+    setError(null);
+    setStatusMsg(null);
+    try {
+      await apiRequest('/admin/settings/exam_countdown', {
+        method: 'PUT',
+        auth: true,
+        body: {
+          value: {
+            examTitle: examTitleSetting.trim() || 'MHT-CET 2027',
+            targetDate: `${examDateSetting}T09:00:00+05:30`,
+            targetGoal: examGoalSetting.trim() || '99+ Percentile',
+          },
+          description: 'Official target exam countdown displayed on student dashboard',
+        },
+      });
+      invalidateCache('pub:');
+      setStatusMsg(`Official exam countdown updated to ${examTitleSetting.trim()} (${examDateSetting}).`);
+      setExamCountdownOpen(false);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to save exam countdown');
+    } finally {
+      setSavingExamCountdown(false);
     }
   };
 
@@ -460,57 +592,49 @@ export default function AdminConsolePage() {
     { id: 'security', label: 'Audit & Security', shortLabel: 'Security', icon: ShieldAlert },
   ];
 
-  const filteredPayments = React.useMemo(() => {
-    const q = paymentSearch.trim().toLowerCase();
-    return payments.filter((ord) => {
-      if (paymentFilter === 'APPROVED' && ord.status !== 'APPROVED') return false;
-      if (paymentFilter === 'PENDING' && ord.status !== 'UNDER_REVIEW' && ord.status !== 'PENDING_PAYMENT') {
-        return false;
-      }
-      if (paymentFilter === 'REJECTED' && ord.status !== 'REJECTED' && ord.status !== 'EXPIRED') return false;
-      if (!q) return true;
-      return (
-        ord.order_number.toLowerCase().includes(q) ||
-        (ord.profiles?.email || '').toLowerCase().includes(q) ||
-        (ord.profiles?.full_name || '').toLowerCase().includes(q) ||
-        (ord.utr_number || '').toLowerCase().includes(q) ||
-        (ord.products?.title || '').toLowerCase().includes(q)
-      );
-    });
-  }, [payments, paymentFilter, paymentSearch]);
-
-  const filteredStudents = React.useMemo(() => {
-    const q = studentSearch.trim().toLowerCase();
-    if (!q) return students;
-    return students.filter(
-      (s) => s.full_name.toLowerCase().includes(q) || s.email.toLowerCase().includes(q)
-    );
-  }, [students, studentSearch]);
-
   const isContentGroup = tab === 'notes' || tab === 'courses' || tab === 'tests';
   const isPeopleGroup = tab === 'students' || tab === 'security';
 
+  const sidebarGroups: Array<{ label: string; ids: AdminTab[] }> = [
+    { label: 'Operations', ids: ['overview', 'payments', 'chat'] },
+    { label: 'Content Studio', ids: ['courses', 'notes', 'tests'] },
+    { label: 'Trust & People', ids: ['students', 'security'] },
+  ];
+
   return (
-    <div className="space-y-4 pb-20 md:space-y-6 md:pb-6">
+    <div className="space-y-4 pb-4 md:space-y-6 md:pb-6">
       {/* Desktop Header */}
-      <div className="hidden items-center justify-between gap-4 md:flex">
+      <div className="hidden items-center justify-between gap-4 rounded-2xl border border-slate-200/80 bg-white/90 px-5 py-4 shadow-2xs backdrop-blur-sm dark:border-slate-800 dark:bg-slate-900/90 md:flex">
         <div className="min-w-0">
-          <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">
-            <ShieldCheck className="h-6 w-6 shrink-0 text-baby-500" />
-            Admin Console
-          </h1>
-          <p className="text-sm text-slate-500">
-            Private Supabase Storage PDFs, instant UPI ledger, real-time student chat, device controls, and audit logs.
+          <div className="flex items-center gap-2">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-baby-50 text-baby-600 dark:bg-baby-950/60 dark:text-baby-300">
+              <ShieldCheck className="h-4.5 w-4.5" />
+            </span>
+            <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+              ConceptCleared Admin Workspace
+            </h1>
+          </div>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Manage courses, cover thumbnails, protected PDFs, official exam countdown, UPI ledger &amp; live student chat.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void loadData()}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-          Refresh Data
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+          >
+            <ExternalLink className="h-3.5 w-3.5 text-baby-500" />
+            Student App
+          </Link>
+          <button
+            type="button"
+            onClick={() => void loadData()}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white shadow-2xs transition hover:bg-slate-800 dark:bg-baby-600 dark:hover:bg-baby-500"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            Sync Data
+          </button>
+        </div>
       </div>
 
       {/* Mobile Compact Header + Native Segmented Sub-Switchers */}
@@ -630,8 +754,8 @@ export default function AdminConsolePage() {
         </button>
       )}
 
-      {/* Desktop: Single-row pill navigation */}
-      <div className="hidden flex-wrap gap-1.5 md:flex">
+      {/* Tablet (md only): Single-row pill navigation */}
+      <div className="hidden flex-wrap gap-1.5 md:flex lg:hidden">
         {tabs.map((t) => {
           const Icon = t.icon;
           const active = tab === t.id;
@@ -661,6 +785,75 @@ export default function AdminConsolePage() {
           );
         })}
       </div>
+
+      {/* Responsive Workspace Shell: Sticky Left Sidebar on Desktop (lg+), Full-Width Canvas on Mobile/Tablet */}
+      <div className="grid gap-5 lg:grid-cols-[240px_1fr] lg:items-start lg:gap-6">
+        <aside className="hidden lg:sticky lg:top-20 lg:flex lg:flex-col lg:gap-4">
+          <div className="space-y-4 rounded-2xl border border-slate-200/85 bg-white p-3 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+            {sidebarGroups.map((group) => (
+              <div key={group.label} className="space-y-1">
+                <div className="px-2.5 text-[10px] font-bold uppercase tracking-widest text-slate-400">
+                  {group.label}
+                </div>
+                {group.ids.map((id) => {
+                  const t = tabs.find((item) => item.id === id);
+                  if (!t) return null;
+                  const Icon = t.icon;
+                  const active = tab === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setTab(t.id)}
+                      className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold transition ${
+                        active
+                          ? 'bg-slate-900 text-white shadow-xs dark:bg-baby-600'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-white' : 'text-slate-400'}`} />
+                        <span className="truncate">{t.label}</span>
+                      </span>
+                      {t.badge !== undefined && t.badge > 0 && (
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                            active ? 'bg-white/20 text-white' : 'bg-rose-500 text-white'
+                          }`}
+                        >
+                          {t.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+
+          {storageStats && (
+            <div className="rounded-2xl border border-slate-200/85 bg-white p-3.5 text-xs shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                <span className="flex items-center gap-1.5">
+                  <HardDrive className="h-3.5 w-3.5 text-baby-500" />
+                  Storage Quota
+                </span>
+                <span className="tabular-nums text-slate-500">{storageStats.usagePercent}%</span>
+              </div>
+              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-baby-400 to-baby-600"
+                  style={{ width: `${Math.max(2, Math.min(100, storageStats.usagePercent))}%` }}
+                />
+              </div>
+              <p className="mt-1.5 text-[10px] text-slate-400 tabular-nums">
+                {formatMb(storageStats.totalBytes)} / 1,024 MB used
+              </p>
+            </div>
+          )}
+        </aside>
+
+        <div className="min-w-0 space-y-5">
 
       {tab === 'overview' && overview && (
         <div className="space-y-4 md:space-y-6">
@@ -810,6 +1003,175 @@ export default function AdminConsolePage() {
                 {overview.publishedNotes} / {overview.activeCourses}
               </div>
             </SpotlightCard>
+          </div>
+
+          {/* Desktop Quick Studio Actions + Recent UPI Transactions */}
+          <div className="hidden gap-4 md:grid lg:grid-cols-2">
+            <div className="rounded-2xl border border-slate-200/85 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+              <div className="mb-3 flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Quick Studio Actions</span>
+                <span className="text-[11px] text-emerald-600 dark:text-emerald-400">Instant Publishing</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                {[
+                  { label: 'Add Course & Cover', desc: 'Upload 16:9 thumbnail', tab: 'courses' as AdminTab, icon: GraduationCap },
+                  { label: 'Upload Master PDF', desc: 'Private watermarked', tab: 'notes' as AdminTab, icon: FileText },
+                  { label: 'Create CBT Test', desc: 'Timed CET mock exam', tab: 'tests' as AdminTab, icon: Trophy },
+                  { label: 'Student Inbox', desc: `${chatUnread} unread messages`, tab: 'chat' as AdminTab, icon: MessageSquare },
+                ].map((qa) => {
+                  const Icon = qa.icon;
+                  return (
+                    <button
+                      key={qa.label}
+                      type="button"
+                      onClick={() => setTab(qa.tab)}
+                      className="flex items-center gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 text-left transition hover:border-baby-300 hover:bg-baby-50/40 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:border-baby-700"
+                    >
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white text-baby-600 shadow-2xs dark:bg-slate-900 dark:text-baby-400">
+                        <Icon className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-bold text-slate-900 dark:text-white">{qa.label}</div>
+                        <div className="truncate text-[10px] text-slate-500">{qa.desc}</div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200/85 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+              <div className="mb-2.5 flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Recent UPI Orders</span>
+                <button
+                  type="button"
+                  onClick={() => setTab('payments')}
+                  className="text-xs font-semibold text-baby-600 hover:underline dark:text-baby-400"
+                >
+                  Open Ledger &rarr;
+                </button>
+              </div>
+              {payments.length === 0 ? (
+                <p className="py-6 text-center text-xs text-slate-400">No UPI transactions yet.</p>
+              ) : (
+                <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                  {payments.slice(0, 4).map((ord) => (
+                    <button
+                      key={ord.id}
+                      type="button"
+                      onClick={() => setTab('payments')}
+                      className="flex w-full items-center justify-between gap-2 py-2 text-left transition hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-slate-900 dark:text-white">
+                          {ord.products?.title || ord.order_number}
+                        </p>
+                        <p className="truncate text-[10px] text-slate-500">
+                          {ord.profiles?.email} • {ord.utr_number ? `UTR ${ord.utr_number}` : ord.status}
+                        </p>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <div className="text-xs font-bold tabular-nums">₹{ord.final_amount_inr}</div>
+                        <span
+                          className={`text-[9px] font-bold uppercase ${
+                            ord.status === 'APPROVED'
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : ord.status === 'REJECTED'
+                                ? 'text-rose-600 dark:text-rose-400'
+                                : 'text-amber-600 dark:text-amber-400'
+                          }`}
+                        >
+                          {ord.status === 'APPROVED' ? 'Unlocked' : ord.status.replace('_', ' ')}
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Official Student Target Exam Countdown Control */}
+          <div className="overflow-hidden rounded-2xl border border-slate-200/85 bg-white shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+            <button
+              type="button"
+              onClick={() => setExamCountdownOpen((o) => !o)}
+              className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600 dark:bg-amber-950/50 dark:text-amber-300">
+                  <CalendarClock className="h-4.5 w-4.5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-slate-900 dark:text-white">
+                    Student Dashboard Target Countdown
+                  </div>
+                  <div className="truncate text-[11px] text-slate-500">
+                    {examTitleSetting} • Target Date: {examDateSetting} • Goal: {examGoalSetting}
+                  </div>
+                </div>
+              </div>
+              <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-baby-600 dark:text-baby-400">
+                {examCountdownOpen ? 'Close' : 'Configure'}
+                <ChevronDown className={`h-4 w-4 transition-transform ${examCountdownOpen ? 'rotate-180' : ''}`} />
+              </span>
+            </button>
+
+            {examCountdownOpen && (
+              <form
+                onSubmit={handleSaveExamCountdown}
+                className="space-y-3 border-t border-slate-100 bg-slate-50/60 p-4 dark:border-slate-800 dark:bg-slate-950/50"
+              >
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      Official Exam Name
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={examTitleSetting}
+                      onChange={(e) => setExamTitleSetting(e.target.value)}
+                      placeholder="MHT-CET 2027"
+                      className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      Official Exam Date
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={examDateSetting}
+                      onChange={(e) => setExamDateSetting(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      Default Motivation Goal
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={examGoalSetting}
+                      onChange={(e) => setExamGoalSetting(e.target.value)}
+                      placeholder="99+ Percentile"
+                      className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
+                    />
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  disabled={savingExamCountdown}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 dark:bg-baby-600"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  {savingExamCountdown ? 'Saving...' : 'Save Official Exam Countdown'}
+                </button>
+              </form>
+            )}
           </div>
 
           {storageStats && (
@@ -1119,6 +1481,16 @@ export default function AdminConsolePage() {
                   className="sr-only"
                 />
               </label>
+
+              <div className="md:col-span-2">
+                <ThumbnailUploader
+                  scope="notes"
+                  value={noteThumbnailUrl}
+                  onChange={setNoteThumbnailUrl}
+                  label="Optional PDF Cover Thumbnail (16:9 — Shown in Student Notes & App Home)"
+                  compact
+                />
+              </div>
             </div>
             <button
               type="submit"
@@ -1132,37 +1504,81 @@ export default function AdminConsolePage() {
             <h3 className="px-0.5 text-xs font-bold uppercase tracking-wider text-slate-400">
               Published Master PDFs ({notes.length})
             </h3>
-            {notes.map((n) => (
-              <div
-                key={n.id}
-                className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-3.5 text-xs shadow-2xs dark:border-slate-800 dark:bg-slate-900"
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-baby-50 text-baby-600 dark:bg-baby-950/60 dark:text-baby-300">
-                    <FileText className="h-4 w-4" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="truncate text-sm font-semibold text-slate-900 dark:text-white">{n.title}</div>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
-                      <span>v{n.current_version}</span>
-                      <span>•</span>
-                      <span>{n.is_free ? 'Free' : 'Paid'}</span>
-                      <span>•</span>
-                      <span>{n.access_mode === 'VIEW_ONLY' ? 'View-Only' : 'Watermarked'}</span>
+            {notes.map((n) => {
+              const isEditingThumb = editingThumbNoteId === n.id;
+              return (
+                <div
+                  key={n.id}
+                  className="space-y-3 rounded-2xl border border-slate-200/80 bg-white p-3.5 text-xs shadow-2xs dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="h-11 w-14 shrink-0 overflow-hidden rounded-xl">
+                        <MediaThumbnail
+                          src={n.thumbnail_url}
+                          alt={n.title}
+                          className="h-full w-full object-cover"
+                          fallback={
+                            <span className="flex h-full w-full items-center justify-center bg-baby-50 text-baby-600 dark:bg-baby-950/60 dark:text-baby-300">
+                              <FileText className="h-4 w-4" />
+                            </span>
+                          }
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-semibold text-slate-900 dark:text-white">{n.title}</div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                          <span>v{n.current_version}</span>
+                          <span>•</span>
+                          <span>{n.is_free ? 'Free' : 'Paid'}</span>
+                          <span>•</span>
+                          <span>{n.access_mode === 'VIEW_ONLY' ? 'View-Only' : 'Watermarked'}</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setEditingThumbNoteId(isEditingThumb ? null : n.id)}
+                        className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 font-semibold transition active:scale-95 ${
+                          isEditingThumb
+                            ? 'border-baby-400 bg-baby-50 text-baby-700 dark:border-baby-500/50 dark:bg-baby-500/15 dark:text-baby-300'
+                            : 'border-slate-200 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <ImageIcon className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">{n.thumbnail_url ? 'Cover' : 'Add Cover'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteNote(n.id, n.title)}
+                        aria-label={`Delete ${n.title}`}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-red-200 bg-red-50/70 px-2.5 py-1.5 font-semibold text-red-600 transition active:scale-95 hover:bg-red-100 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">Delete</span>
+                      </button>
                     </div>
                   </div>
+
+                  {isEditingThumb && (
+                    <div className="border-t border-slate-100 pt-3 dark:border-slate-800">
+                      <ThumbnailUploader
+                        scope="notes"
+                        value={n.thumbnail_url ?? null}
+                        compact
+                        label={
+                          savingThumbNoteId === n.id
+                            ? 'Saving PDF thumbnail...'
+                            : `Update Cover Thumbnail for "${n.title}"`
+                        }
+                        onChange={(nextUrl) => void handleUpdateNoteThumbnail(n.id, nextUrl)}
+                      />
+                    </div>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleDeleteNote(n.id, n.title)}
-                  aria-label={`Delete ${n.title}`}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-red-200 bg-red-50/70 px-2.5 py-1.5 font-semibold text-red-600 transition active:scale-95 hover:bg-red-100 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-400"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Delete</span>
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -1511,6 +1927,8 @@ export default function AdminConsolePage() {
           </div>
         </div>
       )}
+        </div>
+      </div>
 
       {/* Native Material-3 Mobile Admin Bottom Navigation Bar (hidden during full-screen Chat) */}
       {tab !== 'chat' && (

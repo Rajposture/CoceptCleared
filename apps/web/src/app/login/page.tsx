@@ -30,7 +30,7 @@ export default function LoginPage() {
     setError(null);
     try {
       const prof = await login(email.trim().toLowerCase(), password);
-      router.push(prof.role === 'ADMIN' ? '/admin' : '/dashboard');
+      router.push(prof.role === 'ADMIN' ? '/admin' : '/');
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Login failed');
     } finally {
@@ -43,7 +43,7 @@ export default function LoginPage() {
     setError(null);
     try {
       const prof = await loginWithGoogle();
-      router.push(prof.role === 'ADMIN' ? '/admin' : '/dashboard');
+      router.push(prof.role === 'ADMIN' ? '/admin' : '/');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Google Sign-In failed');
     } finally {

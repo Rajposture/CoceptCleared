@@ -20,7 +20,7 @@ notesRouter.get('/', async (req, res, next) => {
     let query = supabaseAdmin
       .from('notes')
       .select(
-        'id, product_id, programme_id, subject_id, chapter_id, topic_id, title, slug, summary, is_free, access_mode, page_count, current_version, status, created_at, academic_programmes(name, class_level), subjects(name, code), chapters(name)',
+        'id, product_id, programme_id, subject_id, chapter_id, topic_id, title, slug, summary, preview_object_key, is_free, access_mode, page_count, current_version, status, created_at, academic_programmes(name, class_level), subjects(name, code), chapters(name)',
         { count: 'exact' }
       )
       .eq('status', 'PUBLISHED');
@@ -46,6 +46,7 @@ notesRouter.get('/', async (req, res, next) => {
 
     const enriched = (data ?? []).map((n) => ({
       ...n,
+      thumbnail_url: n.preview_object_key ?? null,
       products: n.product_id ? productMap.get(n.product_id) ?? null : null,
     }));
 
@@ -61,7 +62,7 @@ notesRouter.get('/:id', async (req, res, next) => {
     const { data: note, error } = await supabaseAdmin
       .from('notes')
       .select(
-        'id, product_id, programme_id, subject_id, chapter_id, topic_id, title, slug, summary, is_free, access_mode, page_count, current_version, status, created_at, academic_programmes(name, class_level), subjects(name, code), chapters(name)'
+        'id, product_id, programme_id, subject_id, chapter_id, topic_id, title, slug, summary, preview_object_key, is_free, access_mode, page_count, current_version, status, created_at, academic_programmes(name, class_level), subjects(name, code), chapters(name)'
       )
       .eq('id', noteId)
       .eq('status', 'PUBLISHED')
@@ -77,7 +78,7 @@ notesRouter.get('/:id', async (req, res, next) => {
         .maybeSingle();
       product = prod ?? null;
     }
-    return sendSuccess(res, { ...note, products: product });
+    return sendSuccess(res, { ...note, thumbnail_url: note.preview_object_key ?? null, products: product });
   } catch (err) {
     return next(err);
   }

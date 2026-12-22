@@ -33,7 +33,9 @@ export function SecurityProfileTab({
   const router = useRouter();
   const { logout } = useAuth();
   const [fullName, setFullName] = useState(profile.full_name);
-  const [targetExam, setTargetExam] = useState(profile.target_exam || 'MHT_CET_PCM');
+  const [targetExam, setTargetExam] = useState(
+    profile.target_exam?.startsWith('MHT_CET') ? profile.target_exam : 'MHT_CET_PCM'
+  );
   const [targetYear, setTargetYear] = useState(profile.target_year ? String(profile.target_year) : '2027');
   const [avatarUrl, setAvatarUrl] = useState<string | null>(profile.avatar_url ?? null);
   const [deviceLabel, setDeviceLabel] = useState('Primary Study Browser');

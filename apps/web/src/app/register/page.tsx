@@ -86,7 +86,7 @@ export default function RegisterPage() {
         targetExam,
         targetYear: Number(targetYear),
       });
-      router.push(prof.role === 'ADMIN' ? '/admin' : '/dashboard');
+      router.push(prof.role === 'ADMIN' ? '/admin' : '/');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Google Sign-Up failed');
     } finally {

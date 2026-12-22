@@ -20,11 +20,29 @@ body {
   background-color: transparent;
   overflow-x: hidden;
   overscroll-behavior-y: none;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 button,
 a {
   touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+input,
+textarea,
+select {
+  font-size: 16px;
+}
+
+@media (min-width: 768px) {
+  input,
+  textarea,
+  select {
+    font-size: inherit;
+  }
 }
 
 .glass-card {
@@ -43,4 +61,24 @@ a {
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+@keyframes cc-shiny-sweep {
+  0% {
+    background-position: 180% 50%;
+  }
+  100% {
+    background-position: -80% 50%;
+  }
+}
+
+.cc-shiny-text {
+  background-size: 220% auto;
+  animation: cc-shiny-sweep 3.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cc-shiny-text {
+    animation: none;
+  }
 }

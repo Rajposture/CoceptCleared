@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
@@ -24,7 +25,7 @@ import {
 } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { UpiPaymentModal } from '@/components/UpiPaymentModal';
-import { WhatsAppRequestCard } from '@/components/WhatsAppRequestCard';
+import { MediaThumbnail } from '@/components/MediaThumbnail';
 import {
   buildChapterFolders,
   buildClassFolders,
@@ -48,7 +49,7 @@ interface NoteItem extends FolderNoteInput {
 
 const EASE = [0.22, 1, 0.36, 1] as const;
 
-/** Native-style golden Folder row (matches the clean Classplus / Dinesh Sir folder drill-down) */
+/** Native-style golden Folder row for subject/chapter drill-down */
 function FolderRow({
   title,
   subtitle,
@@ -101,10 +102,19 @@ function PdfFileRow({
   return (
     <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white/95 px-4 py-3.5 shadow-xs transition-colors hover:border-sky-300/70 dark:border-white/10 dark:bg-slate-900/80 dark:hover:border-sky-500/40">
       <div className="flex min-w-0 items-center gap-3.5">
-        {/* Crisp Red PDF Icon Badge */}
-        <div className="relative flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-xl bg-rose-50 text-rose-600 ring-1 ring-rose-200/80 dark:bg-rose-500/15 dark:text-rose-400 dark:ring-rose-500/25">
-          <FileText className="h-5 w-5" />
-          <span className="mt-0.5 text-[8px] font-extrabold uppercase leading-none tracking-wider">PDF</span>
+        {/* Admin Cover Thumbnail OR Crisp Red PDF Icon Badge */}
+        <div className="relative h-12 w-14 shrink-0 overflow-hidden rounded-xl">
+          <MediaThumbnail
+            src={note.thumbnail_url}
+            alt={note.title}
+            className="h-full w-full object-cover"
+            fallback={
+              <div className="flex h-full w-full flex-col items-center justify-center bg-rose-50 text-rose-600 ring-1 ring-inset ring-rose-200/80 dark:bg-rose-500/15 dark:text-rose-400 dark:ring-rose-500/25">
+                <FileText className="h-5 w-5" />
+                <span className="mt-0.5 text-[8px] font-extrabold uppercase leading-none tracking-wider">PDF</span>
+              </div>
+            }
+          />
         </div>
 
         <div className="min-w-0">
@@ -335,14 +345,23 @@ export default function NotesPage() {
                 type="button"
                 onClick={goBack}
                 aria-label="Go back to parent folder"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 transition hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-slate-200"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 transition active:scale-95 hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-slate-200"
               >
                 <ArrowLeft className="h-4 w-4" />
               </button>
             ) : (
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-300">
-                <FolderOpen className="h-5 w-5" />
-              </div>
+              <>
+                <Link
+                  href="/"
+                  aria-label="Back to Home"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 transition active:scale-95 dark:border-white/10 dark:bg-white/5 dark:text-slate-200 md:hidden"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                </Link>
+                <div className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-300 md:flex">
+                  <FolderOpen className="h-5 w-5" />
+                </div>
+              </>
             )}
 
             <div className="min-w-0">
@@ -631,8 +650,6 @@ export default function NotesPage() {
           onClose={() => setCheckoutNote(null)}
         />
       )}
-
-      <WhatsAppRequestCard defaultQuery={search} />
     </div>
   );
 }

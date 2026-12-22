@@ -1,5 +1,21 @@
 import { z } from 'zod';
 
+const MANAGED_THUMBNAIL_REGEX = /^\/api\/v1\/media\/thumbnails\/(courses|notes)\/[a-z0-9][a-z0-9_-]{4,120}\.(jpg|png|webp)$/;
+
+export const safeThumbnailUrlSchema = z
+  .string()
+  .trim()
+  .max(1000)
+  .refine((val) => {
+    if (MANAGED_THUMBNAIL_REGEX.test(val)) return true;
+    try {
+      const parsed = new URL(val);
+      return parsed.protocol === 'https:' && !/[<>"']/.test(val);
+    } catch {
+      return false;
+    }
+  }, 'Thumbnail must be an uploaded image or a valid HTTPS image URL');
+
 export const createCourseSchema = z.object({
   programmeId: z.string().uuid(),
   batchId: z.string().uuid().nullable().optional(),
@@ -7,11 +23,19 @@ export const createCourseSchema = z.object({
   slug: z.string().min(3).max(200),
   subtitle: z.string().max(300).nullable().optional(),
   description: z.string().max(5000).nullable().optional(),
-  thumbnailUrl: z.string().url().nullable().optional(),
+  thumbnailUrl: safeThumbnailUrlSchema.nullable().optional(),
   isFree: z.boolean().default(false),
   priceInr: z.coerce.number().min(0).default(0),
   mrpInr: z.coerce.number().min(0).default(0),
   status: z.enum(['DRAFT', 'PUBLISHED', 'ARCHIVED']).default('DRAFT'),
+});
+
+export const updateCourseSchema = z.object({
+  title: z.string().min(3).max(200).optional(),
+  subtitle: z.string().max(300).nullable().optional(),
+  description: z.string().max(5000).nullable().optional(),
+  thumbnailUrl: safeThumbnailUrlSchema.nullable().optional(),
+  status: z.enum(['DRAFT', 'PUBLISHED', 'ARCHIVED']).optional(),
 });
 
 export const createModuleSchema = z.object({

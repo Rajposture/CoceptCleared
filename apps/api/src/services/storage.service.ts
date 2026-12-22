@@ -148,8 +148,12 @@ export async function deletePrivateMasterObject(objectKey: string): Promise<void
 }
 
 const MAX_CHAT_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
+const MAX_THUMBNAIL_BYTES = 4 * 1024 * 1024; // 4 MB
 
-export function assertValidChatImageBuffer(buffer: Buffer): {
+export function assertValidImageBuffer(
+  buffer: Buffer,
+  maxBytes = MAX_CHAT_IMAGE_BYTES
+): {
   mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
   ext: 'png' | 'jpg' | 'webp';
   sha256Hash: string;
@@ -157,8 +161,9 @@ export function assertValidChatImageBuffer(buffer: Buffer): {
   if (!buffer || buffer.length < 12) {
     throw Errors.badRequest('Image file is empty or corrupted');
   }
-  if (buffer.length > MAX_CHAT_IMAGE_BYTES) {
-    throw Errors.badRequest('Image exceeds maximum 5 MB limit');
+  if (buffer.length > maxBytes) {
+    const maxMb = Math.max(1, Math.round(maxBytes / (1024 * 1024)));
+    throw Errors.badRequest(`Image exceeds maximum ${maxMb} MB limit`);
   }
 
   let mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | null = null;
@@ -184,6 +189,88 @@ export function assertValidChatImageBuffer(buffer: Buffer): {
   }
 
   return { mimeType, ext, sha256Hash: sha256Hex(buffer) };
+}
+
+export function assertValidChatImageBuffer(buffer: Buffer): {
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
+  ext: 'png' | 'jpg' | 'webp';
+  sha256Hash: string;
+} {
+  return assertValidImageBuffer(buffer, MAX_CHAT_IMAGE_BYTES);
+}
+
+const THUMBNAIL_URL_PATTERN = /^\/api\/v1\/media\/thumbnails\/(courses|notes)\/([a-z0-9][a-z0-9_-]{4,120}\.(?:jpg|png|webp))$/;
+
+export function parseManagedThumbnailUrl(
+  url?: string | null
+): { scope: 'courses' | 'notes'; fileName: string; objectKey: string } | null {
+  if (!url) return null;
+  const match = THUMBNAIL_URL_PATTERN.exec(url.trim());
+  if (!match) return null;
+  const scope = match[1] as 'courses' | 'notes';
+  const fileName = match[2];
+  return { scope, fileName, objectKey: `thumbnails/${scope}/${fileName}` };
+}
+
+export async function uploadPublicThumbnail(params: {
+  scope: 'courses' | 'notes';
+  buffer: Buffer;
+  uploadedBy: string;
+}): Promise<{
+  objectKey: string;
+  fileName: string;
+  thumbnailUrl: string;
+  mimeType: string;
+  sha256Hash: string;
+  storageObjectId: string;
+}> {
+  const { mimeType, ext, sha256Hash } = assertValidImageBuffer(params.buffer, MAX_THUMBNAIL_BYTES);
+  const fileName = `${Date.now().toString(36)}-${sha256Hash.slice(0, 16)}.${ext}`;
+  const objectKey = `thumbnails/${params.scope}/${fileName}`;
+
+  // Permanent retention (retentionExpiresAt: null) so auto-cleanup NEVER purges active course/note covers
+  const { storageObjectId } = await uploadToPrivateBucket({
+    bucket: env.SUPABASE_TEMP_BUCKET,
+    objectKey,
+    buffer: params.buffer,
+    mimeType,
+    sha256Hash,
+    uploadedBy: params.uploadedBy,
+    retentionExpiresAt: null,
+  });
+
+  return {
+    objectKey,
+    fileName,
+    thumbnailUrl: `/api/v1/media/thumbnails/${params.scope}/${fileName}`,
+    mimeType,
+    sha256Hash,
+    storageObjectId,
+  };
+}
+
+export async function downloadPublicThumbnail(
+  scope: 'courses' | 'notes',
+  fileName: string
+): Promise<{ buffer: Buffer; mimeType: string }> {
+  const objectKey = `thumbnails/${scope}/${fileName}`;
+  const buffer = await downloadFromPrivateBucket(env.SUPABASE_TEMP_BUCKET, objectKey);
+  const mimeType = fileName.endsWith('.png')
+    ? 'image/png'
+    : fileName.endsWith('.webp')
+      ? 'image/webp'
+      : 'image/jpeg';
+  return { buffer, mimeType };
+}
+
+export async function deleteManagedThumbnailByUrl(url?: string | null): Promise<void> {
+  const parsed = parseManagedThumbnailUrl(url);
+  if (!parsed) return;
+  try {
+    await deleteFromPrivateBucket(env.SUPABASE_TEMP_BUCKET, parsed.objectKey);
+  } catch {
+    // Non-fatal if already removed
+  }
 }
 
 export async function uploadPrivateChatImage(params: {
@@ -374,7 +461,8 @@ export async function getStorageUsageStats(): Promise<StorageUsageStats> {
     } else if (row.bucket_name === env.SUPABASE_TEMP_BUCKET) {
       buckets.temp.files += 1;
       buckets.temp.bytes += size;
-      if (!row.retention_expires_at || new Date(row.retention_expires_at).getTime() <= nowMs) {
+      // Only count temp items with an explicit expiry timestamp (never permanent course/note thumbnails)
+      if (row.retention_expires_at && new Date(row.retention_expires_at).getTime() <= nowMs) {
         reclaimableBytes += size;
         reclaimableFiles += 1;
       }

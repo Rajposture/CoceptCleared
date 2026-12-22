@@ -17,31 +17,79 @@ import {
   subjectSchema,
   topicSchema,
 } from '../../validators/academics.schema';
-import { createCourseSchema, createLessonSchema, createModuleSchema } from '../../validators/courses.schema';
-import { createNoteMetadataSchema } from '../../validators/notes.schema';
+import {
+  createCourseSchema,
+  createLessonSchema,
+  createModuleSchema,
+  updateCourseSchema,
+} from '../../validators/courses.schema';
+import { createNoteMetadataSchema, updateNoteThumbnailSchema } from '../../validators/notes.schema';
 import { createTestSchema, createTestSeriesSchema } from '../../validators/exams.schema';
 import { createAssignmentSchema, gradeAssignmentSchema } from '../../validators/assignments.schema';
 import { adminApprovePaymentOrder, adminRejectPaymentOrder } from '../../services/payment.service';
 import {
+  deleteManagedThumbnailByUrl,
   deletePrivateMasterObject,
   deleteSupabaseGeneratedFile,
   getStorageUsageStats,
   optimizeMasterPdfViaProcessor,
+  parseManagedThumbnailUrl,
   runSmartStorageCleanup,
   uploadPrivateMasterPdf,
+  uploadPublicThumbnail,
 } from '../../services/storage.service';
+import { evictThumbnailFromCache } from '../media/media.routes';
 import { supabaseAdmin } from '../../config/supabase';
 import { sendSuccess } from '../../utils/response';
 import { Errors } from '../../utils/errors';
 import { recordAuditLog } from '../../utils/audit';
-import { sanitizeSearchQuery } from '../../utils/sanitize';
+import { assertValidUuid, sanitizeSearchQuery } from '../../utils/sanitize';
 import { createInAppNotification } from '../../services/notification.service';
 
 export const adminRouter = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
+const uploadThumbnail = multer({ storage: multer.memoryStorage(), limits: { fileSize: 4 * 1024 * 1024 } });
 
 // Every single route in adminRouter strictly requires authenticated ADMIN role
 adminRouter.use(requireAuth, requireRole('ADMIN'));
+
+// Upload Course or Note Thumbnail (PNG/JPEG/WebP magic-byte validated, stored permanently in Supabase Storage)
+adminRouter.post('/thumbnails', uploadThumbnail.single('image'), async (req, res, next) => {
+  try {
+    if (!req.file) {
+      return next(Errors.badRequest('Thumbnail image file (image) is required'));
+    }
+    const rawScope = typeof req.body?.scope === 'string' ? req.body.scope.trim().toLowerCase() : 'courses';
+    const scope: 'courses' | 'notes' = rawScope === 'notes' ? 'notes' : 'courses';
+
+    const uploaded = await uploadPublicThumbnail({
+      scope,
+      buffer: req.file.buffer,
+      uploadedBy: req.user!.id,
+    });
+
+    await recordAuditLog({
+      actorId: req.user!.id,
+      actorRole: 'ADMIN',
+      action: 'THUMBNAIL_UPLOADED',
+      entityType: scope === 'notes' ? 'NOTE' : 'COURSE',
+      metadata: { scope, objectKey: uploaded.objectKey, mimeType: uploaded.mimeType },
+    });
+
+    return sendSuccess(
+      res,
+      {
+        thumbnailUrl: uploaded.thumbnailUrl,
+        mimeType: uploaded.mimeType,
+        sizeBytes: req.file.buffer.length,
+      },
+      'Thumbnail uploaded',
+      201
+    );
+  } catch (err) {
+    return next(err);
+  }
+});
 
 // Overview dashboard metrics from real database counts
 adminRouter.get('/overview', async (_req, res, next) => {
@@ -334,6 +382,7 @@ adminRouter.post('/courses', validateBody(createCourseSchema), async (req, res, 
 
     if (error || !course) return next(error);
 
+    let productId: string | null = course.product_id ?? null;
     if (!req.body.isFree) {
       const { data: product } = await supabaseAdmin
         .from('products')
@@ -351,6 +400,7 @@ adminRouter.post('/courses', validateBody(createCourseSchema), async (req, res, 
         .single();
 
       if (product) {
+        productId = product.id;
         await supabaseAdmin.from('courses').update({ product_id: product.id }).eq('id', course.id);
       }
     }
@@ -363,7 +413,132 @@ adminRouter.post('/courses', validateBody(createCourseSchema), async (req, res, 
       entityId: course.id,
     });
 
-    return sendSuccess(res, course, 'Course created', 201);
+    return sendSuccess(res, { ...course, product_id: productId }, 'Course created', 201);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+adminRouter.patch('/courses/:id', validateBody(updateCourseSchema), async (req, res, next) => {
+  try {
+    const courseId = assertValidUuid(req.params.id, 'course ID');
+    const { data: existing } = await supabaseAdmin
+      .from('courses')
+      .select('id, title, thumbnail_url, product_id')
+      .eq('id', courseId)
+      .maybeSingle();
+
+    if (!existing) {
+      return next(Errors.notFound('Course not found'));
+    }
+
+    const updates: Record<string, unknown> = {};
+    if (req.body.title !== undefined) updates.title = req.body.title;
+    if (req.body.subtitle !== undefined) updates.subtitle = req.body.subtitle;
+    if (req.body.description !== undefined) updates.description = req.body.description;
+    if (req.body.thumbnailUrl !== undefined) updates.thumbnail_url = req.body.thumbnailUrl;
+    if (req.body.status !== undefined) updates.status = req.body.status;
+
+    if (Object.keys(updates).length === 0) {
+      return next(Errors.badRequest('No course fields provided to update'));
+    }
+
+    const { data: updated, error } = await supabaseAdmin
+      .from('courses')
+      .update(updates)
+      .eq('id', courseId)
+      .select('*')
+      .single();
+
+    if (error || !updated) return next(error);
+
+    if (req.body.title !== undefined && existing.product_id) {
+      await supabaseAdmin.from('products').update({ title: req.body.title }).eq('id', existing.product_id);
+    }
+
+    // Clean up replaced managed thumbnail from Supabase Storage & LRU cache
+    if (
+      req.body.thumbnailUrl !== undefined &&
+      existing.thumbnail_url &&
+      existing.thumbnail_url !== req.body.thumbnailUrl
+    ) {
+      const parsedOld = parseManagedThumbnailUrl(existing.thumbnail_url);
+      if (parsedOld) evictThumbnailFromCache(parsedOld.scope, parsedOld.fileName);
+      await deleteManagedThumbnailByUrl(existing.thumbnail_url);
+    }
+
+    await recordAuditLog({
+      actorId: req.user!.id,
+      actorRole: 'ADMIN',
+      action: 'COURSE_UPDATED',
+      entityType: 'COURSE',
+      entityId: courseId,
+      metadata: { updatedFields: Object.keys(updates) },
+    });
+
+    return sendSuccess(res, updated, 'Course updated');
+  } catch (err) {
+    return next(err);
+  }
+});
+
+adminRouter.delete('/courses/:id', async (req, res, next) => {
+  try {
+    const courseId = assertValidUuid(req.params.id, 'course ID');
+    const { data: course } = await supabaseAdmin
+      .from('courses')
+      .select('id, title, product_id, thumbnail_url')
+      .eq('id', courseId)
+      .maybeSingle();
+
+    if (!course) {
+      return next(Errors.notFound('Course not found'));
+    }
+
+    // Deactivate linked commerce product so no new orders can be placed
+    if (course.product_id) {
+      await supabaseAdmin.from('products').update({ is_active: false }).eq('id', course.product_id);
+    } else {
+      await supabaseAdmin
+        .from('products')
+        .update({ is_active: false })
+        .eq('product_type', 'COURSE')
+        .eq('reference_id', courseId);
+    }
+
+    // Clean up uploaded course thumbnail from storage if present
+    if (course.thumbnail_url) {
+      const parsedThumb = parseManagedThumbnailUrl(course.thumbnail_url);
+      if (parsedThumb) evictThumbnailFromCache(parsedThumb.scope, parsedThumb.fileName);
+      await deleteManagedThumbnailByUrl(course.thumbnail_url);
+    }
+
+    // Attempt full deletion; if referenced by legacy records, cleanly archive so it vanishes immediately
+    let mode: 'DELETED' | 'ARCHIVED' = 'DELETED';
+    const { error: deleteErr } = await supabaseAdmin.from('courses').delete().eq('id', courseId);
+    if (deleteErr) {
+      mode = 'ARCHIVED';
+      const { error: archiveErr } = await supabaseAdmin
+        .from('courses')
+        .update({ status: 'ARCHIVED', thumbnail_url: null })
+        .eq('id', courseId);
+      if (archiveErr) return next(archiveErr);
+    }
+
+    await recordAuditLog({
+      actorId: req.user!.id,
+      actorRole: 'ADMIN',
+      action: mode === 'DELETED' ? 'COURSE_DELETED' : 'COURSE_ARCHIVED',
+      entityType: 'COURSE',
+      entityId: courseId,
+      metadata: { title: course.title, mode },
+    });
+
+    return sendSuccess(
+      res,
+      { deleted: true, mode, courseId, title: course.title },
+      `Course "${course.title}" deleted successfully.`
+    );
   } catch (err) {
     return next(err);
   }
@@ -433,6 +608,7 @@ adminRouter.post('/notes', upload.single('pdfFile'), async (req, res, next) => {
         title: meta.title,
         slug: meta.slug,
         summary: meta.summary ?? null,
+        preview_object_key: meta.thumbnailUrl ?? null,
         is_free: meta.isFree,
         access_mode: meta.accessMode,
         status: meta.status,
@@ -581,13 +757,60 @@ adminRouter.post('/notes/:id/versions', upload.single('pdfFile'), async (req, re
   }
 });
 
+adminRouter.patch('/notes/:id/thumbnail', validateBody(updateNoteThumbnailSchema), async (req, res, next) => {
+  try {
+    const noteId = assertValidUuid(req.params.id, 'note ID');
+    const { data: existing } = await supabaseAdmin
+      .from('notes')
+      .select('id, title, preview_object_key')
+      .eq('id', noteId)
+      .maybeSingle();
+
+    if (!existing) {
+      return next(Errors.notFound('Study note not found'));
+    }
+
+    const { data: updated, error } = await supabaseAdmin
+      .from('notes')
+      .update({ preview_object_key: req.body.thumbnailUrl })
+      .eq('id', noteId)
+      .select('*')
+      .single();
+
+    if (error || !updated) return next(error);
+
+    if (existing.preview_object_key && existing.preview_object_key !== req.body.thumbnailUrl) {
+      const parsedOld = parseManagedThumbnailUrl(existing.preview_object_key);
+      if (parsedOld) evictThumbnailFromCache(parsedOld.scope, parsedOld.fileName);
+      await deleteManagedThumbnailByUrl(existing.preview_object_key);
+    }
+
+    await recordAuditLog({
+      actorId: req.user!.id,
+      actorRole: 'ADMIN',
+      action: 'NOTE_THUMBNAIL_UPDATED',
+      entityType: 'NOTE',
+      entityId: noteId,
+    });
+
+    return sendSuccess(
+      res,
+      { ...updated, thumbnail_url: updated.preview_object_key ?? null },
+      'Note thumbnail updated'
+    );
+  } catch (err) {
+    return next(err);
+  }
+});
+
 adminRouter.delete('/notes/:id', async (req, res, next) => {
   try {
+    const noteId = assertValidUuid(req.params.id, 'note ID');
     const { data: note } = await supabaseAdmin
       .from('notes')
-      .select('id, title')
-      .eq('id', req.params.id)
-      .single();
+      .select('id, title, product_id, preview_object_key')
+      .eq('id', noteId)
+      .maybeSingle();
 
     if (!note) {
       return next(Errors.notFound('Study note not found'));
@@ -603,10 +826,28 @@ adminRouter.delete('/notes/:id', async (req, res, next) => {
     ]);
 
     for (const gen of generated ?? []) {
-      await deleteSupabaseGeneratedFile(gen.supabase_object_path);
+      try {
+        await deleteSupabaseGeneratedFile(gen.supabase_object_path);
+      } catch {
+        // Ignore already-purged generated files
+      }
     }
     for (const ver of versions ?? []) {
-      await deletePrivateMasterObject(ver.storage_object_key);
+      try {
+        await deletePrivateMasterObject(ver.storage_object_key);
+      } catch {
+        // Ignore already-deleted master objects
+      }
+    }
+
+    if (note.preview_object_key) {
+      const parsedThumb = parseManagedThumbnailUrl(note.preview_object_key);
+      if (parsedThumb) evictThumbnailFromCache(parsedThumb.scope, parsedThumb.fileName);
+      await deleteManagedThumbnailByUrl(note.preview_object_key);
+    }
+
+    if (note.product_id) {
+      await supabaseAdmin.from('products').update({ is_active: false }).eq('id', note.product_id);
     }
 
     await supabaseAdmin
@@ -616,7 +857,7 @@ adminRouter.delete('/notes/:id', async (req, res, next) => {
       .is('purged_at', null);
 
     await supabaseAdmin.from('note_files').delete().eq('note_id', note.id);
-    await supabaseAdmin.from('notes').update({ status: 'ARCHIVED' }).eq('id', note.id);
+    await supabaseAdmin.from('notes').update({ status: 'ARCHIVED', preview_object_key: null }).eq('id', note.id);
 
     await recordAuditLog({
       actorId: req.user!.id,
