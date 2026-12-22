@@ -13,16 +13,17 @@ const POSITIONS = [
 ] as const;
 
 /**
- * Dynamic forensic watermark overlay rendered on top of protected PDFs, course video players,
- * and CBT exams. Gently drifts every 9 seconds so any external camera photo or recording
- * carries unmistakable provenance back to the licensed student account.
+ * Dynamic forensic watermark displayed across student screens and protected learning content.
+ * Gently drifts every 9 seconds to help attribute captured material to the licensed account.
  */
 export function ForensicWatermarkOverlay({
   label,
   compact = false,
+  fixed = false,
 }: {
   label?: string;
   compact?: boolean;
+  fixed?: boolean;
 }) {
   const { profile } = useAuth();
   const [posIdx, setPosIdx] = useState(0);
@@ -52,7 +53,7 @@ export function ForensicWatermarkOverlay({
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none absolute inset-0 z-20 overflow-hidden select-none"
+      className={`pointer-events-none ${fixed ? 'fixed z-40' : 'absolute z-20'} inset-0 overflow-hidden select-none`}
     >
       <div
         className={`absolute -rotate-12 transition-all duration-1000 ${POSITIONS[posIdx]} ${

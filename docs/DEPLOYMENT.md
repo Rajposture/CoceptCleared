@@ -2,11 +2,13 @@
 
 ## 1. Supabase Setup (Database + Private Storage)
 
-1. Run all SQL migrations in `supabase/migrations/` in order (`20260101000001` through `20260101000008`).
+1. Run all SQL migrations in `supabase/migrations/` in filename order (`20260101000001` through `20260101000012`).
    - Migration `20260101000008_supabase_storage_migration.sql` provisions the three private buckets (`public = false`):
      - `jee-platform-private-masters`
      - `generated-pdfs`
      - `temp-files`
+   - Migration `20260101000012_instant_upi_activation.sql` installs the atomic UPI access-activation RPC. Apply it before deploying the API version that calls it.
+   - The current UPI flow activates access from a student's submitted UTR; it does not independently confirm bank settlement. For payment-verified production access, integrate a payment provider's signed server-side webhook before granting entitlements.
    - Direct `anon`/`authenticated` reads on those buckets are blocked by RLS; all file access is mediated by `apps/api` and `services/pdf-processor`.
 2. Collect from **Supabase Dashboard -> Project Settings -> API**:
    - `SUPABASE_URL`
@@ -44,7 +46,7 @@ Required Render environment variables for `conceptcleared-api`:
 `apps/web/capacitor.config.json` is preconfigured for Android (`com.conceptcleared.lms`) and the web app includes a native-style bottom tab bar + safe-area viewport + PWA manifest.
 
 1. Update `server.url` in `apps/web/capacitor.config.json` to your live Vercel URL (`https://your-conceptcleared-app.vercel.app`).
-2. Inside `apps/web`, install Capacitor, add Android, and enable **OS-level `FLAG_SECURE`** (blocks all Android screenshots, screen recorders, and Recents thumbnails):
+2. Inside `apps/web`, install Capacitor, add Android, and enable **OS-level `FLAG_SECURE`** (blocks Android screenshots, screen recorders, and Recents thumbnails on supported devices):
    ```powershell
    npm install @capacitor/core @capacitor/cli @capacitor/android
    npx cap add android
@@ -52,6 +54,7 @@ Required Render environment variables for `conceptcleared-api`:
    npx cap sync android
    npx cap open android
    ```
+   Web browsers cannot block operating-system screenshots or recordings. The web app uses best-effort shortcut/print deterrence, a focus-loss curtain, and visible account watermarks; do not treat these as DRM or a guarantee against capture.
 3. In Android Studio, choose **Build -> Generate Signed App Bundle / APK -> APK** to produce your release `.apk`.
    - `apps/api` automatically allows `capacitor://localhost`, `https://localhost`, and `http://localhost` via CORS with credentials enabled.
 

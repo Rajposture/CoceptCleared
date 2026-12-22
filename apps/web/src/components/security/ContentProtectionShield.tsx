@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { EyeOff, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { apiRequest } from '@/lib/api';
+import { ForensicWatermarkOverlay } from './ForensicWatermarkOverlay';
 
 type CaptureTrigger =
   | 'PRINT_SCREEN'
@@ -33,7 +34,7 @@ function isAuthOnlyRoute(pathname: string): boolean {
 }
 
 /**
- * Multi-layer ALL-SCREEN anti-screenshot, anti-print, anti-copy, and anti-screen-recording shield.
+ * Best-effort browser capture deterrence. Web pages cannot block operating-system screenshots or recordings.
  * - Active across EVERY student tab & screen (Home, Store, Courses, Study PDFs, Viewer, Tests, Chats, Profile, Checkout).
  * - Paired with full-lifecycle hardware Android FLAG_SECURE + setRecentsScreenshotEnabled(false) in the APK.
  * - Skipped for ADMIN accounts and public auth routes so administration & sign-in remain smooth.
@@ -108,7 +109,7 @@ export function ContentProtectionShield() {
       return;
     }
 
-    // Intercept browser Screen Capture / Recording API (getDisplayMedia)
+    // Block screen sharing initiated through this page; this cannot block OS-level recording tools.
     const mediaDevices = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
     const originalGetDisplayMedia = mediaDevices?.getDisplayMedia?.bind(mediaDevices);
     if (mediaDevices && originalGetDisplayMedia) {
@@ -118,7 +119,7 @@ export function ContentProtectionShield() {
           value: async () => {
             triggerCaptureCurtain(
               'SCREEN_CAPTURE_API',
-              'Screen recording is strictly blocked across all ConceptCleared screens.'
+              'Screen sharing started from this page is blocked. Operating-system recording controls are outside browser control.'
             );
             throw new DOMException('Screen recording is disabled by ConceptCleared security policy.', 'NotAllowedError');
           },
@@ -142,7 +143,7 @@ export function ContentProtectionShield() {
         }
         triggerCaptureCurtain(
           'PRINT_SCREEN',
-          'Screenshots are strictly disabled on all ConceptCleared screens.'
+          'Capture shortcut detected. Browser controls cannot block operating-system screenshots.'
         );
         return;
       }
@@ -152,7 +153,7 @@ export function ContentProtectionShield() {
         e.preventDefault();
         triggerCaptureCurtain(
           'PRINT_SCREEN',
-          'Screen capture & recording shortcuts are blocked across the entire app.'
+          'Capture shortcut detected. Protected content is watermarked, but browser controls cannot block operating-system capture.'
         );
         return;
       }
@@ -167,7 +168,7 @@ export function ContentProtectionShield() {
       // Save page (Ctrl/Cmd+S)
       if (mod && !e.shiftKey && key === 's') {
         e.preventDefault();
-        triggerCaptureCurtain('SAVE_ATTEMPT', 'Saving pages directly is disabled.');
+        triggerCaptureCurtain('SAVE_ATTEMPT', 'The browser save shortcut is blocked; browser controls cannot prevent all copying.');
         return;
       }
 
@@ -178,7 +179,7 @@ export function ContentProtectionShield() {
         (mod && !e.shiftKey && key === 'u')
       ) {
         e.preventDefault();
-        showWarning('Developer inspection is disabled on student sessions.');
+        showWarning('Browser developer tools cannot be reliably disabled; protected content is watermarked.');
         reportCaptureAttempt('DEVTOOLS_ATTEMPT');
       }
     };
@@ -192,7 +193,7 @@ export function ContentProtectionShield() {
         }
         triggerCaptureCurtain(
           'PRINT_SCREEN',
-          'Screenshots are strictly disabled on all ConceptCleared screens.'
+          'Capture shortcut detected. Browser controls cannot block operating-system screenshots.'
         );
       }
     };
@@ -280,7 +281,9 @@ export function ContentProtectionShield() {
 
   return (
     <>
-      {/* Instant Privacy Curtain (blanks screen on focus loss, Snipping Tool, background switch, or capture shortcut) */}
+      <ForensicWatermarkOverlay fixed compact />
+
+      {/* Best-effort privacy curtain while the page is hidden or loses focus. */}
       {curtainVisible && (
         <div
           aria-live="assertive"
@@ -291,15 +294,15 @@ export function ContentProtectionShield() {
             <EyeOff className="h-8 w-8" />
           </div>
           <h2 className="mt-4 text-lg font-extrabold tracking-tight">
-            {curtainReason === 'capture' ? 'Screen Capture Blocked' : 'Screen Protected'}
+            {curtainReason === 'capture' ? 'Capture Attempt Detected' : 'Screen Protected'}
           </h2>
           <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-slate-300">
-            Screenshots and screen recording are strictly disabled across all ConceptCleared screens. Tap anywhere to
-            resume studying.
+            Browser controls deter in-page capture and a visible watermark identifies the account. They cannot prevent
+            operating-system screenshots or recordings. Tap anywhere to resume.
           </p>
           <div className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold text-emerald-300">
             <ShieldCheck className="h-3.5 w-3.5" />
-            ConceptCleared DRM Shield Active
+            Capture Deterrence Active
           </div>
         </div>
       )}

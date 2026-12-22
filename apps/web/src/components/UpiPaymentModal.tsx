@@ -95,7 +95,7 @@ export function UpiPaymentModal({
           </button>
           <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
-            Instant QR generation &amp; live UTR verification
+            Instant access after UTR submission • settlement is not verified automatically
           </div>
         </div>
       </div>

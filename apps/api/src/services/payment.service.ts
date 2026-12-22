@@ -126,28 +126,40 @@ export async function submitOrderUtr(params: {
   }
   const normalizedUtr = utrCheck.normalized;
 
-  const { data: order } = await supabaseAdmin
+  const { data: order, error: orderErr } = await supabaseAdmin
     .from('payment_orders')
     .select('*')
     .eq('id', params.orderId)
     .single();
 
+  if (orderErr) {
+    if (orderErr.code === 'PGRST116') throw Errors.notFound('Payment order not found');
+    throw new Error(`Failed to load payment order: ${orderErr.message}`);
+  }
   if (!order) {
     throw Errors.notFound('Payment order not found');
   }
   if (order.user_id !== params.userId) {
     throw Errors.forbidden('You cannot submit payment details for another student order');
   }
-  if (order.status !== 'PENDING_PAYMENT') {
+  if (order.status !== 'PENDING_PAYMENT' && order.status !== 'APPROVED') {
     throw Errors.badRequest(`Cannot submit UTR when order status is ${order.status}`);
   }
-  if (new Date(order.expires_at) <= new Date()) {
-    await supabaseAdmin.from('payment_orders').update({ status: 'EXPIRED' }).eq('id', order.id);
+  if (order.status === 'APPROVED' && order.utr_number !== normalizedUtr) {
+    throw Errors.badRequest('This order has already been activated with a different UTR reference.');
+  }
+  if (order.status === 'PENDING_PAYMENT' && new Date(order.expires_at) <= new Date()) {
+    const { error: expireErr } = await supabaseAdmin
+      .from('payment_orders')
+      .update({ status: 'EXPIRED' })
+      .eq('id', order.id)
+      .eq('status', 'PENDING_PAYMENT');
+    if (expireErr) throw new Error(`Failed to expire payment order: ${expireErr.message}`);
     throw Errors.badRequest('This payment order has expired. Please create a new order.');
   }
 
-  // Check duplicate UTR across active/approved/under-review orders
-  const { data: duplicate } = await supabaseAdmin
+  // Give duplicate references a clear response; the database unique index remains the race-safe authority.
+  const { data: duplicate, error: duplicateErr } = await supabaseAdmin
     .from('payment_orders')
     .select('id, order_number')
     .ilike('utr_number', normalizedUtr)
@@ -155,6 +167,7 @@ export async function submitOrderUtr(params: {
     .neq('id', order.id)
     .maybeSingle();
 
+  if (duplicateErr) throw new Error(`Failed to check UTR uniqueness: ${duplicateErr.message}`);
   if (duplicate) {
     await recordSecurityEvent({
       userId: params.userId,
@@ -165,188 +178,31 @@ export async function submitOrderUtr(params: {
     throw Errors.conflict('This UTR / transaction reference has already been submitted for another order.');
   }
 
-  // Zero Admin Approval Wait: valid non-duplicate UPI payments unlock immediately.
-  // Admin retains full audit trail + 1-click Revoke Access in the UPI ledger.
-  const { data: product, error: prodErr } = await supabaseAdmin
-    .from('products')
-    .select('*')
-    .eq('id', order.product_id)
-    .single();
-
-  if (prodErr || !product) {
-    throw Errors.notFound('Purchased product metadata not found');
-  }
-
-  // Compute validity expiry (prefer batch end date, else programme default_validity_days, else 365 days)
-  let expiresAt = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
-  if (product.batch_id) {
-    const { data: batch } = await supabaseAdmin
-      .from('academic_batches')
-      .select('ends_at')
-      .eq('id', product.batch_id)
-      .maybeSingle();
-    if (batch?.ends_at) expiresAt = batch.ends_at;
-  } else if (product.programme_id) {
-    const { data: prog } = await supabaseAdmin
-      .from('academic_programmes')
-      .select('default_validity_days')
-      .eq('id', product.programme_id)
-      .maybeSingle();
-    const days = prog?.default_validity_days ?? 365;
-    expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
-  }
-
-  const nowIso = new Date().toISOString();
-  const { data: updated, error } = await supabaseAdmin
-    .from('payment_orders')
-    .update({
-      utr_number: normalizedUtr,
-      payer_vpa: params.payerVpa ?? null,
-      status: 'APPROVED',
-      submitted_at: nowIso,
-      verified_at: nowIso,
-    })
-    .eq('id', order.id)
-    .select('*')
-    .single();
-
-  if (error || !updated) {
-    if (error?.code === '23505') {
-      throw Errors.conflict('Duplicate UTR reference number detected.');
-    }
-    throw new Error(`Failed to activate payment order: ${error?.message}`);
-  }
-
-  // Increment coupon usage if applicable
-  if (order.coupon_id) {
-    const { data: couponRow } = await supabaseAdmin
-      .from('coupons')
-      .select('used_count')
-      .eq('id', order.coupon_id)
-      .maybeSingle();
-    if (couponRow) {
-      await supabaseAdmin
-        .from('coupons')
-        .update({ used_count: Number(couponRow.used_count || 0) + 1 })
-        .eq('id', order.coupon_id);
-    }
-  }
-
-  // Create purchase record (idempotent on payment_order_id)
-  const purchaseCode = `PUR-${nowIso.slice(0, 10).replace(/-/g, '')}-${crypto
-    .randomBytes(4)
-    .toString('hex')
-    .toUpperCase()}`;
-
-  const { data: purchase, error: purchaseErr } = await supabaseAdmin
-    .from('purchases')
-    .upsert(
-      {
-        purchase_code: purchaseCode,
-        user_id: order.user_id,
-        product_id: order.product_id,
-        payment_order_id: order.id,
-        amount_paid_inr: order.final_amount_inr,
-      },
-      { onConflict: 'payment_order_id' }
-    )
-    .select('id, purchase_code')
-    .single();
-
-  if (purchaseErr || !purchase) {
-    throw new Error(`Failed to create purchase record: ${purchaseErr?.message}`);
-  }
-
-  // Immediately activate entitlement
-  const { data: existingEnt } = await supabaseAdmin
-    .from('entitlements')
-    .select('id')
-    .eq('purchase_id', purchase.id)
-    .maybeSingle();
-
-  let entitlementId = existingEnt?.id;
-  if (!entitlementId) {
-    const { data: ent, error: entErr } = await supabaseAdmin
-      .from('entitlements')
-      .insert({
-        user_id: order.user_id,
-        purchase_id: purchase.id,
-        product_id: order.product_id,
-        product_type: product.product_type,
-        reference_id: product.reference_id,
-        status: 'ACTIVE',
-        starts_at: nowIso,
-        expires_at: expiresAt,
-      })
-      .select('id')
-      .single();
-
-    if (entErr || !ent) {
-      throw new Error(`Failed to activate entitlement: ${entErr?.message}`);
-    }
-    entitlementId = ent.id;
-  }
-
-  // If product is a COURSE, immediately upsert active enrollment
-  if (product.product_type === 'COURSE') {
-    await supabaseAdmin.from('enrollments').upsert(
-      {
-        user_id: order.user_id,
-        course_id: product.reference_id,
-        entitlement_id: entitlementId,
-        status: 'ACTIVE',
-        expires_at: expiresAt,
-      },
-      { onConflict: 'user_id,course_id' }
-    );
-  }
-
-  await recordAuditLog({
-    actorId: params.userId,
-    actorRole: 'STUDENT',
-    action: 'PAYMENT_INSTANTLY_ACTIVATED',
-    entityType: 'PAYMENT_ORDER',
-    entityId: order.id,
-    metadata: {
-      orderNumber: order.order_number,
-      utrNumber: normalizedUtr,
-      purchaseId: purchase.id,
-      entitlementId,
-      amount: order.final_amount_inr,
-    },
+  // This RPC commits the order, purchase, entitlement, enrollment, and audit records atomically.
+  // A retry with the same UTR is safe and can repair legacy partially-activated orders.
+  const { data: activation, error: activationErr } = await supabaseAdmin.rpc('activate_upi_payment', {
+    p_order_id: order.id,
+    p_user_id: params.userId,
+    p_utr_number: normalizedUtr,
+    p_payer_vpa: params.payerVpa ?? null,
   });
 
-  const productLabel =
-    product.product_type === 'COURSE'
-      ? 'Course'
-      : product.product_type === 'TEST_SERIES'
-        ? 'Test Series'
-        : product.product_type === 'BUNDLE'
-          ? 'Bundle'
-          : 'PDF';
+  if (activationErr) {
+    if (activationErr.code === '23505') {
+      await recordSecurityEvent({
+        userId: params.userId,
+        eventType: 'DUPLICATE_UTR_ATTEMPT',
+        severity: 'HIGH',
+        description: `Student attempted to reuse already-claimed UTR ${normalizedUtr} on order ${order.order_number}.`,
+      });
+      throw Errors.conflict('This UTR / transaction reference has already been submitted for another order.');
+    }
+    if (activationErr.code === 'P0001') throw Errors.badRequest(activationErr.message);
+    throw new Error(`Failed to activate payment: ${activationErr.message}`);
+  }
+  if (!activation) throw new Error('Payment activation returned no result');
 
-  await createInAppNotification({
-    userId: order.user_id,
-    category: 'PAYMENT',
-    title: `Payment Confirmed & ${productLabel} Unlocked`,
-    message: `Your payment for ${product.title} (Order ${order.order_number}) is confirmed. Your ${productLabel.toLowerCase()} is active immediately.`,
-    actionUrl:
-      product.product_type === 'NOTE'
-        ? `/viewer/${purchase.id}`
-        : product.product_type === 'COURSE'
-          ? `/courses/${product.reference_id}`
-          : product.product_type === 'TEST_SERIES'
-            ? '/tests'
-            : '/dashboard',
-  });
-
-  return {
-    ...updated,
-    purchaseId: purchase.id,
-    purchaseCode: purchase.purchase_code,
-    entitlementId,
-    expiresAt,
-  };
+  return activation;
 }
 
 export async function adminApprovePaymentOrder(params: {

@@ -246,13 +246,13 @@ export default function CheckoutVerificationPage() {
             </a>
           </div>
 
-          {/* Right: UTR Verification Form */}
+          {/* Right: UTR Submission Form */}
           <form onSubmit={handleSubmitUtr} className="flex flex-col justify-between space-y-4">
             <div className="space-y-4">
               {upiLaunched && (
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-800 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-300">
                   <strong>Paid in your UPI app?</strong> Enter your 12-digit UTR / UPI Transaction ID from your payment
-                  receipt below and tap <strong>Confirm Payment &amp; Unlock Instantly</strong> — your {productNoun.toLowerCase()}{' '}
+                  receipt below and tap <strong>Submit UTR &amp; Unlock Instantly</strong> — your {productNoun.toLowerCase()}{' '}
                   unlocks right away.
                 </div>
               )}
@@ -266,7 +266,11 @@ export default function CheckoutVerificationPage() {
               <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
                 1. Scan the QR code or tap <strong>Pay via UPI App</strong> to pay{' '}
                 <strong className="text-slate-800 dark:text-slate-200">₹{order.amountInr}</strong>.<br />
-                2. Paste your 12-digit UTR / Reference ID below for <strong>instant {productNoun.toLowerCase()} unlock</strong> (no waiting).
+                2. Submit your UTR below for <strong>instant {productNoun.toLowerCase()} access</strong> (no admin wait).
+              </p>
+              <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+                Access activates immediately when a UTR is submitted. This manual UPI flow cannot confirm bank
+                settlement automatically; submit it only after your UPI app shows the payment succeeded.
               </p>
 
               <div>
@@ -309,7 +313,7 @@ export default function CheckoutVerificationPage() {
                 disabled={submitting}
                 className="w-full rounded-xl bg-emerald-600 py-3 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-60"
               >
-                {submitting ? 'Unlocking Access...' : 'Confirm Payment & Unlock Instantly'}
+                {submitting ? 'Unlocking Access...' : 'Submit UTR & Unlock Instantly'}
               </button>
               <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
                 <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
@@ -319,7 +323,7 @@ export default function CheckoutVerificationPage() {
           </form>
         </div>
       ) : (
-        /* Post-Payment Verification Status Page (Razorpay-style) */
+        /* Access activation status */
         <div className="p-8 text-center">
           {order.status === 'APPROVED' ? (
             <CheckCircle2 className="mx-auto h-14 w-14 text-emerald-500" />
@@ -331,7 +335,7 @@ export default function CheckoutVerificationPage() {
 
           <h2 className="mt-4 text-xl font-bold">
             {order.status === 'APPROVED'
-              ? 'Payment Confirmed — Opening Your Material Now!'
+              ? 'Access Unlocked — Opening Your Material Now!'
               : order.status === 'REJECTED'
                 ? 'Order Access Revoked'
                 : order.status === 'EXPIRED'
@@ -342,10 +346,10 @@ export default function CheckoutVerificationPage() {
           <p className="mx-auto mt-2 max-w-md text-sm text-slate-500 dark:text-slate-400">
             {order.status === 'APPROVED'
               ? productType === 'COURSE'
-                ? 'Your course is unlocked with zero approval wait! Opening your course content automatically...'
+                ? 'Your course access is active with zero approval wait. Opening your course content automatically...'
                 : productType === 'TEST_SERIES'
-                  ? 'Your CBT test series is unlocked immediately! Opening tests now...'
-                  : 'Your watermarked PDF is unlocked immediately! Opening your PDF viewer now...'
+                  ? 'Your CBT test series access is active immediately. Opening tests now...'
+                  : 'Your watermarked PDF access is active immediately. Opening your PDF viewer now...'
               : 'Please create a new payment order or message us in Chats if your amount was debited.'}
           </p>
 

@@ -21,12 +21,13 @@ function normalizeLinkMap(raw: unknown): CoursePdfLinkMap {
 }
 
 export async function getCoursePdfLinkMap(): Promise<CoursePdfLinkMap> {
-  const { data } = await supabaseAdmin
+  const { data, error } = await supabaseAdmin
     .from('platform_settings')
     .select('value')
     .eq('key', COURSE_PDF_LINKS_KEY)
     .maybeSingle();
 
+  if (error) throw new Error(`Failed to load course PDF links: ${error.message}`);
   return normalizeLinkMap(data?.value);
 }
 

@@ -82,7 +82,7 @@ paymentsRouter.post(
       return sendSuccess(
         res,
         updated,
-        'Payment confirmed! Your study material is unlocked immediately.'
+        'Access unlocked immediately after UTR submission.'
       );
     } catch (err) {
       return next(err);

@@ -868,7 +868,7 @@ export default function AdminConsolePage() {
                 <CountUpNumber value={overview.totalRevenueInr} prefix="₹" />
               </div>
               <p className="relative mt-0.5 text-[11px] text-slate-400">
-                {payments.filter((p) => p.status === 'APPROVED').length} confirmed orders • Zero-wait auto unlock
+                {payments.filter((p) => p.status === 'APPROVED').length} activated orders • Zero-wait auto unlock
               </p>
 
               <div className="relative mt-4 grid grid-cols-3 divide-x divide-white/10 border-t border-white/10 pt-3.5 text-center">
