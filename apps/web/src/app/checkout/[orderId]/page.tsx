@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import QRCode from 'qrcode';
 import {
   CheckCircle2,
@@ -33,7 +33,9 @@ interface OrderQrPayload {
 
 export default function CheckoutVerificationPage() {
   const params = useParams<{ orderId: string }>();
+  const router = useRouter();
   const utrInputRef = useRef<HTMLInputElement>(null);
+  const autoRedirectedRef = useRef(false);
   const [order, setOrder] = useState<OrderQrPayload | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [utrNumber, setUtrNumber] = useState('');
@@ -74,6 +76,28 @@ export default function CheckoutVerificationPage() {
     void fetchOrder();
   }, [fetchOrder]);
 
+  // Automatically open the student's newly unlocked Course / PDF / Test Series right after instant payment unlock
+  useEffect(() => {
+    if (!order || order.status !== 'APPROVED' || autoRedirectedRef.current) return;
+    const pType = order.product?.product_type || 'NOTE';
+    let targetHref: string | null = null;
+    if (pType === 'NOTE' && order.purchaseId) {
+      targetHref = `/viewer/${order.purchaseId}`;
+    } else if (pType === 'COURSE' && order.product?.reference_id) {
+      targetHref = `/courses/${order.product.reference_id}?tab=content`;
+    } else if (pType === 'TEST_SERIES') {
+      targetHref = '/tests';
+    }
+    if (!targetHref) return;
+
+    autoRedirectedRef.current = true;
+    const dest = targetHref;
+    const timer = window.setTimeout(() => {
+      router.replace(dest);
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [order, router]);
+
   // Countdown timer while pending
   useEffect(() => {
     if (!order || order.status !== 'PENDING_PAYMENT') return;
@@ -83,13 +107,12 @@ export default function CheckoutVerificationPage() {
     return () => window.clearInterval(timer);
   }, [order]);
 
-  // Live poll while UNDER_REVIEW (5s) or PENDING_PAYMENT (6s) so instant admin approval unlocks live
+  // Light refresh while PENDING_PAYMENT in case completed in another tab
   useEffect(() => {
-    if (!order || (order.status !== 'UNDER_REVIEW' && order.status !== 'PENDING_PAYMENT')) return;
-    const intervalMs = order.status === 'UNDER_REVIEW' ? 5000 : 6000;
+    if (!order || order.status !== 'PENDING_PAYMENT') return;
     const poller = window.setInterval(() => {
       void fetchOrder();
-    }, intervalMs);
+    }, 10000);
     return () => window.clearInterval(poller);
   }, [order, fetchOrder]);
 
@@ -255,12 +278,15 @@ export default function CheckoutVerificationPage() {
                   type="text"
                   required
                   minLength={12}
-                  maxLength={30}
+                  maxLength={35}
                   value={utrNumber}
                   onChange={(e) => setUtrNumber(e.target.value)}
                   placeholder="e.g. 435512987654"
                   className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
                 />
+                <p className="mt-1 text-[11px] text-slate-400">
+                  Tip: Open your payment receipt in GPay / PhonePe / Paytm and copy the 12-digit UPI Ref / UTR number.
+                </p>
               </div>
 
               <div>
@@ -305,24 +331,22 @@ export default function CheckoutVerificationPage() {
 
           <h2 className="mt-4 text-xl font-bold">
             {order.status === 'APPROVED'
-              ? 'Payment Verified & Access Activated'
+              ? 'Payment Confirmed — Opening Your Material Now!'
               : order.status === 'REJECTED'
-                ? 'Payment Verification Rejected'
+                ? 'Order Access Revoked'
                 : order.status === 'EXPIRED'
                   ? 'Payment Order Expired'
-                  : 'Verifying Payment with Admin Bank Reconciliation...'}
+                  : 'Activating Your Instant Access...'}
           </h2>
 
           <p className="mx-auto mt-2 max-w-md text-sm text-slate-500 dark:text-slate-400">
             {order.status === 'APPROVED'
               ? productType === 'COURSE'
-                ? 'Your course enrollment is active immediately! Tap below to open lectures and course PDFs right away.'
+                ? 'Your course is unlocked with zero approval wait! Opening your course content automatically...'
                 : productType === 'TEST_SERIES'
-                  ? 'Your CBT test series is active immediately! Tap below to start attempting tests now.'
-                  : 'Your purchase is active! Tap below to view and download your personalized watermarked PDF immediately.'
-              : order.status === 'UNDER_REVIEW'
-                ? 'Finalizing your payment verification. This page refreshes automatically every 5 seconds.'
-                : 'Please create a new payment order or contact support if your amount was debited.'}
+                  ? 'Your CBT test series is unlocked immediately! Opening tests now...'
+                  : 'Your watermarked PDF is unlocked immediately! Opening your PDF viewer now...'
+              : 'Please create a new payment order or message us in Chats if your amount was debited.'}
           </p>
 
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
@@ -337,10 +361,10 @@ export default function CheckoutVerificationPage() {
             )}
             {order.status === 'APPROVED' && productType === 'COURSE' && order.product?.reference_id && (
               <Link
-                href={`/courses/${order.product.reference_id}`}
+                href={`/courses/${order.product.reference_id}?tab=content`}
                 className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-500"
               >
-                Open Course Now
+                Open Course Content Now
               </Link>
             )}
             {order.status === 'APPROVED' && productType === 'TEST_SERIES' && (

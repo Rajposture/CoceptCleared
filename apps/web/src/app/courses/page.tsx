@@ -25,7 +25,7 @@ export default function CoursesPage() {
     setLoading(true);
     const query = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
     cachedApiRequest<Course[]>(`/courses${query}`, {
-      ttlMs: 120_000,
+      ttlMs: 15_000,
       onRevalidate: (fresh) => setCourses(fresh.data as Course[]),
     })
       .then((res) => setCourses(res.data))

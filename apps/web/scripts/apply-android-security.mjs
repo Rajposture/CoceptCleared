@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /**
- * Applies hardware-level Android OS screenshot & screen-recording prevention (FLAG_SECURE)
- * to the generated Capacitor Android project (`apps/web/android`).
+ * Applies maximum hardware-level Android OS screenshot, screen-recording,
+ * and App-Switcher Recents prevention (FLAG_SECURE + setRecentsScreenshotEnabled(false))
+ * across EVERY lifecycle state in the Capacitor Android project (`apps/web/android`).
  *
- * Run once after `npx cap add android` (and automatically via `npm run android:sync`):
+ * Run via:
  *   npm --workspace=apps/web run android:secure
  */
 import fs from 'node:fs';
@@ -39,57 +40,106 @@ if (mainActivities.length === 0) {
 }
 
 for (const activityPath of mainActivities) {
-  let src = fs.readFileSync(activityPath, 'utf8');
-  if (src.includes('FLAG_SECURE')) {
-    console.log('[OK] FLAG_SECURE already enabled in', activityPath);
-    continue;
-  }
+  const src = fs.readFileSync(activityPath, 'utf8');
 
   if (activityPath.endsWith('.java')) {
     const pkgMatch = src.match(/^package\s+([^;]+);/m);
     const pkgLine = pkgMatch ? pkgMatch[0] : 'package com.conceptcleared.lms;';
     const patched = `${pkgLine}
 
+import android.os.Build;
 import android.os.Bundle;
 import android.view.WindowManager;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
+    private void enforceScreenProtection() {
+        if (getWindow() != null) {
+            getWindow().setFlags(
+                WindowManager.LayoutParams.FLAG_SECURE,
+                WindowManager.LayoutParams.FLAG_SECURE
+            );
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            setRecentsScreenshotEnabled(false);
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        enforceScreenProtection();
         super.onCreate(savedInstanceState);
-        // Hardware-level Android anti-screenshot, anti-screen-recording & recents preview protection
-        getWindow().setFlags(
-            WindowManager.LayoutParams.FLAG_SECURE,
-            WindowManager.LayoutParams.FLAG_SECURE
-        );
+        enforceScreenProtection();
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        enforceScreenProtection();
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        enforceScreenProtection();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        enforceScreenProtection();
     }
 }
 `;
     fs.writeFileSync(activityPath, patched, 'utf8');
-    console.log('[OK] Patched Java MainActivity with FLAG_SECURE:', activityPath);
+    console.log('[OK] Patched Java MainActivity with full-lifecycle FLAG_SECURE + Recents block:', activityPath);
   } else {
     const pkgMatch = src.match(/^package\s+([^\r\n]+)/m);
     const pkgLine = pkgMatch ? pkgMatch[0] : 'package com.conceptcleared.lms';
     const patched = `${pkgLine}
 
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import com.getcapacitor.BridgeActivity
 
 class MainActivity : BridgeActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        // Hardware-level Android anti-screenshot, anti-screen-recording & recents preview protection
-        window.setFlags(
+    private fun enforceScreenProtection() {
+        window?.setFlags(
             WindowManager.LayoutParams.FLAG_SECURE,
             WindowManager.LayoutParams.FLAG_SECURE
         )
+        window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            setRecentsScreenshotEnabled(false)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enforceScreenProtection()
+        super.onCreate(savedInstanceState)
+        enforceScreenProtection()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        enforceScreenProtection()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        enforceScreenProtection()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        enforceScreenProtection()
     }
 }
 `;
     fs.writeFileSync(activityPath, patched, 'utf8');
-    console.log('[OK] Patched Kotlin MainActivity with FLAG_SECURE:', activityPath);
+    console.log('[OK] Patched Kotlin MainActivity with full-lifecycle FLAG_SECURE + Recents block:', activityPath);
   }
 }
 

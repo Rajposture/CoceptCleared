@@ -11,13 +11,11 @@ import {
   FileUp,
   FolderPlus,
   GraduationCap,
-  Link2,
   Loader2,
   Pencil,
   Plus,
   Sparkles,
   Trash2,
-  Unlink,
   Video,
   X,
 } from 'lucide-react';
@@ -75,14 +73,12 @@ function makeUniqueSlug(label: string, index = 0): string {
 export function AdminCoursesTab({
   programmes,
   subjects,
-  allNotes,
   onOpenGuide,
   onSuccess,
   onError,
 }: {
   programmes: OptionItem[];
   subjects: OptionItem[];
-  allNotes: EditableNote[];
   onOpenGuide: () => void;
   onSuccess: (msg: string) => void;
   onError: (msg: string) => void;
@@ -108,6 +104,7 @@ export function AdminCoursesTab({
   const [subtitle, setSubtitle] = useState('');
   const [description, setDescription] = useState('');
   const [thumbnailUrl, setThumbnailUrl] = useState<string | null>(null);
+  const [step1ThumbUploading, setStep1ThumbUploading] = useState(false);
   const [programmeId, setProgrammeId] = useState(programmes[0]?.id ?? '');
   const [isFree, setIsFree] = useState(false);
   const [priceInr, setPriceInr] = useState('499');
@@ -132,13 +129,10 @@ export function AdminCoursesTab({
   const [newPdfChapterName, setNewPdfChapterName] = useState('');
   const [creatingPdfChapter, setCreatingPdfChapter] = useState(false);
   const [pdfIsFree, setPdfIsFree] = useState(false);
-  const [pdfPriceInr, setPdfPriceInr] = useState('99');
   const [pdfThumbnailUrl, setPdfThumbnailUrl] = useState<string | null>(null);
+  const [step2ThumbUploading, setStep2ThumbUploading] = useState(false);
   const [pdfQueue, setPdfQueue] = useState<QueuedPdfItem[]>([]);
   const [attachedPdfs, setAttachedPdfs] = useState<AttachedCoursePdf[]>([]);
-  const [existingPdfToAttach, setExistingPdfToAttach] = useState('');
-  const [attachingExisting, setAttachingExisting] = useState(false);
-  const [detachingPdfId, setDetachingPdfId] = useState<string | null>(null);
   const [deletingPdfId, setDeletingPdfId] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number } | null>(null);
   const [submittingPdf, setSubmittingPdf] = useState(false);
@@ -295,12 +289,7 @@ export function AdminCoursesTab({
     void loadCourseModules(lessonCourseId);
   }, [lessonCourseId, loadCourseModules]);
 
-  const attachableExistingNotes = useMemo(() => {
-    const alreadyIds = new Set(attachedPdfs.map((p) => p.id));
-    return allNotes.filter((n) => !alreadyIds.has(n.id));
-  }, [allNotes, attachedPdfs]);
-
-  // Helper to upload a PDF file directly bound to a specific courseId
+  // Helper to upload a Course-exclusive PDF directly bound to a specific courseId (never shown in standalone Study PDFs)
   const uploadSingleCoursePdf = async (params: {
     file: File;
     title: string;
@@ -586,7 +575,7 @@ export function AdminCoursesTab({
           chapterId: pdfChapterId || undefined,
           thumbnailUrl: pdfThumbnailUrl,
           isFree: pdfIsFree,
-          priceInr: pdfPriceInr,
+          priceInr: '0',
           index: i,
         });
         successCount += 1;
@@ -619,52 +608,10 @@ export function AdminCoursesTab({
     }
   };
 
-  const handleAttachExistingPdf = async () => {
-    if (!pdfCourseId || !existingPdfToAttach) return;
-    setAttachingExisting(true);
-    try {
-      const res = await apiRequest('/admin/courses/' + pdfCourseId + '/notes', {
-        method: 'POST',
-        auth: true,
-        body: { noteId: existingPdfToAttach },
-      });
-      invalidateCache('pub:');
-      invalidateCache('auth:');
-      setExistingPdfToAttach('');
-      await Promise.all([loadAttachedPdfs(pdfCourseId), loadCourses()]);
-      onSuccess(res.message || 'Existing PDF attached to course content.');
-    } catch (err) {
-      onError(err instanceof ApiClientError ? err.message : 'Unable to attach existing PDF');
-    } finally {
-      setAttachingExisting(false);
-    }
-  };
-
-  const handleDetachPdfFromCourse = async (noteId: string, noteTitle: string) => {
-    if (!pdfCourseId) return;
-    setDetachingPdfId(noteId);
-    try {
-      await apiRequest(`/admin/courses/${pdfCourseId}/notes/${noteId}`, {
-        method: 'DELETE',
-        auth: true,
-      });
-      invalidateCache('pub:');
-      invalidateCache('auth:');
-      setAttachedPdfs((prev) => prev.filter((p) => p.id !== noteId));
-      if (editingAttachedPdfId === noteId) setEditingAttachedPdfId(null);
-      await loadCourses();
-      onSuccess(`Removed "${noteTitle}" from this course (still saved in Master PDFs library).`);
-    } catch (err) {
-      onError(err instanceof ApiClientError ? err.message : 'Unable to unlink PDF');
-    } finally {
-      setDetachingPdfId(null);
-    }
-  };
-
   const handleDeleteAttachedPdf = async (noteId: string, noteTitle: string) => {
     const confirmed =
       typeof window === 'undefined' ||
-      window.confirm(`Permanently delete "${noteTitle}" from both this course and Master PDFs?`);
+      window.confirm(`Permanently delete "${noteTitle}" from this course?`);
     if (!confirmed) return;
     setDeletingPdfId(noteId);
     try {
@@ -674,7 +621,7 @@ export function AdminCoursesTab({
       setAttachedPdfs((prev) => prev.filter((p) => p.id !== noteId));
       if (editingAttachedPdfId === noteId) setEditingAttachedPdfId(null);
       await loadCourses();
-      onSuccess(`Deleted "${noteTitle}".`);
+      onSuccess(`Deleted "${noteTitle}" from course content.`);
     } catch (err) {
       onError(err instanceof ApiClientError ? err.message : 'Unable to delete PDF');
     } finally {
@@ -1053,8 +1000,9 @@ export function AdminCoursesTab({
                   scope="courses"
                   value={thumbnailUrl}
                   onChange={setThumbnailUrl}
+                  onUploadingChange={setStep1ThumbUploading}
                   compact
-                  label="Course Cover Thumbnail (16:9 — Shown on Student Home & Store)"
+                  label="Course Cover Thumbnail (16:9 — Shown on Student Home, Store & Course Page)"
                 />
               </div>
 
@@ -1185,10 +1133,15 @@ export function AdminCoursesTab({
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <button
                 type="submit"
-                disabled={submittingCourse}
+                disabled={submittingCourse || step1ThumbUploading}
                 className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition active:scale-[0.99] hover:bg-slate-800 disabled:opacity-60 dark:bg-baby-500 dark:hover:bg-baby-600 sm:w-auto"
               >
-                {submittingCourse ? (
+                {step1ThumbUploading ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Uploading Cover Thumbnail...
+                  </>
+                ) : submittingCourse ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
                     {step1ProgressLabel || 'Publishing...'}
@@ -1226,11 +1179,11 @@ export function AdminCoursesTab({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                  Step 2: Add &amp; Manage PDFs Inside a Course
+                  Step 2: Add &amp; Manage Course-Exclusive PDFs
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  Every PDF added here is linked directly to the selected course&apos;s Content tab and auto-unlocks for
-                  enrolled students.
+                  PDFs uploaded here stay strictly inside this Course&apos;s Content tab (they never appear in standalone
+                  Study PDFs) and auto-unlock for enrolled students.
                 </p>
               </div>
               {pdfQueue.length > 0 && (
@@ -1272,10 +1225,10 @@ export function AdminCoursesTab({
                   </select>
                 </div>
 
-                {/* Option A: Upload Brand-New PDFs */}
+                {/* Upload Course-Exclusive PDFs */}
                 <form onSubmit={handleUploadCoursePdfs} className="space-y-3.5 rounded-2xl border border-slate-200/80 bg-slate-50/50 p-3.5 dark:border-slate-800 dark:bg-slate-950/40 sm:p-4">
                   <div className="text-xs font-bold text-slate-900 dark:text-white">
-                    Option A — Upload New PDFs into &ldquo;{selectedPdfCourse?.title}&rdquo;
+                    Upload PDFs Strictly Inside &ldquo;{selectedPdfCourse?.title}&rdquo;
                   </div>
 
                   <div className="grid gap-3 md:grid-cols-2">
@@ -1342,18 +1295,8 @@ export function AdminCoursesTab({
                           checked={pdfIsFree}
                           onChange={(e) => setPdfIsFree(e.target.checked)}
                         />
-                        Free Preview PDF
+                        Allow as Free Preview PDF (otherwise unlocks with Course)
                       </label>
-                      {!pdfIsFree && (
-                        <input
-                          type="number"
-                          min={0}
-                          value={pdfPriceInr}
-                          onChange={(e) => setPdfPriceInr(e.target.value)}
-                          placeholder="Standalone ₹"
-                          className="w-32 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
-                        />
-                      )}
                     </div>
 
                     <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-dashed border-baby-400 bg-white px-3.5 py-3 text-xs transition hover:bg-baby-50/50 dark:border-baby-700 dark:bg-slate-900 md:col-span-2">
@@ -1447,7 +1390,8 @@ export function AdminCoursesTab({
                         scope="notes"
                         value={pdfThumbnailUrl}
                         onChange={setPdfThumbnailUrl}
-                        label="Optional PDF Cover Thumbnail"
+                        onUploadingChange={setStep2ThumbUploading}
+                        label="Optional Thumbnail for These PDFs (To set the Course cover, tap Edit on the course below)"
                         compact
                       />
                     </div>
@@ -1455,57 +1399,26 @@ export function AdminCoursesTab({
 
                   <button
                     type="submit"
-                    disabled={submittingPdf || !pdfCourseId || !pdfSubjectId || pdfQueue.length === 0}
+                    disabled={submittingPdf || step2ThumbUploading || !pdfCourseId || !pdfSubjectId || pdfQueue.length === 0}
                     className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-slate-800 disabled:opacity-50 dark:bg-baby-600 dark:hover:bg-baby-500"
                   >
-                    {submittingPdf && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                    {submittingPdf && uploadProgress
-                      ? `Uploading ${uploadProgress.current} of ${uploadProgress.total}...`
-                      : pdfQueue.length > 1
-                        ? `Upload All ${pdfQueue.length} PDFs to Course`
-                        : 'Upload PDF to Course Content'}
+                    {(submittingPdf || step2ThumbUploading) && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    {step2ThumbUploading
+                      ? 'Uploading Thumbnail...'
+                      : submittingPdf && uploadProgress
+                        ? `Uploading ${uploadProgress.current} of ${uploadProgress.total}...`
+                        : pdfQueue.length > 1
+                          ? `Upload All ${pdfQueue.length} PDFs to Course`
+                          : 'Upload PDF to Course Content'}
                   </button>
                 </form>
-
-                {/* Option B: 1-Click Attach an Existing Master PDF */}
-                {attachableExistingNotes.length > 0 && (
-                  <div className="space-y-2.5 rounded-2xl border border-indigo-200/80 bg-indigo-50/40 p-3.5 dark:border-indigo-900/50 dark:bg-indigo-950/20 sm:p-4">
-                    <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
-                      <Link2 className="h-3.5 w-3.5 text-indigo-500" />
-                      Option B — Attach an Already-Uploaded Master PDF (No Re-upload Needed!)
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      <select
-                        value={existingPdfToAttach}
-                        onChange={(e) => setExistingPdfToAttach(e.target.value)}
-                        className="min-w-[200px] flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium dark:border-slate-700 dark:bg-slate-900"
-                      >
-                        <option value="">Pick an existing Master PDF from your library...</option>
-                        {attachableExistingNotes.map((n) => (
-                          <option key={n.id} value={n.id}>
-                            {n.title} ({n.subjects?.name || 'Subject'} • {n.is_free ? 'Free' : `₹${n.products?.price_inr ?? 0}`})
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        disabled={!existingPdfToAttach || attachingExisting}
-                        onClick={() => void handleAttachExistingPdf()}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-500 disabled:opacity-50"
-                      >
-                        {attachingExisting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Link2 className="h-3.5 w-3.5" />}
-                        Attach to Course
-                      </button>
-                    </div>
-                  </div>
-                )}
 
                 {/* Currently Attached PDFs Inside This Course */}
                 {selectedPdfCourse && (
                   <div className="space-y-2.5 border-t border-slate-100 pt-4 dark:border-slate-800">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
-                        PDFs Live Inside &ldquo;{selectedPdfCourse.title}&rdquo; ({attachedPdfs.length})
+                        Course-Only PDFs Inside &ldquo;{selectedPdfCourse.title}&rdquo; ({attachedPdfs.length})
                       </span>
                       <Link
                         href={`/courses/${selectedPdfCourse.id}`}
@@ -1517,8 +1430,7 @@ export function AdminCoursesTab({
 
                     {attachedPdfs.length === 0 ? (
                       <div className="rounded-xl border border-dashed border-slate-300 p-4 text-center text-xs text-slate-500 dark:border-slate-700">
-                        No PDFs inside this course yet. Upload new PDFs in Option A or attach an existing Master PDF in
-                        Option B above.
+                        No PDFs inside this course yet. Upload PDFs above to add them exclusively to this course.
                       </div>
                     ) : (
                       <div className="space-y-2">
@@ -1546,7 +1458,7 @@ export function AdminCoursesTab({
                                     <div className="truncate text-[10px] text-slate-500">
                                       {pdf.subjects?.name || 'Subject'}
                                       {pdf.chapters?.name ? ` • ${pdf.chapters.name}` : ' • Direct'} •{' '}
-                                      {pdf.is_free ? 'Free' : `₹${pdf.products?.price_inr ?? 0}`} • v
+                                      {pdf.is_free ? 'Free Preview' : 'Course Enrolled'} • v
                                       {pdf.current_version}
                                     </div>
                                   </div>
@@ -1566,16 +1478,6 @@ export function AdminCoursesTab({
                                   </button>
                                   <button
                                     type="button"
-                                    disabled={detachingPdfId === pdf.id}
-                                    onClick={() => void handleDetachPdfFromCourse(pdf.id, pdf.title)}
-                                    title="Remove from this course only"
-                                    className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-700 hover:bg-amber-100 disabled:opacity-50 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-300"
-                                  >
-                                    <Unlink className="h-3 w-3" />
-                                    <span className="hidden sm:inline">Unlink</span>
-                                  </button>
-                                  <button
-                                    type="button"
                                     disabled={deletingPdfId === pdf.id}
                                     onClick={() => void handleDeleteAttachedPdf(pdf.id, pdf.title)}
                                     aria-label={`Delete ${pdf.title}`}
@@ -1590,12 +1492,18 @@ export function AdminCoursesTab({
                                   note={pdf}
                                   programmes={programmes}
                                   subjects={subjects}
+                                  courseExclusive
                                   onClose={() => setEditingAttachedPdfId(null)}
                                   onSaved={(updated) => {
                                     setAttachedPdfs((prev) =>
                                       prev.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))
                                     );
                                     setEditingAttachedPdfId(null);
+                                  }}
+                                  onThumbnailSaved={(updated) => {
+                                    setAttachedPdfs((prev) =>
+                                      prev.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))
+                                    );
                                   }}
                                   onSuccess={onSuccess}
                                   onError={onError}
@@ -1923,6 +1831,11 @@ export function AdminCoursesTab({
                         prev.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))
                       );
                       setEditingCourseId(null);
+                    }}
+                    onThumbnailSaved={(updated) => {
+                      setCourses((prev) =>
+                        prev.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))
+                      );
                     }}
                     onSuccess={onSuccess}
                     onError={onError}

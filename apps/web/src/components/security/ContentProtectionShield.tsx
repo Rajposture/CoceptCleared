@@ -22,20 +22,22 @@ function isEditableElement(target: EventTarget | null): boolean {
   return Boolean(target.closest('input, textarea, select, [contenteditable="true"]'));
 }
 
-function isProtectedStudyRoute(pathname: string): boolean {
+function isAuthOnlyRoute(pathname: string): boolean {
   return (
-    pathname.startsWith('/viewer') ||
-    pathname.startsWith('/courses/') ||
-    pathname.startsWith('/notes') ||
-    pathname.startsWith('/exams/')
+    pathname.startsWith('/login') ||
+    pathname.startsWith('/register') ||
+    pathname.startsWith('/forgot-password') ||
+    pathname.startsWith('/reset-password') ||
+    pathname.startsWith('/verify-email')
   );
 }
 
 /**
- * Multi-layer client anti-screenshot, anti-print, and anti-screen-capture shield.
- * - Paired with hardware-level Android FLAG_SECURE in the Capacitor APK.
- * - Skipped for ADMIN users so platform management remains unrestricted.
- * - Never blocks typing, copying, or pasting inside inputs/textareas (e.g. UTR or Chat).
+ * Multi-layer ALL-SCREEN anti-screenshot, anti-print, anti-copy, and anti-screen-recording shield.
+ * - Active across EVERY student tab & screen (Home, Store, Courses, Study PDFs, Viewer, Tests, Chats, Profile, Checkout).
+ * - Paired with full-lifecycle hardware Android FLAG_SECURE + setRecentsScreenshotEnabled(false) in the APK.
+ * - Skipped for ADMIN accounts and public auth routes so administration & sign-in remain smooth.
+ * - Never blocks typing or pasting inside inputs/textareas (e.g. UTR, Search, or Student Chat).
  */
 export function ContentProtectionShield() {
   const pathname = usePathname();
@@ -49,7 +51,7 @@ export function ContentProtectionShield() {
   const captureHoldTimerRef = useRef<number | null>(null);
 
   const isAdmin = profile?.role === 'ADMIN';
-  const protectedRoute = isProtectedStudyRoute(pathname);
+  const shieldActive = !isAdmin && !isAuthOnlyRoute(pathname);
 
   const showWarning = useCallback((message: string) => {
     setWarningToast(message);
@@ -82,15 +84,48 @@ export function ContentProtectionShield() {
       if (captureHoldTimerRef.current !== null) window.clearTimeout(captureHoldTimerRef.current);
       captureHoldTimerRef.current = window.setTimeout(() => {
         setCurtainVisible(false);
-      }, 2200);
+      }, 2400);
     },
     [reportCaptureAttempt, showWarning]
   );
 
+  // Apply non-selectable / no-callout CSS class across every student screen
   useEffect(() => {
-    if (isAdmin) {
+    if (typeof document === 'undefined') return;
+    if (shieldActive) {
+      document.body.classList.add('cc-student-shield');
+    } else {
+      document.body.classList.remove('cc-student-shield');
+    }
+    return () => {
+      document.body.classList.remove('cc-student-shield');
+    };
+  }, [shieldActive]);
+
+  useEffect(() => {
+    if (!shieldActive) {
       setCurtainVisible(false);
       return;
+    }
+
+    // Intercept browser Screen Capture / Recording API (getDisplayMedia)
+    const mediaDevices = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
+    const originalGetDisplayMedia = mediaDevices?.getDisplayMedia?.bind(mediaDevices);
+    if (mediaDevices && originalGetDisplayMedia) {
+      try {
+        Object.defineProperty(mediaDevices, 'getDisplayMedia', {
+          configurable: true,
+          value: async () => {
+            triggerCaptureCurtain(
+              'SCREEN_CAPTURE_API',
+              'Screen recording is strictly blocked across all ConceptCleared screens.'
+            );
+            throw new DOMException('Screen recording is disabled by ConceptCleared security policy.', 'NotAllowedError');
+          },
+        });
+      } catch {
+        // Ignore read-only mediaDevices implementations
+      }
     }
 
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -107,7 +142,7 @@ export function ContentProtectionShield() {
         }
         triggerCaptureCurtain(
           'PRINT_SCREEN',
-          'Screenshots are disabled on ConceptCleared. Protected content is licensed to your account.'
+          'Screenshots are strictly disabled on all ConceptCleared screens.'
         );
         return;
       }
@@ -117,7 +152,7 @@ export function ContentProtectionShield() {
         e.preventDefault();
         triggerCaptureCurtain(
           'PRINT_SCREEN',
-          'Screen capture & recording shortcuts are blocked on protected study material.'
+          'Screen capture & recording shortcuts are blocked across the entire app.'
         );
         return;
       }
@@ -125,14 +160,14 @@ export function ContentProtectionShield() {
       // Print (Ctrl/Cmd+P)
       if (mod && key === 'p') {
         e.preventDefault();
-        triggerCaptureCurtain('PRINT_ATTEMPT', 'Printing is disabled to protect copyrighted MHT-CET notes.');
+        triggerCaptureCurtain('PRINT_ATTEMPT', 'Printing is disabled to protect copyrighted MHT-CET content.');
         return;
       }
 
       // Save page (Ctrl/Cmd+S)
       if (mod && !e.shiftKey && key === 's') {
         e.preventDefault();
-        triggerCaptureCurtain('SAVE_ATTEMPT', 'Saving protected pages directly is disabled.');
+        triggerCaptureCurtain('SAVE_ATTEMPT', 'Saving pages directly is disabled.');
         return;
       }
 
@@ -157,9 +192,13 @@ export function ContentProtectionShield() {
         }
         triggerCaptureCurtain(
           'PRINT_SCREEN',
-          'Screenshots are disabled on ConceptCleared. Protected content is licensed to your account.'
+          'Screenshots are strictly disabled on all ConceptCleared screens.'
         );
       }
+    };
+
+    const handleBeforePrint = () => {
+      triggerCaptureCurtain('PRINT_ATTEMPT', 'Printing is disabled on ConceptCleared.');
     };
 
     const handleContextMenu = (e: MouseEvent) => {
@@ -173,16 +212,12 @@ export function ContentProtectionShield() {
     };
 
     const handleCopy = (e: ClipboardEvent) => {
-      if (!protectedRoute || isEditableElement(e.target)) return;
+      if (isEditableElement(e.target)) return;
       e.preventDefault();
-      showWarning('Copying protected study content is restricted.');
+      showWarning('Copying content is disabled on student sessions.');
     };
 
     const handleVisibilityChange = () => {
-      if (!protectedRoute) {
-        setCurtainVisible(false);
-        return;
-      }
       if (document.hidden) {
         setCurtainReason('focus');
         setCurtainVisible(true);
@@ -192,7 +227,6 @@ export function ContentProtectionShield() {
     };
 
     const handleWindowBlur = () => {
-      if (!protectedRoute) return;
       // Do NOT trigger curtain when focus enters an embedded YouTube/PDF iframe inside the app
       window.setTimeout(() => {
         if (document.activeElement?.tagName === 'IFRAME') return;
@@ -209,6 +243,7 @@ export function ContentProtectionShield() {
 
     window.addEventListener('keydown', handleKeyDown, { capture: true });
     window.addEventListener('keyup', handleKeyUp, { capture: true });
+    window.addEventListener('beforeprint', handleBeforePrint);
     document.addEventListener('contextmenu', handleContextMenu);
     document.addEventListener('dragstart', handleDragStart);
     document.addEventListener('copy', handleCopy);
@@ -217,8 +252,19 @@ export function ContentProtectionShield() {
     window.addEventListener('focus', handleWindowFocus);
 
     return () => {
+      if (mediaDevices && originalGetDisplayMedia) {
+        try {
+          Object.defineProperty(mediaDevices, 'getDisplayMedia', {
+            configurable: true,
+            value: originalGetDisplayMedia,
+          });
+        } catch {
+          // Ignore
+        }
+      }
       window.removeEventListener('keydown', handleKeyDown, { capture: true });
       window.removeEventListener('keyup', handleKeyUp, { capture: true });
+      window.removeEventListener('beforeprint', handleBeforePrint);
       document.removeEventListener('contextmenu', handleContextMenu);
       document.removeEventListener('dragstart', handleDragStart);
       document.removeEventListener('copy', handleCopy);
@@ -228,9 +274,9 @@ export function ContentProtectionShield() {
       if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
       if (captureHoldTimerRef.current !== null) window.clearTimeout(captureHoldTimerRef.current);
     };
-  }, [isAdmin, protectedRoute, reportCaptureAttempt, showWarning, triggerCaptureCurtain]);
+  }, [shieldActive, reportCaptureAttempt, showWarning, triggerCaptureCurtain]);
 
-  if (isAdmin) return null;
+  if (!shieldActive) return null;
 
   return (
     <>
@@ -245,24 +291,24 @@ export function ContentProtectionShield() {
             <EyeOff className="h-8 w-8" />
           </div>
           <h2 className="mt-4 text-lg font-extrabold tracking-tight">
-            {curtainReason === 'capture' ? 'Screen Capture Blocked' : 'Content Protected'}
+            {curtainReason === 'capture' ? 'Screen Capture Blocked' : 'Screen Protected'}
           </h2>
           <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-slate-300">
-            Screenshots, screen recording, and external captures are restricted on ConceptCleared to protect
-            copyrighted MHT-CET study materials.
+            Screenshots and screen recording are strictly disabled across all ConceptCleared screens. Tap anywhere to
+            resume studying.
           </p>
-          <span className="mt-5 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-4 py-1.5 text-[11px] font-semibold text-slate-200">
-            <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-            Tap or return focus to resume studying
-          </span>
+          <div className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold text-emerald-300">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            ConceptCleared DRM Shield Active
+          </div>
         </div>
       )}
 
-      {/* Sleek Non-Blocking Security Warning Toast */}
-      {warningToast && !curtainVisible && (
+      {/* Non-intrusive security toast */}
+      {warningToast && (
         <div
-          role="alert"
-          className="fixed inset-x-3 top-16 z-[9998] mx-auto flex max-w-md items-center gap-2.5 rounded-2xl border border-rose-500/35 bg-slate-950/95 px-4 py-3 text-xs font-semibold text-white shadow-2xl backdrop-blur-xl sm:top-20"
+          role="status"
+          className="fixed left-1/2 top-4 z-[9998] flex w-[92vw] max-w-md -translate-x-1/2 items-center gap-2.5 rounded-2xl border border-rose-500/30 bg-slate-950/95 px-4 py-3 text-xs font-semibold text-white shadow-2xl backdrop-blur-md"
         >
           <ShieldAlert className="h-4 w-4 shrink-0 text-rose-400" />
           <span className="leading-snug">{warningToast}</span>

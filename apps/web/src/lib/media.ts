@@ -13,7 +13,8 @@ export function resolveThumbnailUrl(url?: string | null): string | null {
   const trimmed = url.trim();
   if (!trimmed) return null;
   if (trimmed.startsWith(MANAGED_THUMB_PREFIX)) {
-    return `${getApiBaseUrl()}${trimmed}`;
+    const apiRoot = getApiBaseUrl().replace(/\/api\/v1$/i, '');
+    return `${apiRoot}${trimmed}`;
   }
   if (/^https:\/\/[^\s<>"']+$/i.test(trimmed)) {
     return trimmed;
@@ -21,16 +22,20 @@ export function resolveThumbnailUrl(url?: string | null): string | null {
   return null;
 }
 
-const ALLOWED_THUMB_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+const IMAGE_FILE_EXT_RE = /\.(png|jpe?g|webp|bmp|gif|avif|heic|heif)$/i;
+const STRICT_DIRECT_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const MAX_RAW_INPUT_BYTES = 12 * 1024 * 1024; // 12 MB raw before client resize
 
 /**
- * Client-side 16:9 thumbnail optimizer: crops/resizes large camera or Canva exports
- * down to a crisp max 960x540 JPEG (~55-95 KB) for instant loading on mobile networks.
+ * Client-side 16:9 thumbnail optimizer: crops/resizes large camera, phone gallery, or Canva exports
+ * down to a crisp max 960x540 JPEG (~55-120 KB) for instant loading on mobile networks.
  */
 export async function prepareThumbnailFile(file: File): Promise<File> {
-  if (!ALLOWED_THUMB_TYPES.has(file.type)) {
-    throw new Error('Please choose a PNG, JPG, or WebP image.');
+  const looksLikeImage =
+    file.type.startsWith('image/') ||
+    (file.type === '' && IMAGE_FILE_EXT_RE.test(file.name));
+  if (!looksLikeImage) {
+    throw new Error('Please choose a valid image file (PNG, JPG, or WebP).');
   }
   if (file.size > MAX_RAW_INPUT_BYTES) {
     throw new Error('Image is too large (max 12 MB before compression).');
@@ -93,8 +98,8 @@ export async function prepareThumbnailFile(file: File): Promise<File> {
       URL.revokeObjectURL(objectUrl);
     }
   } catch {
-    if (file.size <= 4 * 1024 * 1024) return file;
-    throw new Error('Unable to process this image. Please try a JPG or PNG under 4 MB.');
+    if (STRICT_DIRECT_TYPES.has(file.type) && file.size <= 4 * 1024 * 1024) return file;
+    throw new Error('Unable to process this image. Please try a JPG, PNG, or WebP under 4 MB.');
   }
 }
 

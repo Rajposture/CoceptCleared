@@ -62,6 +62,7 @@ export function AdminCourseEditPanel({
   programmes,
   subjects,
   onSaved,
+  onThumbnailSaved,
   onClose,
   onSuccess,
   onError,
@@ -70,6 +71,7 @@ export function AdminCourseEditPanel({
   programmes: AdminOptionItem[];
   subjects: AdminOptionItem[];
   onSaved: (updated: EditableCourse) => void;
+  onThumbnailSaved?: (updated: EditableCourse) => void;
   onClose: () => void;
   onSuccess: (msg: string) => void;
   onError: (msg: string) => void;
@@ -89,6 +91,8 @@ export function AdminCourseEditPanel({
     course.products?.mrp_inr ? String(course.products.mrp_inr) : ''
   );
   const [thumbnailUrl, setThumbnailUrl] = useState<string | null>(course.thumbnail_url ?? null);
+  const [thumbUploading, setThumbUploading] = useState(false);
+  const [autoSavingThumb, setAutoSavingThumb] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // Curriculum editing (Modules & Video Lessons)
@@ -144,6 +148,26 @@ export function AdminCourseEditPanel({
       void loadCurriculum();
     }
   }, [curriculumOpen, loadCurriculum]);
+
+  const handleThumbnailChange = async (nextUrl: string | null) => {
+    setThumbnailUrl(nextUrl);
+    setAutoSavingThumb(true);
+    try {
+      const res = await apiRequest<EditableCourse>(`/admin/courses/${course.id}`, {
+        method: 'PATCH',
+        auth: true,
+        body: { thumbnailUrl: nextUrl },
+      });
+      invalidateCache('pub:');
+      invalidateCache('auth:');
+      onThumbnailSaved?.(res.data);
+      onSuccess(nextUrl ? 'Course cover thumbnail saved & live!' : 'Course cover thumbnail removed.');
+    } catch (err) {
+      onError(err instanceof ApiClientError ? err.message : 'Unable to save course thumbnail');
+    } finally {
+      setAutoSavingThumb(false);
+    }
+  };
 
   const handleSaveCourse = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -471,9 +495,14 @@ export function AdminCourseEditPanel({
             <ThumbnailUploader
               scope="courses"
               value={thumbnailUrl}
-              onChange={setThumbnailUrl}
+              onChange={(nextUrl) => void handleThumbnailChange(nextUrl)}
+              onUploadingChange={setThumbUploading}
               compact
-              label="Course Cover Thumbnail (16:9)"
+              label={
+                autoSavingThumb
+                  ? 'Saving course cover thumbnail...'
+                  : 'Course Cover Thumbnail (16:9 — Saves automatically on upload!)'
+              }
             />
           </div>
         </div>
@@ -481,11 +510,19 @@ export function AdminCourseEditPanel({
         <div className="flex flex-wrap items-center gap-2 pt-1">
           <button
             type="submit"
-            disabled={saving}
+            disabled={saving || thumbUploading || autoSavingThumb}
             className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-slate-800 disabled:opacity-60 dark:bg-baby-600 dark:hover:bg-baby-500"
           >
-            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
-            {saving ? 'Saving...' : 'Save Course Changes'}
+            {saving || thumbUploading || autoSavingThumb ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Save className="h-3.5 w-3.5" />
+            )}
+            {thumbUploading || autoSavingThumb
+              ? 'Saving Thumbnail...'
+              : saving
+                ? 'Saving...'
+                : 'Save Course Changes'}
           </button>
           <button
             type="button"

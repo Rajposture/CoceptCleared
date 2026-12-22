@@ -165,43 +165,8 @@ export async function submitOrderUtr(params: {
     throw Errors.conflict('This UTR / transaction reference has already been submitted for another order.');
   }
 
-  // Anti-fraud repeat-offender protection: if user has >= 2 previously rejected/revoked orders, hold for manual admin review
-  const { count: priorRejectedCount } = await supabaseAdmin
-    .from('payment_orders')
-    .select('id', { count: 'exact', head: true })
-    .eq('user_id', params.userId)
-    .eq('status', 'REJECTED');
-
-  if ((priorRejectedCount ?? 0) >= 2) {
-    const nowIso = new Date().toISOString();
-    const { data: heldOrder } = await supabaseAdmin
-      .from('payment_orders')
-      .update({
-        utr_number: normalizedUtr,
-        payer_vpa: params.payerVpa || null,
-        status: 'UNDER_REVIEW',
-        submitted_at: nowIso,
-      })
-      .eq('id', order.id)
-      .select('*')
-      .single();
-
-    await recordSecurityEvent({
-      userId: params.userId,
-      eventType: 'REPEAT_PAYMENT_FRAUD_REVIEW',
-      severity: 'HIGH',
-      description: `Held order ${order.order_number} (UTR ${normalizedUtr}) for manual admin check due to ${priorRejectedCount} prior rejected orders.`,
-    });
-
-    return {
-      ...(heldOrder ?? order),
-      purchaseId: null,
-      purchaseCode: null,
-      entitlementId: null,
-      expiresAt: null,
-    };
-  }
-
+  // Zero Admin Approval Wait: valid non-duplicate UPI payments unlock immediately.
+  // Admin retains full audit trail + 1-click Revoke Access in the UPI ledger.
   const { data: product, error: prodErr } = await supabaseAdmin
     .from('products')
     .select('*')

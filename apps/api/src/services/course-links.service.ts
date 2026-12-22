@@ -48,6 +48,19 @@ export async function getNoteIdsForCourse(courseId: string): Promise<string[]> {
   return map[courseId] ?? [];
 }
 
+/**
+ * Returns the Set of EVERY noteId currently attached to any course.
+ * Used to strictly segregate Course-only PDFs from the standalone Study PDFs (Master PDFs) catalog.
+ */
+export async function getAllCourseLinkedNoteIds(): Promise<Set<string>> {
+  const map = await getCoursePdfLinkMap();
+  const all = new Set<string>();
+  for (const noteIds of Object.values(map)) {
+    for (const id of noteIds) all.add(id);
+  }
+  return all;
+}
+
 export async function getCourseIdsForNote(noteId: string): Promise<string[]> {
   const map = await getCoursePdfLinkMap();
   const matched: string[] = [];

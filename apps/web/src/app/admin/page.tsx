@@ -4,7 +4,6 @@ import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
   Activity,
-  BellRing,
   CalendarClock,
   Check,
   ChevronDown,
@@ -133,7 +132,6 @@ export default function AdminConsolePage() {
   const [securityEvents, setSecurityEvents] = useState<SecurityEventRow[]>([]);
   const [programmes, setProgrammes] = useState<OptionItem[]>([]);
   const [subjects, setSubjects] = useState<OptionItem[]>([]);
-  const [adminCourses, setAdminCourses] = useState<Array<{ id: string; title: string; status: string }>>([]);
   const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
   const [guideStep, setGuideStep] = useState(0);
@@ -162,13 +160,13 @@ export default function AdminConsolePage() {
   const [subjectId, setSubjectId] = useState('');
   const [chapters, setChapters] = useState<OptionItem[]>([]);
   const [chapterId, setChapterId] = useState('');
-  const [attachCourseId, setAttachCourseId] = useState('');
   const [newChapterName, setNewChapterName] = useState('');
   const [creatingChapter, setCreatingChapter] = useState(false);
   const [isFree, setIsFree] = useState(false);
   const [accessMode, setAccessMode] = useState<'WATERMARKED_DOWNLOAD' | 'VIEW_ONLY'>('WATERMARKED_DOWNLOAD');
   const [priceInr, setPriceInr] = useState('199');
   const [noteThumbnailUrl, setNoteThumbnailUrl] = useState<string | null>(null);
+  const [noteThumbUploading, setNoteThumbUploading] = useState(false);
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [pdfFile, setPdfFile] = useState<File | null>(null);
 
@@ -192,17 +190,12 @@ export default function AdminConsolePage() {
   const loadData = useCallback(async () => {
     setRefreshing(true);
     try {
-      const [ov, pay, stu, nRes, crsRes, aud, sec, prog, subj, settingsRes, storageRes, chatUnreadRes] = await Promise.all([
+      const [ov, pay, stu, nRes, aud, sec, prog, subj, settingsRes, storageRes, chatUnreadRes] = await Promise.all([
         apiRequest<OverviewStats>('/admin/overview', { auth: true }),
         apiRequest<AdminPaymentRow[]>('/admin/payments', { auth: true }),
         apiRequest<AdminStudentRow[]>('/admin/students', { auth: true }),
         apiRequest<AdminNoteRow[]>('/admin/notes', { auth: true }).catch(() =>
           apiRequest<AdminNoteRow[]>('/notes?limit=100')
-        ),
-        apiRequest<Array<{ id: string; title: string; status: string }>>('/admin/courses', { auth: true }).catch(() =>
-          apiRequest<Array<{ id: string; title: string; status: string }>>('/courses?limit=100').catch(() => ({
-            data: [],
-          }))
         ),
         apiRequest<AuditLogRow[]>('/admin/audit-logs', { auth: true }),
         apiRequest<SecurityEventRow[]>('/admin/security-events', { auth: true }),
@@ -232,7 +225,6 @@ export default function AdminConsolePage() {
       setPayments(pay.data);
       setStudents(stu.data);
       setNotes(nRes.data);
-      setAdminCourses(crsRes.data);
       setAuditLogs(aud.data.slice(0, 20));
       setSecurityEvents(sec.data.slice(0, 20));
       setProgrammes(prog.data);
@@ -452,7 +444,6 @@ export default function AdminConsolePage() {
       form.append('programmeId', programmeId);
       form.append('subjectId', subjectId);
       if (chapterId) form.append('chapterId', chapterId);
-      if (attachCourseId) form.append('courseId', attachCourseId);
       if (noteThumbnailUrl) form.append('thumbnailUrl', noteThumbnailUrl);
       form.append('title', title.trim());
       form.append(
@@ -472,16 +463,10 @@ export default function AdminConsolePage() {
       });
       invalidateCache('pub:');
       invalidateCache('auth:');
-      const linkedCourse = adminCourses.find((c) => c.id === attachCourseId);
       setTitle('');
-      setAttachCourseId('');
       setNoteThumbnailUrl(null);
       setPdfFile(null);
-      setStatusMsg(
-        linkedCourse
-          ? `Master PDF uploaded & linked directly inside "${linkedCourse.title}" Content tab!`
-          : 'Master PDF uploaded to private Supabase Storage and published.'
-      );
+      setStatusMsg('Master PDF uploaded to private Supabase Storage and published to Study PDFs.');
       await loadData();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Upload failed');
@@ -578,9 +563,7 @@ export default function AdminConsolePage() {
     }
   };
 
-  const pendingReviewCount = payments.filter(
-    (p) => p.status === 'UNDER_REVIEW' || p.status === 'PENDING_PAYMENT'
-  ).length;
+  const approvedOrdersCount = payments.filter((p) => p.status === 'APPROVED').length;
 
   const tabs: Array<{
     id: AdminTab;
@@ -593,7 +576,7 @@ export default function AdminConsolePage() {
     { id: 'courses', label: 'Courses', shortLabel: 'Courses', icon: GraduationCap },
     { id: 'tests', label: 'CBT Tests', shortLabel: 'Tests', icon: Trophy },
     { id: 'notes', label: 'Master PDFs', shortLabel: 'PDFs', icon: FileText },
-    { id: 'payments', label: 'UPI Payments', shortLabel: 'Payments', icon: CreditCard, badge: pendingReviewCount },
+    { id: 'payments', label: 'UPI Ledger', shortLabel: 'Payments', icon: CreditCard },
     { id: 'chat', label: 'Student Chat', shortLabel: 'Chat', icon: MessageSquare, badge: chatUnread },
     { id: 'students', label: 'Students & Devices', shortLabel: 'Students', icon: Users },
     { id: 'security', label: 'Audit & Security', shortLabel: 'Security', icon: ShieldAlert },
@@ -758,25 +741,6 @@ export default function AdminConsolePage() {
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
-      )}
-
-      {pendingReviewCount > 0 && tab !== 'payments' && (
-        <button
-          type="button"
-          onClick={() => {
-            setPaymentFilter('PENDING');
-            setTab('payments');
-          }}
-          className="flex w-full items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 px-3.5 py-2.5 text-left text-xs text-amber-900 transition active:scale-[0.99] dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200"
-        >
-          <span className="flex items-center gap-2">
-            <BellRing className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-            <span>
-              <strong>{pendingReviewCount}</strong> pending UPI order{pendingReviewCount > 1 ? 's' : ''} to inspect
-            </span>
-          </span>
-          <ChevronRight className="h-4 w-4 shrink-0 text-amber-600" />
-        </button>
       )}
 
       {/* Tablet (md only): Single-row pill navigation */}
@@ -1016,9 +980,9 @@ export default function AdminConsolePage() {
               </div>
             </SpotlightCard>
             <SpotlightCard className="p-5">
-              <div className="text-xs text-slate-500">Pending UPI Review</div>
+              <div className="text-xs text-slate-500">Instant Unlocked Orders</div>
               <div className="mt-1 text-2xl font-bold">
-                <CountUpNumber value={overview.pendingPayments} />
+                <CountUpNumber value={approvedOrdersCount} />
               </div>
             </SpotlightCard>
             <SpotlightCard className="p-5">
@@ -1281,7 +1245,6 @@ export default function AdminConsolePage() {
         <AdminCoursesTab
           programmes={programmes}
           subjects={subjects}
-          allNotes={notes}
           onOpenGuide={() => openGuideAt(1)}
           onSuccess={(msg) => {
             setError(null);
@@ -1314,8 +1277,8 @@ export default function AdminConsolePage() {
       {tab === 'notes' && (
         <div className="space-y-5">
           <AdminContextHint
-            title="Master PDFs Tip"
-            message="Publish standalone PDFs directly in the Student Store, or select a Course below to also include this PDF inside that Course's Content tab."
+            title="Standalone Study PDFs (Segregated)"
+            message="PDFs published here appear ONLY in the student Store → Study PDFs section. To add PDFs inside a Course, upload them under Courses → Step 1 or Step 2."
             onOpenGuide={() => openGuideAt(2)}
           />
           <form
@@ -1329,13 +1292,13 @@ export default function AdminConsolePage() {
                   Publish Protected Master PDF
                 </h2>
                 <p className="mt-0.5 text-[11px] text-slate-500">
-                  Stored privately in Supabase Storage • Automatically stamped per student
+                  Shown exclusively in Student Study PDFs • Stored privately &amp; watermarked per student
                 </p>
               </div>
             </div>
 
             <div className="grid gap-3 md:grid-cols-2">
-              <div>
+              <div className="md:col-span-2">
                 <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
                   PDF Title *
                 </label>
@@ -1347,23 +1310,6 @@ export default function AdminConsolePage() {
                   placeholder="e.g. Rotational Motion Formula Sheet"
                   className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm outline-none focus:border-baby-400 focus:bg-white dark:border-slate-700 dark:bg-slate-950"
                 />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                  Also Include Inside a Course? (Optional)
-                </label>
-                <select
-                  value={attachCourseId}
-                  onChange={(e) => setAttachCourseId(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm outline-none focus:border-baby-400 focus:bg-white dark:border-slate-700 dark:bg-slate-950"
-                >
-                  <option value="">Standalone Study PDF only (Not inside a course)</option>
-                  {adminCourses.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      Attach to Course: {c.title}
-                    </option>
-                  ))}
-                </select>
               </div>
               <div>
                 <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
@@ -1529,6 +1475,7 @@ export default function AdminConsolePage() {
                   scope="notes"
                   value={noteThumbnailUrl}
                   onChange={setNoteThumbnailUrl}
+                  onUploadingChange={setNoteThumbUploading}
                   label="Optional PDF Cover Thumbnail (16:9 — Shown in Student Notes & App Home)"
                   compact
                 />
@@ -1536,9 +1483,10 @@ export default function AdminConsolePage() {
             </div>
             <button
               type="submit"
-              className="w-full rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition active:scale-[0.99] hover:bg-slate-800 dark:bg-baby-500 dark:hover:bg-baby-600 sm:w-auto"
+              disabled={noteThumbUploading}
+              className="w-full rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition active:scale-[0.99] hover:bg-slate-800 disabled:opacity-60 dark:bg-baby-500 dark:hover:bg-baby-600 sm:w-auto"
             >
-              Upload &amp; Publish PDF
+              {noteThumbUploading ? 'Uploading Cover Thumbnail...' : 'Upload & Publish PDF'}
             </button>
           </form>
 
@@ -1629,6 +1577,11 @@ export default function AdminConsolePage() {
                           prev.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))
                         );
                         setEditingNoteId(null);
+                      }}
+                      onThumbnailSaved={(updated) => {
+                        setNotes((prev) =>
+                          prev.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))
+                        );
                       }}
                       onSuccess={(msg) => {
                         setError(null);
@@ -1740,7 +1693,7 @@ export default function AdminConsolePage() {
                 [
                   { id: 'ALL', label: 'All' },
                   { id: 'APPROVED', label: 'Unlocked' },
-                  { id: 'PENDING', label: 'Pending' },
+                  { id: 'PENDING', label: 'Unpaid' },
                   { id: 'REJECTED', label: 'Revoked' },
                 ] as const
               ).map((f) => (
@@ -1788,13 +1741,17 @@ export default function AdminConsolePage() {
                               : 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
                         }`}
                       >
-                        {ord.status === 'APPROVED' ? 'Instant Unlocked' : ord.status.replace('_', ' ')}
+                        {ord.status === 'APPROVED'
+                          ? 'Instant Unlocked'
+                          : ord.status === 'PENDING_PAYMENT'
+                            ? 'Awaiting Student UTR'
+                            : ord.status.replace('_', ' ')}
                       </span>
                     </div>
                     <div className="truncate text-[11px] text-slate-500">
                       {ord.profiles?.email || 'Student'} •{' '}
                       <span className="font-mono text-slate-700 dark:text-slate-300">
-                        UTR: {ord.utr_number || 'Pending'}
+                        UTR: {ord.utr_number || 'Not submitted yet'}
                       </span>
                     </div>
                     <div className="text-[10px] text-slate-400">{ord.order_number}</div>
@@ -1802,24 +1759,14 @@ export default function AdminConsolePage() {
 
                   <div className="flex shrink-0 flex-wrap gap-1.5">
                     {(ord.status === 'UNDER_REVIEW' || ord.status === 'PENDING_PAYMENT') && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => void handleVerifyPayment(ord)}
-                          className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-500 sm:flex-none"
-                        >
-                          <Check className="h-3.5 w-3.5" />
-                          Approve
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleRejectPayment(ord)}
-                          className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-red-600 px-3 py-2 text-xs font-semibold text-white hover:bg-red-500 sm:flex-none"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                          Reject
-                        </button>
-                      </>
+                      <button
+                        type="button"
+                        onClick={() => void handleVerifyPayment(ord)}
+                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900/50 dark:bg-emerald-950/40 dark:text-emerald-300 sm:flex-none"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        Manual Unlock
+                      </button>
                     )}
                     {ord.status === 'APPROVED' && (
                       <button
@@ -2016,7 +1963,6 @@ export default function AdminConsolePage() {
                   label: 'Payments',
                   icon: CreditCard,
                   active: tab === 'payments',
-                  badge: pendingReviewCount,
                 },
                 {
                   id: 'chat',

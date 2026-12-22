@@ -10,7 +10,7 @@ import { downloadPrivateMasterBuffer } from '../../services/storage.service';
 import { watermarkPdfInNode } from '../../utils/pdfWatermark';
 import { assertValidUuid, sanitizeSearchQuery } from '../../utils/sanitize';
 import { recordAuditLog } from '../../utils/audit';
-import { getCourseIdsForNote } from '../../services/course-links.service';
+import { getAllCourseLinkedNoteIds, getCourseIdsForNote } from '../../services/course-links.service';
 import { env } from '../../config/env';
 
 export const notesRouter = Router();
@@ -18,6 +18,8 @@ export const notesRouter = Router();
 notesRouter.get('/', async (req, res, next) => {
   try {
     const { page, limit, from, to } = parsePagination(req.query);
+    const courseLinkedNoteIds = await getAllCourseLinkedNoteIds();
+
     let query = supabaseAdmin
       .from('notes')
       .select(
@@ -25,6 +27,11 @@ notesRouter.get('/', async (req, res, next) => {
         { count: 'exact' }
       )
       .eq('status', 'PUBLISHED');
+
+    // Strictly segregate Course-attached PDFs out of the standalone Study PDFs / Master PDFs catalog
+    if (courseLinkedNoteIds.size > 0) {
+      query = query.not('id', 'in', `(${Array.from(courseLinkedNoteIds).join(',')})`);
+    }
 
     if (req.query.programmeId) query = query.eq('programme_id', assertValidUuid(req.query.programmeId, 'programmeId'));
     if (req.query.subjectId) query = query.eq('subject_id', assertValidUuid(req.query.subjectId, 'subjectId'));

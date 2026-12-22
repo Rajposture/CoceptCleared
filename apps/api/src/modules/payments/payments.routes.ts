@@ -82,9 +82,7 @@ paymentsRouter.post(
       return sendSuccess(
         res,
         updated,
-        updated.status === 'UNDER_REVIEW'
-          ? 'UTR submitted and queued for quick Admin verification.'
-          : 'Payment confirmed! Your study material is now unlocked.'
+        'Payment confirmed! Your study material is unlocked immediately.'
       );
     } catch (err) {
       return next(err);

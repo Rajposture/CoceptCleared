@@ -62,7 +62,7 @@ const REVERSE_DIGITS = '98765432109876543210';
  * - Rejects repeating chars (111111111111), sequential runs (123456789012), low-entropy strings, and dummy keywords
  */
 export function validateUpiUtr(raw: string): { valid: boolean; normalized: string; reason?: string } {
-  const normalized = raw.trim().toUpperCase().replace(/\s+/g, '');
+  const normalized = raw.trim().toUpperCase().replace(/[\s\-_/]+/g, '');
 
   if (!/^[A-Z0-9]{12,30}$/.test(normalized)) {
     return {

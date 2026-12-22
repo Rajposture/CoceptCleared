@@ -135,8 +135,18 @@ export default function AppHomePage() {
   useEffect(() => {
     let active = true;
     Promise.allSettled([
-      cachedApiRequest<HomeCourse[]>('/courses?limit=8', { ttlMs: 120_000 }),
-      cachedApiRequest<HomeNote[]>('/notes?limit=6', { ttlMs: 120_000 }),
+      cachedApiRequest<HomeCourse[]>('/courses?limit=8', {
+        ttlMs: 15_000,
+        onRevalidate: (fresh) => {
+          if (active) setCourses((fresh.data as HomeCourse[]) ?? []);
+        },
+      }),
+      cachedApiRequest<HomeNote[]>('/notes?limit=6', {
+        ttlMs: 15_000,
+        onRevalidate: (fresh) => {
+          if (active) setNotes((fresh.data as HomeNote[]) ?? []);
+        },
+      }),
     ]).then(([cRes, nRes]) => {
       if (!active) return;
       if (cRes.status === 'fulfilled') setCourses(cRes.value.data ?? []);
@@ -153,14 +163,16 @@ export default function AppHomePage() {
       setEntitlements([]);
       return;
     }
-    const nowIso = new Date().toISOString();
-    cachedApiRequest<EntitlementItem[]>('/purchases/entitlements', { auth: true, ttlMs: 60_000 })
-      .then((res) => {
-        const activeItems = (res.data ?? []).filter(
-          (e) => e.status === 'ACTIVE' && (!e.expires_at || e.expires_at > nowIso)
-        );
-        setEntitlements(activeItems);
-      })
+    const filterActive = (rows: EntitlementItem[]) => {
+      const nowIso = new Date().toISOString();
+      return rows.filter((e) => e.status === 'ACTIVE' && (!e.expires_at || e.expires_at > nowIso));
+    };
+    cachedApiRequest<EntitlementItem[]>('/purchases/entitlements', {
+      auth: true,
+      ttlMs: 15_000,
+      onRevalidate: (fresh) => setEntitlements(filterActive((fresh.data as EntitlementItem[]) ?? [])),
+    })
+      .then((res) => setEntitlements(filterActive(res.data ?? [])))
       .catch(() => setEntitlements([]));
   }, [profile]);
 

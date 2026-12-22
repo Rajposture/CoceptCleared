@@ -191,6 +191,14 @@ export default function CourseDetailPage() {
   } | null>(null);
 
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const requestedTab = new URLSearchParams(window.location.search).get('tab');
+    if (requestedTab === 'content' || requestedTab === 'notices' || requestedTab === 'overview') {
+      setTab(requestedTab);
+    }
+  }, []);
+
+  useEffect(() => {
     apiRequest<CourseDetail>(`/courses/${params.id}`)
       .then((res) => setCourse(res.data))
       .catch((err) => setError(err instanceof ApiClientError ? err.message : 'Unable to load course'));
@@ -203,7 +211,19 @@ export default function CourseDetailPage() {
       setAnnouncements([]);
       return;
     }
-    cachedApiRequest<PurchaseEntitlementRow[]>('/purchases/entitlements', { auth: true, ttlMs: 60_000 })
+    cachedApiRequest<PurchaseEntitlementRow[]>('/purchases/entitlements', {
+      auth: true,
+      ttlMs: 10_000,
+      forceRefresh: true,
+      onRevalidate: (fresh) => {
+        const lookup = buildEntitlementLookup((fresh.data as PurchaseEntitlementRow[]) ?? []);
+        setNotePurchaseMap(lookup.notePurchaseByKey);
+        const owned =
+          lookup.ownedCourseKeys.has(params.id) ||
+          Boolean(course?.products?.id && lookup.ownedCourseKeys.has(`prod:${course.products.id}`));
+        setIsCourseOwned(owned);
+      },
+    })
       .then((res) => {
         const lookup = buildEntitlementLookup(res.data ?? []);
         setNotePurchaseMap(lookup.notePurchaseByKey);
@@ -502,24 +522,18 @@ export default function CourseDetailPage() {
         type="button"
         onClick={() =>
           profile
-            ? n.products
+            ? course.products
               ? setCheckoutTarget({
-                  productId: n.products.id,
-                  title: n.title,
-                  priceInr: n.products.price_inr,
+                  productId: course.products.id,
+                  title: course.title,
+                  priceInr: course.products.price_inr,
                 })
-              : course.products
-                ? setCheckoutTarget({
-                    productId: course.products.id,
-                    title: course.title,
-                    priceInr: course.products.price_inr,
-                  })
-                : router.push('/notes')
+              : setError('Pricing not configured yet for this course.')
             : router.push('/login')
         }
         className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-700 hover:bg-sky-100 dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-300"
       >
-        <Lock className="h-3.5 w-3.5" /> ₹{n.products?.price_inr ?? course.products?.price_inr ?? 0}
+        <Lock className="h-3.5 w-3.5" /> Unlock Course
       </button>
     );
   };

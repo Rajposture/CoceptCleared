@@ -48,6 +48,8 @@ import { evictThumbnailFromCache } from '../media/media.routes';
 import {
   attachNoteToCourse,
   detachNoteFromCourse,
+  getAllCourseLinkedNoteIds,
+  getCourseIdsForNote,
   getCoursePdfLinkMap,
   getNoteIdsForCourse,
   removeCourseFromLinks,
@@ -111,20 +113,24 @@ adminRouter.get('/overview', async (_req, res, next) => {
     const [
       { count: totalStudents },
       { count: activeCourses },
-      { count: publishedNotes },
+      { data: publishedNoteRows },
       { count: pendingPayments },
       { data: approvedOrders },
       { count: totalAttempts },
       { count: unresolvedSecurityEvents },
+      courseLinkedIds,
     ] = await Promise.all([
       supabaseAdmin.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'STUDENT'),
       supabaseAdmin.from('courses').select('id', { count: 'exact', head: true }).eq('status', 'PUBLISHED'),
-      supabaseAdmin.from('notes').select('id', { count: 'exact', head: true }).eq('status', 'PUBLISHED'),
+      supabaseAdmin.from('notes').select('id').eq('status', 'PUBLISHED'),
       supabaseAdmin.from('payment_orders').select('id', { count: 'exact', head: true }).eq('status', 'UNDER_REVIEW'),
       supabaseAdmin.from('payment_orders').select('final_amount_inr').eq('status', 'APPROVED'),
       supabaseAdmin.from('test_attempts').select('id', { count: 'exact', head: true }),
       supabaseAdmin.from('security_events').select('id', { count: 'exact', head: true }).eq('resolved', false),
+      getAllCourseLinkedNoteIds(),
     ]);
+
+    const publishedNotes = (publishedNoteRows ?? []).filter((r) => !courseLinkedIds.has(r.id)).length;
 
     const totalRevenueInr = (approvedOrders ?? []).reduce(
       (sum, row) => sum + Number(row.final_amount_inr || 0),
@@ -977,16 +983,24 @@ adminRouter.delete('/lessons/:id', async (req, res, next) => {
 });
 
 // Notes & Private Supabase Storage Master PDF Upload & Full Management
-adminRouter.get('/notes', async (_req, res, next) => {
+// Strictly segregated: returns ONLY standalone Master PDFs (excludes Course-only PDFs)
+adminRouter.get('/notes', async (req, res, next) => {
   try {
-    const { data, error } = await supabaseAdmin
+    const includeCoursePdfs = req.query.includeCoursePdfs === 'true';
+    const courseLinkedNoteIds = includeCoursePdfs ? new Set<string>() : await getAllCourseLinkedNoteIds();
+
+    let query = supabaseAdmin
       .from('notes')
       .select(
         'id, product_id, programme_id, subject_id, chapter_id, topic_id, title, slug, summary, preview_object_key, is_free, access_mode, page_count, current_version, status, created_at, academic_programmes(id, name), subjects(id, name, code), chapters(id, name)'
       )
-      .neq('status', 'ARCHIVED')
-      .order('created_at', { ascending: false })
-      .limit(300);
+      .neq('status', 'ARCHIVED');
+
+    if (courseLinkedNoteIds.size > 0) {
+      query = query.not('id', 'in', `(${Array.from(courseLinkedNoteIds).join(',')})`);
+    }
+
+    const { data, error } = await query.order('created_at', { ascending: false }).limit(300);
 
     if (error) return next(error);
 
@@ -1068,6 +1082,9 @@ adminRouter.patch('/notes/:id', validateBody(updateNoteSchema), async (req, res,
       }
     }
 
+    const linkedCourseIds = await getCourseIdsForNote(noteId);
+    const isCourseExclusive = linkedCourseIds.length > 0;
+
     let linkedProduct: { id: string; price_inr: number; mrp_inr: number; is_active: boolean } | null = null;
     if (existing.product_id) {
       const { data: existingProd } = await supabaseAdmin
@@ -1078,7 +1095,13 @@ adminRouter.patch('/notes/:id', validateBody(updateNoteSchema), async (req, res,
       linkedProduct = existingProd ?? null;
     }
 
-    if (!finalIsFree) {
+    if (isCourseExclusive) {
+      // Course-exclusive PDFs unlock strictly via their parent Course (never sold as standalone Master PDFs)
+      if (existing.product_id) {
+        await supabaseAdmin.from('products').update({ is_active: false }).eq('id', existing.product_id);
+      }
+      linkedProduct = null;
+    } else if (!finalIsFree) {
       const nextPrice = Number(
         req.body.priceInr !== undefined ? req.body.priceInr : linkedProduct?.price_inr ?? 0
       );
@@ -1266,7 +1289,9 @@ adminRouter.post('/notes', upload.single('pdfFile'), async (req, res, next) => {
       });
     }
 
-    if (!meta.isFree) {
+    // Only create a standalone NOTE commerce product for Master PDFs (NOT for Course-exclusive PDFs,
+    // which unlock strictly through their parent Course!)
+    if (!meta.isFree && !verifiedCourseId) {
       const { data: product } = await supabaseAdmin
         .from('products')
         .insert({

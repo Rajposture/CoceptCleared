@@ -29,7 +29,9 @@ export function AdminNoteEditPanel({
   note,
   programmes,
   subjects,
+  courseExclusive = false,
   onSaved,
+  onThumbnailSaved,
   onClose,
   onSuccess,
   onError,
@@ -37,7 +39,9 @@ export function AdminNoteEditPanel({
   note: EditableNote;
   programmes: AdminOptionItem[];
   subjects: AdminOptionItem[];
+  courseExclusive?: boolean;
   onSaved: (updated: EditableNote) => void;
+  onThumbnailSaved?: (updated: EditableNote) => void;
   onClose: () => void;
   onSuccess: (msg: string) => void;
   onError: (msg: string) => void;
@@ -64,6 +68,8 @@ export function AdminNoteEditPanel({
     note.products?.mrp_inr ? String(note.products.mrp_inr) : ''
   );
   const [thumbnailUrl, setThumbnailUrl] = useState<string | null>(note.thumbnail_url ?? null);
+  const [thumbUploading, setThumbUploading] = useState(false);
+  const [autoSavingThumb, setAutoSavingThumb] = useState(false);
 
   // Optional replacement Master PDF (creates version v{n+1})
   const [replacementPdf, setReplacementPdf] = useState<File | null>(null);
@@ -131,6 +137,26 @@ export function AdminNoteEditPanel({
     }
   };
 
+  const handleThumbnailChange = async (nextUrl: string | null) => {
+    setThumbnailUrl(nextUrl);
+    setAutoSavingThumb(true);
+    try {
+      const res = await apiRequest<EditableNote>(`/admin/notes/${note.id}`, {
+        method: 'PATCH',
+        auth: true,
+        body: { thumbnailUrl: nextUrl },
+      });
+      invalidateCache('pub:');
+      invalidateCache('auth:');
+      onThumbnailSaved?.(res.data);
+      onSuccess(nextUrl ? 'PDF cover thumbnail saved & live!' : 'PDF cover thumbnail removed.');
+    } catch (err) {
+      onError(err instanceof ApiClientError ? err.message : 'Unable to save PDF thumbnail');
+    } finally {
+      setAutoSavingThumb(false);
+    }
+  };
+
   const handleSaveNote = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanTitle = title.trim();
@@ -139,13 +165,14 @@ export function AdminNoteEditPanel({
       return;
     }
 
-    const parsedPrice = isFree ? 0 : Math.max(0, Number(priceInr));
-    if (!isFree && (!Number.isFinite(parsedPrice) || parsedPrice < 1)) {
+    const parsedPrice = isFree || courseExclusive ? 0 : Math.max(0, Number(priceInr));
+    if (!isFree && !courseExclusive && (!Number.isFinite(parsedPrice) || parsedPrice < 1)) {
       onError('Paid study PDFs must have a price of at least ₹1.');
       return;
     }
     const rawMrp = mrpInr.trim() ? Number(mrpInr) : parsedPrice;
-    const parsedMrp = isFree ? 0 : Math.max(parsedPrice, Number.isFinite(rawMrp) ? rawMrp : parsedPrice);
+    const parsedMrp =
+      isFree || courseExclusive ? 0 : Math.max(parsedPrice, Number.isFinite(rawMrp) ? rawMrp : parsedPrice);
 
     setSaving(true);
     try {
@@ -347,8 +374,18 @@ export function AdminNoteEditPanel({
 
         <div className="md:col-span-2">
           <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-            Pricing
+            {courseExclusive ? 'Course PDF Access' : 'Pricing'}
           </label>
+          {courseExclusive ? (
+            <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
+              <input
+                type="checkbox"
+                checked={isFree}
+                onChange={(e) => setIsFree(e.target.checked)}
+              />
+              Free Preview PDF (unchecked = unlocked automatically for enrolled Course students only)
+            </label>
+          ) : (
           <div className="flex flex-wrap items-center gap-2">
             <div className="grid w-40 grid-cols-2 rounded-xl bg-slate-200/80 p-1 dark:bg-slate-800">
               <button
@@ -402,6 +439,7 @@ export function AdminNoteEditPanel({
               </>
             )}
           </div>
+          )}
         </div>
 
         <div className="md:col-span-2">
@@ -421,9 +459,14 @@ export function AdminNoteEditPanel({
           <ThumbnailUploader
             scope="notes"
             value={thumbnailUrl}
-            onChange={setThumbnailUrl}
+            onChange={(nextUrl) => void handleThumbnailChange(nextUrl)}
+            onUploadingChange={setThumbUploading}
             compact
-            label="PDF Cover Thumbnail (16:9)"
+            label={
+              autoSavingThumb
+                ? 'Saving PDF cover thumbnail...'
+                : 'PDF Cover Thumbnail (16:9 — Saves automatically on upload!)'
+            }
           />
         </div>
 
@@ -476,17 +519,23 @@ export function AdminNoteEditPanel({
       <div className="flex flex-wrap items-center gap-2 pt-1">
         <button
           type="submit"
-          disabled={saving}
+          disabled={saving || thumbUploading || autoSavingThumb}
           className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-slate-800 disabled:opacity-60 dark:bg-baby-600 dark:hover:bg-baby-500"
         >
-          {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
-          {saving
-            ? replacementPdf
-              ? 'Uploading PDF & Saving...'
-              : 'Saving...'
-            : replacementPdf
-              ? `Save & Publish v${note.current_version + 1}`
-              : 'Save PDF Changes'}
+          {saving || thumbUploading || autoSavingThumb ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Save className="h-3.5 w-3.5" />
+          )}
+          {thumbUploading || autoSavingThumb
+            ? 'Saving Thumbnail...'
+            : saving
+              ? replacementPdf
+                ? 'Uploading PDF & Saving...'
+                : 'Saving...'
+              : replacementPdf
+                ? `Save & Publish v${note.current_version + 1}`
+                : 'Save PDF Changes'}
         </button>
         <button
           type="button"

@@ -99,9 +99,24 @@ export default function StorePage() {
     let active = true;
     setLoading(true);
     Promise.allSettled([
-      cachedApiRequest<StoreCourse[]>('/courses?limit=50', { ttlMs: 120_000 }),
-      cachedApiRequest<StoreNote[]>('/notes?limit=200', { ttlMs: 90_000 }),
-      cachedApiRequest<StoreTestSeries[]>('/test-series', { ttlMs: 120_000 }),
+      cachedApiRequest<StoreCourse[]>('/courses?limit=50', {
+        ttlMs: 15_000,
+        onRevalidate: (fresh) => {
+          if (active) setCourses((fresh.data as StoreCourse[]) ?? []);
+        },
+      }),
+      cachedApiRequest<StoreNote[]>('/notes?limit=200', {
+        ttlMs: 15_000,
+        onRevalidate: (fresh) => {
+          if (active) setNotes((fresh.data as StoreNote[]) ?? []);
+        },
+      }),
+      cachedApiRequest<StoreTestSeries[]>('/test-series', {
+        ttlMs: 30_000,
+        onRevalidate: (fresh) => {
+          if (active) setTestSeries((fresh.data as StoreTestSeries[]) ?? []);
+        },
+      }),
     ]).then(([cRes, nRes, tRes]) => {
       if (!active) return;
       if (cRes.status === 'fulfilled') setCourses(cRes.value.data ?? []);
@@ -121,7 +136,9 @@ export default function StorePage() {
     }
     cachedApiRequest<PurchaseEntitlementRow[]>('/purchases/entitlements', {
       auth: true,
-      ttlMs: 30_000,
+      ttlMs: 10_000,
+      forceRefresh: true,
+      onRevalidate: (fresh) => setEntitlements((fresh.data as PurchaseEntitlementRow[]) ?? []),
     })
       .then((res) => setEntitlements(res.data ?? []))
       .catch(() => setEntitlements([]));
@@ -443,9 +460,9 @@ export default function StorePage() {
                 return (
                   <div
                     key={note.id}
-                    className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200/85 bg-white p-3 shadow-2xs dark:border-slate-800 dark:bg-slate-900"
+                    className="flex min-w-0 items-center justify-between gap-3 overflow-hidden rounded-2xl border border-slate-200/85 bg-white p-3 shadow-2xs dark:border-slate-800 dark:bg-slate-900"
                   >
-                    <div className="flex min-w-0 items-center gap-3">
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
                       <div className="h-12 w-14 shrink-0 overflow-hidden rounded-xl">
                         <MediaThumbnail
                           src={note.thumbnail_url}

@@ -90,6 +90,22 @@ video {
   -webkit-user-drag: none;
 }
 
+/* All-screen student content shield (disables text selection & mobile callout menus outside inputs) */
+body.cc-student-shield {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+body.cc-student-shield input,
+body.cc-student-shield textarea,
+body.cc-student-shield select,
+body.cc-student-shield [contenteditable="true"] {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
 /* Total print redaction so Ctrl+P / Save as PDF never leaks protected study materials */
 @media print {
   html,

@@ -135,7 +135,7 @@ export default function DashboardPage() {
     if (!profile) return;
     setLoadingData(true);
     try {
-      const opts = { auth: true, ttlMs: 60_000, forceRefresh };
+      const opts = { auth: true, ttlMs: 15_000, forceRefresh };
       const [profRes, aRes, progRes, entRes, payRes, assRes, notRes, annRes, devRes, chatRes] = await Promise.allSettled([
         cachedApiRequest<StudentProfileDetail>('/students/profile', opts),
         cachedApiRequest<StudentAnalyticsOverview>('/analytics/overview', opts),

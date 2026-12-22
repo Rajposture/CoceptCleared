@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
-import { ImagePlus, Link2, Loader2, Trash2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { CheckCircle2, ImagePlus, Link2, Loader2, Trash2 } from 'lucide-react';
 import { ApiClientError } from '@/lib/api';
 import { resolveThumbnailUrl, uploadAdminThumbnail } from '@/lib/media';
 
@@ -9,6 +9,7 @@ interface ThumbnailUploaderProps {
   scope: 'courses' | 'notes';
   value: string | null;
   onChange: (nextUrl: string | null) => void;
+  onUploadingChange?: (uploading: boolean) => void;
   label?: string;
   compact?: boolean;
 }
@@ -17,6 +18,7 @@ export function ThumbnailUploader({
   scope,
   value,
   onChange,
+  onUploadingChange,
   label = 'Cover Thumbnail (16:9)',
   compact = false,
 }: ThumbnailUploaderProps) {
@@ -29,9 +31,14 @@ export function ThumbnailUploader({
 
   const previewSrc = resolveThumbnailUrl(value);
 
+  useEffect(() => {
+    setImgError(false);
+  }, [previewSrc]);
+
   const handleFileSelect = async (file: File | null | undefined) => {
     if (!file) return;
     setUploading(true);
+    onUploadingChange?.(true);
     setError(null);
     setImgError(false);
     try {
@@ -48,6 +55,7 @@ export function ThumbnailUploader({
       );
     } finally {
       setUploading(false);
+      onUploadingChange?.(false);
       if (inputRef.current) inputRef.current.value = '';
     }
   };
@@ -120,7 +128,7 @@ export function ThumbnailUploader({
         <div className={`flex ${compact ? 'items-center gap-3' : 'flex-col gap-2.5 sm:flex-row sm:items-center'}`}>
           {previewSrc && !imgError ? (
             <div
-              className={`relative shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-900 shadow-2xs dark:border-slate-700 ${
+              className={`relative shrink-0 overflow-hidden rounded-xl border border-emerald-300 bg-slate-900 shadow-2xs dark:border-emerald-700 ${
                 compact ? 'aspect-video w-28' : 'aspect-video w-full sm:w-44'
               }`}
             >
@@ -130,6 +138,10 @@ export function ThumbnailUploader({
                 onError={() => setImgError(true)}
                 className="h-full w-full object-cover"
               />
+              <span className="absolute bottom-1 right-1 inline-flex items-center gap-0.5 rounded-md bg-emerald-600/90 px-1.5 py-0.5 text-[9px] font-bold text-white shadow-xs">
+                <CheckCircle2 className="h-2.5 w-2.5" />
+                Ready
+              </span>
             </div>
           ) : null}
 
@@ -159,13 +171,19 @@ export function ThumbnailUploader({
             <input
               ref={inputRef}
               type="file"
-              accept="image/png,image/jpeg,image/webp"
+              accept="image/*"
               disabled={uploading}
               onChange={(e) => void handleFileSelect(e.target.files?.[0])}
               className="sr-only"
             />
           </label>
         </div>
+      )}
+
+      {imgError && previewSrc && (
+        <p className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+          Preview could not load from server yet — check your connection or re-upload the image.
+        </p>
       )}
 
       {error && (

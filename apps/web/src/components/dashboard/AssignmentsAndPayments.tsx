@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { CheckCircle2, ClipboardList, CreditCard, Send } from 'lucide-react';
 import { apiRequest, ApiClientError } from '@/lib/api';
+import { invalidateCache } from '@/lib/cache';
 
 export interface AssignmentRow {
   id: string;
@@ -181,9 +182,11 @@ export function PaymentsTab({
         auth: true,
         body: { utrNumber: utr.trim() },
       });
+      invalidateCache('auth:');
+      invalidateCache('pub:');
       setUtrOrderId(null);
       setUtr('');
-      setMsg(res.message || 'UTR submitted for verification.');
+      setMsg(res.message || 'Payment confirmed! Access unlocked immediately.');
       await onUpdated();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Unable to submit UTR');
@@ -264,7 +267,7 @@ export function PaymentsTab({
             <div className="mt-3 flex flex-col gap-2 border-t border-slate-100 pt-3 dark:border-slate-800 sm:flex-row">
               <input
                 type="text"
-                minLength={8}
+                minLength={12}
                 value={utr}
                 onChange={(e) => setUtr(e.target.value)}
                 placeholder="Enter 12-digit UTR reference"
@@ -272,11 +275,11 @@ export function PaymentsTab({
               />
               <button
                 type="button"
-                disabled={submitting || utr.trim().length < 8}
+                disabled={submitting || utr.trim().length < 12}
                 onClick={() => void handleSubmitUtr(ord.id)}
                 className="rounded-xl bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
               >
-                {submitting ? 'Submitting...' : 'Confirm UTR'}
+                {submitting ? 'Unlocking...' : 'Confirm & Unlock'}
               </button>
             </div>
           )}
