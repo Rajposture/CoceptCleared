@@ -5,7 +5,6 @@ import { useParams } from 'next/navigation';
 import { Download, FileText, KeyRound, Laptop, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { apiRequest, ApiClientError, fetchProtectedBlobUrl, getStoredDeviceToken } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
-import { ForensicWatermarkOverlay } from '@/components/security/ForensicWatermarkOverlay';
 
 interface DocumentAccessMeta {
   purchaseId: string;
@@ -208,7 +207,6 @@ export default function ProtectedViewerPage() {
         </div>
       ) : pdfBlobUrl ? (
         <div className="relative select-none overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 dark:border-slate-800 dark:bg-slate-950">
-          <ForensicWatermarkOverlay />
           {meta && (
             <div className="pointer-events-none select-none bg-baby-500/10 px-4 py-1.5 text-center text-xs font-medium text-baby-700 dark:text-baby-300">
               Protected View

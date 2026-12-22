@@ -8,18 +8,32 @@ import { createInAppNotification } from './notification.service';
 import { sendTransactionalEmail } from './email.service';
 import { deleteSupabaseGeneratedFile } from './storage.service';
 
+const UPI_VPA_RE = /^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9.-]{2,64}$/;
+
 export async function getMerchantUpiConfig(): Promise<{ upiId: string; merchantName: string }> {
-  const { data } = await supabaseAdmin
+  const { data, error } = await supabaseAdmin
     .from('platform_settings')
     .select('value')
     .eq('key', 'merchant_upi')
     .maybeSingle();
 
+  if (error) {
+    throw new Error(`Failed to load merchant UPI settings: ${error.message}`);
+  }
+
   const val = (data?.value as { upiId?: string; merchantName?: string } | undefined) ?? {};
-  return {
-    upiId: val.upiId || 'conceptcleared@okaxis',
-    merchantName: val.merchantName || 'ConceptCleared Education',
-  };
+  const upiId = typeof val.upiId === 'string' ? val.upiId.trim() : '';
+  const merchantName = typeof val.merchantName === 'string' && val.merchantName.trim()
+    ? val.merchantName.trim()
+    : 'ConceptCleared Education';
+
+  if (!UPI_VPA_RE.test(upiId)) {
+    throw Errors.serviceUnavailable(
+      'Merchant UPI ID is not configured yet. Please ask the administrator to save a valid UPI ID in Admin → UPI Payments.'
+    );
+  }
+
+  return { upiId, merchantName };
 }
 
 export async function createManualUpiOrder(params: {
@@ -38,9 +52,32 @@ export async function createManualUpiOrder(params: {
     throw Errors.notFound('Selected product is unavailable');
   }
 
+  const baseAmount = Number(product.price_inr);
+  if (!Number.isFinite(baseAmount) || baseAmount <= 0) {
+    throw Errors.badRequest('This item is free or does not have a valid checkout price.');
+  }
+
+  // Prevent accidental double-charging if the student already holds an active entitlement
+  const nowIso = new Date().toISOString();
+  if (product.reference_id) {
+    const { data: existingEnt } = await supabaseAdmin
+      .from('entitlements')
+      .select('id')
+      .eq('user_id', params.userId)
+      .eq('product_type', product.product_type)
+      .eq('reference_id', product.reference_id)
+      .eq('status', 'ACTIVE')
+      .gt('expires_at', nowIso)
+      .limit(1)
+      .maybeSingle();
+
+    if (existingEnt) {
+      throw Errors.conflict('You already have active access to this item. Open it directly from your library.');
+    }
+  }
+
   let couponId: string | null = null;
   let discountAmount = 0;
-  const baseAmount = Number(product.price_inr);
 
   if (params.couponCode) {
     const { data: coupon } = await supabaseAdmin
@@ -52,6 +89,9 @@ export async function createManualUpiOrder(params: {
 
     if (!coupon) {
       throw Errors.badRequest('Invalid or inactive coupon code');
+    }
+    if (coupon.valid_from && new Date(coupon.valid_from) > new Date()) {
+      throw Errors.badRequest('This coupon is not active yet');
     }
     if (coupon.valid_until && new Date(coupon.valid_until) <= new Date()) {
       throw Errors.badRequest('This coupon has expired');
@@ -75,7 +115,33 @@ export async function createManualUpiOrder(params: {
   }
 
   const finalAmount = Math.max(0, Number((baseAmount - discountAmount).toFixed(2)));
+  if (finalAmount < 1) {
+    throw Errors.badRequest('Final payable amount must be at least ₹1 for UPI checkout.');
+  }
+
   const merchant = await getMerchantUpiConfig();
+
+  // Reuse an existing fresh PENDING_PAYMENT order for the same student/product/amount/UPI
+  // so accidental double-clicks do not spam the order ledger
+  const minReusableExpiry = new Date(Date.now() + 10 * 60_000).toISOString();
+  let reusableQuery = supabaseAdmin
+    .from('payment_orders')
+    .select('*')
+    .eq('user_id', params.userId)
+    .eq('product_id', product.id)
+    .eq('status', 'PENDING_PAYMENT')
+    .eq('final_amount_inr', finalAmount)
+    .eq('merchant_upi_id', merchant.upiId)
+    .gt('expires_at', minReusableExpiry)
+    .order('created_at', { ascending: false })
+    .limit(1);
+
+  reusableQuery = couponId ? reusableQuery.eq('coupon_id', couponId) : reusableQuery.is('coupon_id', null);
+  const { data: reusableOrder } = await reusableQuery.maybeSingle();
+  if (reusableOrder) {
+    return reusableOrder;
+  }
+
   const orderNumber = `ORD-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${crypto
     .randomBytes(3)
     .toString('hex')
@@ -142,24 +208,41 @@ export async function submitOrderUtr(params: {
   if (order.user_id !== params.userId) {
     throw Errors.forbidden('You cannot submit payment details for another student order');
   }
-  if (order.status !== 'PENDING_PAYMENT' && order.status !== 'APPROVED') {
-    throw Errors.badRequest(`Cannot submit UTR when order status is ${order.status}`);
+
+  // Idempotent return if this order was already unlocked with the same UTR
+  if (order.status === 'APPROVED') {
+    if (order.utr_number && order.utr_number.toUpperCase() !== normalizedUtr) {
+      throw Errors.conflict('This order has already been unlocked with a different UTR.');
+    }
+    const { data: existingPurchase } = await supabaseAdmin
+      .from('purchases')
+      .select('id, purchase_code')
+      .eq('payment_order_id', order.id)
+      .maybeSingle();
+
+    return {
+      ...order,
+      status: 'APPROVED',
+      purchaseId: existingPurchase?.id ?? null,
+      purchaseCode: existingPurchase?.purchase_code ?? null,
+    };
   }
-  if (order.status === 'APPROVED' && order.utr_number !== normalizedUtr) {
-    throw Errors.badRequest('This order has already been activated with a different UTR reference.');
+
+  if (order.status !== 'PENDING_PAYMENT') {
+    throw Errors.badRequest(`Cannot confirm payment when order status is ${order.status}`);
   }
-  if (order.status === 'PENDING_PAYMENT' && new Date(order.expires_at) <= new Date()) {
-    const { error: expireErr } = await supabaseAdmin
+
+  if (new Date(order.expires_at) <= new Date()) {
+    await supabaseAdmin
       .from('payment_orders')
       .update({ status: 'EXPIRED' })
       .eq('id', order.id)
       .eq('status', 'PENDING_PAYMENT');
-    if (expireErr) throw new Error(`Failed to expire payment order: ${expireErr.message}`);
     throw Errors.badRequest('This payment order has expired. Please create a new order.');
   }
 
-  // Give duplicate references a clear response; the database unique index remains the race-safe authority.
-  const { data: duplicate, error: duplicateErr } = await supabaseAdmin
+  // Anti-fraud check: ensure this UTR has NEVER been claimed on any other order
+  const { data: duplicateUtr } = await supabaseAdmin
     .from('payment_orders')
     .select('id, order_number')
     .ilike('utr_number', normalizedUtr)
@@ -167,24 +250,22 @@ export async function submitOrderUtr(params: {
     .neq('id', order.id)
     .maybeSingle();
 
-  if (duplicateErr) throw new Error(`Failed to check UTR uniqueness: ${duplicateErr.message}`);
-  if (duplicate) {
+  if (duplicateUtr) {
     await recordSecurityEvent({
       userId: params.userId,
       eventType: 'DUPLICATE_UTR_ATTEMPT',
       severity: 'HIGH',
-      description: `Student attempted to reuse already-claimed UTR ${normalizedUtr} on order ${order.order_number}.`,
+      description: `Student attempted to reuse already-claimed UTR ${normalizedUtr} on order ${order.order_number} (originally used on ${duplicateUtr.order_number}).`,
     });
-    throw Errors.conflict('This UTR / transaction reference has already been submitted for another order.');
+    throw Errors.conflict('This UTR / transaction reference has already been used for another order.');
   }
 
-  // This RPC commits the order, purchase, entitlement, enrollment, and audit records atomically.
-  // A retry with the same UTR is safe and can repair legacy partially-activated orders.
+  // Atomically activate payment, purchase, entitlement, enrollment, audit log, and notification via DB RPC
   const { data: activation, error: activationErr } = await supabaseAdmin.rpc('activate_upi_payment', {
     p_order_id: order.id,
     p_user_id: params.userId,
     p_utr_number: normalizedUtr,
-    p_payer_vpa: params.payerVpa ?? null,
+    p_payer_vpa: params.payerVpa?.trim() || null,
   });
 
   if (activationErr) {
@@ -195,12 +276,38 @@ export async function submitOrderUtr(params: {
         severity: 'HIGH',
         description: `Student attempted to reuse already-claimed UTR ${normalizedUtr} on order ${order.order_number}.`,
       });
-      throw Errors.conflict('This UTR / transaction reference has already been submitted for another order.');
+      throw Errors.conflict('This UTR / transaction reference has already been used for another order.');
     }
-    if (activationErr.code === 'P0001') throw Errors.badRequest(activationErr.message);
+    if (activationErr.code === 'P0001') {
+      throw Errors.badRequest(activationErr.message);
+    }
     throw new Error(`Failed to activate payment: ${activationErr.message}`);
   }
-  if (!activation) throw new Error('Payment activation returned no result');
+
+  if (!activation) {
+    throw new Error('Payment activation returned no result');
+  }
+
+  // Best-effort confirmation email (never blocks instant unlock)
+  try {
+    const { data: student } = await supabaseAdmin
+      .from('profiles')
+      .select('id, email, full_name')
+      .eq('id', params.userId)
+      .maybeSingle();
+
+    if (student?.email) {
+      await sendTransactionalEmail({
+        userId: student.id,
+        to: student.email,
+        templateName: 'PAYMENT_APPROVED',
+        subject: `Access Unlocked — Order ${order.order_number}`,
+        html: `<p>Hi ${escapeHtml(student.full_name || 'Student')},</p><p>Your UPI payment for order <strong>${escapeHtml(order.order_number)}</strong> (INR ${order.final_amount_inr}, UTR: <code>${escapeHtml(normalizedUtr)}</code>) has been confirmed and your access is now active.</p>`,
+      });
+    }
+  } catch {
+    // Email failures must never roll back or fail instant access
+  }
 
   return activation;
 }
@@ -211,12 +318,16 @@ export async function adminApprovePaymentOrder(params: {
   verifiedAmountInr: number;
   notes?: string;
 }) {
-  const { data: order } = await supabaseAdmin
+  const { data: order, error: orderErr } = await supabaseAdmin
     .from('payment_orders')
     .select('id, order_number, user_id, final_amount_inr, status, utr_number')
     .eq('id', params.orderId)
     .single();
 
+  if (orderErr) {
+    if (orderErr.code === 'PGRST116') throw Errors.notFound('Payment order not found');
+    throw new Error(`Failed to load payment order: ${orderErr.message}`);
+  }
   if (!order) {
     throw Errors.notFound('Payment order not found');
   }
@@ -225,12 +336,14 @@ export async function adminApprovePaymentOrder(params: {
       `Verified amount (${params.verifiedAmountInr}) must match expected order amount (${order.final_amount_inr}).`
     );
   }
+  if (order.status === 'APPROVED') {
+    throw Errors.conflict('This payment order is already approved and unlocked.');
+  }
 
-  // Allow active ADMIN to approve directly even when student paid in UPI app without typing a UTR
   if (order.status === 'PENDING_PAYMENT') {
     const fallbackUtr =
       order.utr_number && order.utr_number.trim().length >= 6
-        ? order.utr_number.trim().toUpperCase()
+        ? order.utr_number.trim()
         : `ADMIN-${order.order_number}`;
     const { error: prepErr } = await supabaseAdmin
       .from('payment_orders')
@@ -262,16 +375,20 @@ export async function adminApprovePaymentOrder(params: {
     .from('profiles')
     .select('id, email, full_name')
     .eq('id', order.user_id)
-    .single();
+    .maybeSingle();
 
-  if (student) {
-    await sendTransactionalEmail({
-      userId: student.id,
-      to: student.email,
-      templateName: 'PAYMENT_APPROVED',
-      subject: `Payment Verified — Order ${order.order_number}`,
-      html: `<p>Hi ${escapeHtml(student.full_name)},</p><p>Your manual UPI payment for order <strong>${escapeHtml(order.order_number)}</strong> (INR ${order.final_amount_inr}) has been verified and your study entitlement is now active.</p>`,
-    });
+  if (student?.email) {
+    try {
+      await sendTransactionalEmail({
+        userId: student.id,
+        to: student.email,
+        templateName: 'PAYMENT_APPROVED',
+        subject: `Payment Verified — Order ${order.order_number}`,
+        html: `<p>Hi ${escapeHtml(student.full_name || 'Student')},</p><p>Your UPI payment for order <strong>${escapeHtml(order.order_number)}</strong> (INR ${order.final_amount_inr}) has been verified and your study entitlement is now active.</p>`,
+      });
+    } catch {
+      // Do not fail approval if SMTP/Resend fails
+    }
   }
 
   return rpcResult;
@@ -282,12 +399,16 @@ export async function adminRejectPaymentOrder(params: {
   adminId: string;
   rejectionReason: string;
 }) {
-  const { data: order } = await supabaseAdmin
+  const { data: order, error: orderErr } = await supabaseAdmin
     .from('payment_orders')
     .select('*')
     .eq('id', params.orderId)
     .single();
 
+  if (orderErr) {
+    if (orderErr.code === 'PGRST116') throw Errors.notFound('Payment order not found');
+    throw new Error(`Failed to load payment order: ${orderErr.message}`);
+  }
   if (!order) {
     throw Errors.notFound('Payment order not found');
   }
@@ -307,7 +428,7 @@ export async function adminRejectPaymentOrder(params: {
     })
     .eq('id', order.id);
 
-  // If this order was already instant-unlocked (APPROVED), immediately revoke entitlements, enrollments, and purge generated PDFs
+  // If this order was already instant-unlocked (APPROVED), immediately revoke purchases/entitlements/enrollments and purge generated PDFs
   if (wasApproved) {
     const { data: purchase } = await supabaseAdmin
       .from('purchases')
@@ -334,7 +455,6 @@ export async function adminRejectPaymentOrder(params: {
           .in('entitlement_id', entIds);
       }
 
-      // Immediately purge any cached watermarked PDF copies for this revoked purchase
       const { data: genFiles } = await supabaseAdmin
         .from('generated_files')
         .select('id, supabase_object_path')

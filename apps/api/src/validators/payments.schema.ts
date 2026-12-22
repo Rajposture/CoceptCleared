@@ -28,6 +28,18 @@ export const submitUtrSchema = z.object({
     .or(z.literal('')),
 });
 
+export const customSettlementWebhookSchema = z.object({
+  eventId: z.string().uuid(),
+  event: z.literal('payment.settled'),
+  data: z.object({
+    orderNumber: z.string().regex(/^ORD-\d{8}-[A-F0-9]{6}$/),
+    transactionId: z.string().regex(/^[A-Za-z0-9_-]{12,30}$/),
+    amountPaise: z.number().int().positive(),
+    currency: z.literal('INR'),
+    status: z.literal('SUCCESS'),
+  }),
+});
+
 export const adminVerifyPaymentSchema = z.object({
   verifiedAmountInr: z.coerce.number().nonnegative(),
   notes: z.string().max(1000).optional(),

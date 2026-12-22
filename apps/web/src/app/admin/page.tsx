@@ -137,7 +137,7 @@ export default function AdminConsolePage() {
   const [guideStep, setGuideStep] = useState(0);
   const [chatUnread, setChatUnread] = useState(0);
   const [cleaningStorage, setCleaningStorage] = useState(false);
-  const [merchantUpiId, setMerchantUpiId] = useState('conceptcleared@okaxis');
+  const [merchantUpiId, setMerchantUpiId] = useState('');
   const [merchantName, setMerchantName] = useState('ConceptCleared Education');
   const [savingUpi, setSavingUpi] = useState(false);
   const [upiSettingsOpen, setUpiSettingsOpen] = useState(false);
@@ -1604,8 +1604,8 @@ export default function AdminConsolePage() {
       {tab === 'payments' && (
         <div className="space-y-4">
           <AdminContextHint
-            title="UPI Auto-Unlock"
-            message="Orders unlock automatically upon student UPI confirmation. Verify UTR numbers here and tap Revoke Access anytime if a payment looks suspicious."
+            title="UPI Auto-Unlock Ledger"
+            message="Students unlock Courses & Study PDFs instantly upon UPI confirmation — zero approval backlog. Verify UTRs here and tap Revoke Access anytime if a payment does not match your bank statement."
             onOpenGuide={() => openGuideAt(4)}
           />
           {/* Collapsible Merchant UPI Scanner Settings Accordion */}

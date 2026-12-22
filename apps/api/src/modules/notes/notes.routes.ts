@@ -12,6 +12,7 @@ import { assertValidUuid, sanitizeSearchQuery } from '../../utils/sanitize';
 import { recordAuditLog } from '../../utils/audit';
 import { getAllCourseLinkedNoteIds, getCourseIdsForNote } from '../../services/course-links.service';
 import { env } from '../../config/env';
+import { filterStandaloneStudyPdfs } from '../../services/study-pdf-catalog';
 
 export const notesRouter = Router();
 
@@ -26,9 +27,10 @@ notesRouter.get('/', async (req, res, next) => {
         'id, product_id, programme_id, subject_id, chapter_id, topic_id, title, slug, summary, preview_object_key, is_free, access_mode, page_count, current_version, status, created_at, academic_programmes(name, class_level), subjects(name, code), chapters(name)',
         { count: 'exact' }
       )
-      .eq('status', 'PUBLISHED');
+      .eq('status', 'PUBLISHED')
+      // Paid standalone Master PDFs always have a commerce product_id; paid notes with product_id IS NULL are course-only PDFs
+      .or('is_free.eq.true,product_id.not.is.null');
 
-    // Strictly segregate Course-attached PDFs out of the standalone Study PDFs / Master PDFs catalog
     if (courseLinkedNoteIds.size > 0) {
       query = query.not('id', 'in', `(${Array.from(courseLinkedNoteIds).join(',')})`);
     }
@@ -42,7 +44,8 @@ notesRouter.get('/', async (req, res, next) => {
     const { data, count, error } = await query.order('created_at', { ascending: false }).range(from, to);
     if (error) return next(error);
 
-    const productIds = (data ?? []).map((n) => n.product_id).filter((id): id is string => Boolean(id));
+    const standaloneNotes = filterStandaloneStudyPdfs(data ?? [], courseLinkedNoteIds);
+    const productIds = standaloneNotes.map((n) => n.product_id).filter((id): id is string => Boolean(id));
     let productMap = new Map<string, { id: string; price_inr: number; mrp_inr: number }>();
     if (productIds.length > 0) {
       const { data: prods } = await supabaseAdmin
@@ -52,7 +55,7 @@ notesRouter.get('/', async (req, res, next) => {
       productMap = new Map((prods ?? []).map((p) => [p.id, p]));
     }
 
-    const enriched = (data ?? []).map((n) => ({
+    const enriched = standaloneNotes.map((n) => ({
       ...n,
       thumbnail_url: n.preview_object_key ?? null,
       products: n.product_id ? productMap.get(n.product_id) ?? null : null,

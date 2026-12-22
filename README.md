@@ -21,12 +21,13 @@ All study materials and generated PDFs are stored exclusively in **private Supab
 1. Copy env templates and fill in your Supabase credentials:
    - `apps/api/.env.example` -> `apps/api/.env`
    - `services/pdf-processor/.env.example` -> `services/pdf-processor/.env`
-2. Apply all Supabase migrations in `supabase/migrations/` in filename order through `20260101000012_instant_upi_activation.sql`. Migration 012 enables atomic, immediate access activation when a student submits a UPI UTR.
-3. Start the Python PDF Processor (`http://localhost:8001`):
+2. Apply all Supabase migrations in `supabase/migrations/` in filename order through `20260101000012_instant_upi_activation.sql`. Migration 012 enables atomic, instant UPI access activation with zero manual admin approval wait.
+3. Optional: if you later connect a bank/acquirer settlement relay, set `PAYMENT_SETTLEMENT_WEBHOOK_SECRET` (32+ chars) on the API to enable signed `POST /api/v1/payments/webhook` callbacks (`X-Payment-Signature` HMAC-SHA256). Direct UPI checkout works out of the box without this variable.
+4. Start the Python PDF Processor (`http://localhost:8001`):
    ```powershell
    .\services\pdf-processor\.venv\Scripts\uvicorn.exe app.main:app --app-dir services\pdf-processor --host 0.0.0.0 --port 8001 --reload
    ```
-4. Start the Backend API (`http://localhost:4000`):
+5. Start the Backend API (`http://localhost:4000`):
    ```powershell
    npm run dev:api
    ```

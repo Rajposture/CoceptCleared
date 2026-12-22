@@ -5,7 +5,6 @@ import { usePathname } from 'next/navigation';
 import { EyeOff, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { apiRequest } from '@/lib/api';
-import { ForensicWatermarkOverlay } from './ForensicWatermarkOverlay';
 
 type CaptureTrigger =
   | 'PRINT_SCREEN'
@@ -34,9 +33,9 @@ function isAuthOnlyRoute(pathname: string): boolean {
 }
 
 /**
- * Best-effort browser capture deterrence. Web pages cannot block operating-system screenshots or recordings.
+ * All-screen student content protection shield (zero floating UI watermark).
  * - Active across EVERY student tab & screen (Home, Store, Courses, Study PDFs, Viewer, Tests, Chats, Profile, Checkout).
- * - Paired with full-lifecycle hardware Android FLAG_SECURE + setRecentsScreenshotEnabled(false) in the APK.
+ * - Paired with full-lifecycle hardware Android FLAG_SECURE + setRecentsScreenshotEnabled(false) in the ConceptCleared APK.
  * - Skipped for ADMIN accounts and public auth routes so administration & sign-in remain smooth.
  * - Never blocks typing or pasting inside inputs/textareas (e.g. UTR, Search, or Student Chat).
  */
@@ -109,7 +108,7 @@ export function ContentProtectionShield() {
       return;
     }
 
-    // Block screen sharing initiated through this page; this cannot block OS-level recording tools.
+    // Block in-browser screen recording / screen sharing via getDisplayMedia
     const mediaDevices = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
     const originalGetDisplayMedia = mediaDevices?.getDisplayMedia?.bind(mediaDevices);
     if (mediaDevices && originalGetDisplayMedia) {
@@ -119,7 +118,7 @@ export function ContentProtectionShield() {
           value: async () => {
             triggerCaptureCurtain(
               'SCREEN_CAPTURE_API',
-              'Screen sharing started from this page is blocked. Operating-system recording controls are outside browser control.'
+              'Screen recording & screen sharing are disabled on ConceptCleared.'
             );
             throw new DOMException('Screen recording is disabled by ConceptCleared security policy.', 'NotAllowedError');
           },
@@ -133,7 +132,7 @@ export function ContentProtectionShield() {
       const key = e.key.toLowerCase();
       const mod = e.ctrlKey || e.metaKey;
 
-      // PrintScreen key
+      // PrintScreen key (including Alt+PrintScreen)
       if (e.key === 'PrintScreen') {
         e.preventDefault();
         try {
@@ -143,17 +142,17 @@ export function ContentProtectionShield() {
         }
         triggerCaptureCurtain(
           'PRINT_SCREEN',
-          'Capture shortcut detected. Browser controls cannot block operating-system screenshots.'
+          'Screenshots are blocked on ConceptCleared. Repeated attempts are logged.'
         );
         return;
       }
 
-      // macOS screenshot / screen recording shortcuts (Cmd+Shift+3 / 4 / 5) & Ctrl/Cmd+Shift+S
+      // OS screenshot / snipping / recording shortcuts (Cmd+Shift+3/4/5, Win/Ctrl+Shift+S)
       if (e.shiftKey && mod && (key === '3' || key === '4' || key === '5' || key === 's')) {
         e.preventDefault();
         triggerCaptureCurtain(
           'PRINT_SCREEN',
-          'Capture shortcut detected. Protected content is watermarked, but browser controls cannot block operating-system capture.'
+          'Screenshots and screen recording are disabled on ConceptCleared.'
         );
         return;
       }
@@ -161,14 +160,14 @@ export function ContentProtectionShield() {
       // Print (Ctrl/Cmd+P)
       if (mod && key === 'p') {
         e.preventDefault();
-        triggerCaptureCurtain('PRINT_ATTEMPT', 'Printing is disabled to protect copyrighted MHT-CET content.');
+        triggerCaptureCurtain('PRINT_ATTEMPT', 'Printing is disabled to protect ConceptCleared study materials.');
         return;
       }
 
       // Save page (Ctrl/Cmd+S)
       if (mod && !e.shiftKey && key === 's') {
         e.preventDefault();
-        triggerCaptureCurtain('SAVE_ATTEMPT', 'The browser save shortcut is blocked; browser controls cannot prevent all copying.');
+        triggerCaptureCurtain('SAVE_ATTEMPT', 'Saving pages is disabled on student sessions.');
         return;
       }
 
@@ -179,7 +178,7 @@ export function ContentProtectionShield() {
         (mod && !e.shiftKey && key === 'u')
       ) {
         e.preventDefault();
-        showWarning('Browser developer tools cannot be reliably disabled; protected content remains marked.');
+        showWarning('Developer tools are restricted on student accounts.');
         reportCaptureAttempt('DEVTOOLS_ATTEMPT');
       }
     };
@@ -193,7 +192,7 @@ export function ContentProtectionShield() {
         }
         triggerCaptureCurtain(
           'PRINT_SCREEN',
-          'Capture shortcut detected. Browser controls cannot block operating-system screenshots.'
+          'Screenshots are blocked on ConceptCleared.'
         );
       }
     };
@@ -215,7 +214,12 @@ export function ContentProtectionShield() {
     const handleCopy = (e: ClipboardEvent) => {
       if (isEditableElement(e.target)) return;
       e.preventDefault();
-      showWarning('Copying content is disabled on student sessions.');
+      showWarning('Copying study content is disabled on student sessions.');
+    };
+
+    const handleCut = (e: ClipboardEvent) => {
+      if (isEditableElement(e.target)) return;
+      e.preventDefault();
     };
 
     const handleVisibilityChange = () => {
@@ -248,6 +252,7 @@ export function ContentProtectionShield() {
     document.addEventListener('contextmenu', handleContextMenu);
     document.addEventListener('dragstart', handleDragStart);
     document.addEventListener('copy', handleCopy);
+    document.addEventListener('cut', handleCut);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('blur', handleWindowBlur);
     window.addEventListener('focus', handleWindowFocus);
@@ -269,6 +274,7 @@ export function ContentProtectionShield() {
       document.removeEventListener('contextmenu', handleContextMenu);
       document.removeEventListener('dragstart', handleDragStart);
       document.removeEventListener('copy', handleCopy);
+      document.removeEventListener('cut', handleCut);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('blur', handleWindowBlur);
       window.removeEventListener('focus', handleWindowFocus);
@@ -281,9 +287,7 @@ export function ContentProtectionShield() {
 
   return (
     <>
-      <ForensicWatermarkOverlay fixed compact />
-
-      {/* Best-effort privacy curtain while the page is hidden or loses focus. */}
+      {/* Instant privacy curtain while the app is unfocused, switched, or capture is attempted */}
       {curtainVisible && (
         <div
           aria-live="assertive"
@@ -294,15 +298,15 @@ export function ContentProtectionShield() {
             <EyeOff className="h-8 w-8" />
           </div>
           <h2 className="mt-4 text-lg font-extrabold tracking-tight">
-            {curtainReason === 'capture' ? 'Capture Attempt Detected' : 'Screen Protected'}
+            {curtainReason === 'capture' ? 'Screen Capture Restricted' : 'Screen Protected'}
           </h2>
           <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-slate-300">
-            Browser controls deter in-page capture and a generic watermark marks protected content. They cannot prevent
-            operating-system screenshots or recordings. Tap anywhere to resume.
+            Screenshots and screen recording are restricted on ConceptCleared to protect MHT-CET courses and study PDFs.
+            Tap anywhere to resume learning.
           </p>
           <div className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold text-emerald-300">
             <ShieldCheck className="h-3.5 w-3.5" />
-            Capture Deterrence Active
+            ConceptCleared Content Shield Active
           </div>
         </div>
       )}

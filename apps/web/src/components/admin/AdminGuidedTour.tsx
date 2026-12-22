@@ -114,7 +114,7 @@ export const ADMIN_GUIDE_STEPS: GuideStep[] = [
     subtitle: 'Students unlock Courses & PDFs seconds after paying via UPI — no manual approval backlog.',
     bullets: [
       'Set your Merchant UPI ID once under "UPI Payments → Edit" so checkout QR codes go directly to your bank.',
-      'Every order records the student email, product, amount, and UTR reference number.',
+      'Every order records the student email, product, amount, and 12-digit UTR reference number.',
       'Spot a fake or mismatched UTR? Tap "Revoke Access" once to instantly lock their access.',
     ],
     tip: 'Search orders quickly by student email, UTR number, or course name.',

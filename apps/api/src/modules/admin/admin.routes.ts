@@ -55,6 +55,7 @@ import {
   removeCourseFromLinks,
   removeNoteFromAllCourses,
 } from '../../services/course-links.service';
+import { filterStandaloneStudyPdfs } from '../../services/study-pdf-catalog';
 import { supabaseAdmin } from '../../config/supabase';
 import { sendSuccess } from '../../utils/response';
 import { Errors } from '../../utils/errors';
@@ -564,6 +565,20 @@ adminRouter.delete('/courses/:id/notes/:noteId', async (req, res, next) => {
     const noteId = assertValidUuid(req.params.noteId, 'note ID');
     const attachedNoteIds = await detachNoteFromCourse(courseId, noteId, req.user!.id);
 
+    // If this PDF was uploaded exclusively for courses (no standalone store product) and is not linked
+    // to any remaining course, archive it so it never appears as an orphan in standalone Study PDFs
+    const remainingCourses = await getCourseIdsForNote(noteId);
+    if (remainingCourses.length === 0) {
+      const { data: detachedNote } = await supabaseAdmin
+        .from('notes')
+        .select('id, is_free, product_id')
+        .eq('id', noteId)
+        .maybeSingle();
+      if (detachedNote && !detachedNote.product_id) {
+        await supabaseAdmin.from('notes').update({ status: 'ARCHIVED' }).eq('id', noteId);
+      }
+    }
+
     await recordAuditLog({
       actorId: req.user!.id,
       actorRole: 'ADMIN',
@@ -806,8 +821,21 @@ adminRouter.delete('/courses/:id', async (req, res, next) => {
       await deleteManagedThumbnailByUrl(course.thumbnail_url);
     }
 
-    // Remove course from explicit PDF links map
-    await removeCourseFromLinks(courseId, req.user!.id);
+    // Remove course from explicit PDF links map and archive any course-exclusive PDFs so they never leak into Study PDFs
+    const exclusiveNoteIds = await removeCourseFromLinks(courseId, req.user!.id);
+    if (exclusiveNoteIds.length > 0) {
+      const { data: exclusiveNotes } = await supabaseAdmin
+        .from('notes')
+        .select('id, product_id')
+        .in('id', exclusiveNoteIds);
+      const orphanProductIds = (exclusiveNotes ?? [])
+        .map((n) => n.product_id)
+        .filter((id): id is string => Boolean(id));
+      if (orphanProductIds.length > 0) {
+        await supabaseAdmin.from('products').update({ is_active: false }).in('id', orphanProductIds);
+      }
+      await supabaseAdmin.from('notes').update({ status: 'ARCHIVED' }).in('id', exclusiveNoteIds);
+    }
 
     // Attempt full deletion; if referenced by legacy records, cleanly archive so it vanishes immediately
     let mode: 'DELETED' | 'ARCHIVED' = 'DELETED';
@@ -996,15 +1024,22 @@ adminRouter.get('/notes', async (req, res, next) => {
       )
       .neq('status', 'ARCHIVED');
 
-    if (courseLinkedNoteIds.size > 0) {
-      query = query.not('id', 'in', `(${Array.from(courseLinkedNoteIds).join(',')})`);
+    if (!includeCoursePdfs) {
+      query = query.or('is_free.eq.true,product_id.not.is.null');
+      if (courseLinkedNoteIds.size > 0) {
+        query = query.not('id', 'in', `(${Array.from(courseLinkedNoteIds).join(',')})`);
+      }
     }
 
     const { data, error } = await query.order('created_at', { ascending: false }).limit(300);
 
     if (error) return next(error);
 
-    const productIds = (data ?? []).map((n) => n.product_id).filter((id): id is string => Boolean(id));
+    const visibleNotes = includeCoursePdfs
+      ? data ?? []
+      : filterStandaloneStudyPdfs(data ?? [], courseLinkedNoteIds);
+
+    const productIds = visibleNotes.map((n) => n.product_id).filter((id): id is string => Boolean(id));
     let productMap = new Map<string, { id: string; price_inr: number; mrp_inr: number; is_active: boolean }>();
     if (productIds.length > 0) {
       const { data: prods } = await supabaseAdmin
@@ -1014,7 +1049,7 @@ adminRouter.get('/notes', async (req, res, next) => {
       productMap = new Map((prods ?? []).map((p) => [p.id, p]));
     }
 
-    const enriched = (data ?? []).map((n) => ({
+    const enriched = visibleNotes.map((n) => ({
       ...n,
       thumbnail_url: n.preview_object_key ?? null,
       products: n.product_id ? productMap.get(n.product_id) ?? null : null,
@@ -1547,7 +1582,8 @@ adminRouter.get('/payments', async (req, res, next) => {
       .from('payment_orders')
       .select('*, profiles(id, full_name, email), products(id, title, product_type)');
     if (req.query.status) query = query.eq('status', String(req.query.status));
-    const { data } = await query.order('created_at', { ascending: false }).limit(100);
+    const { data, error } = await query.order('created_at', { ascending: false }).limit(100);
+    if (error) return next(error);
     return sendSuccess(res, data ?? []);
   } catch (err) {
     return next(err);

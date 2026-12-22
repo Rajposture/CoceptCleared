@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Applies maximum hardware-level Android OS screenshot, screen-recording,
- * and App-Switcher Recents prevention (FLAG_SECURE + setRecentsScreenshotEnabled(false))
+ * App-Switcher Recents, and release WebView debugging prevention
+ * (FLAG_SECURE + setRecentsScreenshotEnabled(false) + WebView hardening)
  * across EVERY lifecycle state in the Capacitor Android project (`apps/web/android`).
  *
  * Run via:
@@ -47,9 +48,11 @@ for (const activityPath of mainActivities) {
     const pkgLine = pkgMatch ? pkgMatch[0] : 'package com.conceptcleared.lms;';
     const patched = `${pkgLine}
 
+import android.content.pm.ApplicationInfo;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.WindowManager;
+import android.webkit.WebView;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -64,12 +67,22 @@ public class MainActivity extends BridgeActivity {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             setRecentsScreenshotEnabled(false);
         }
+        boolean isDebuggable = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        if (!isDebuggable) {
+            WebView.setWebContentsDebuggingEnabled(false);
+        }
     }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         enforceScreenProtection();
         super.onCreate(savedInstanceState);
+        enforceScreenProtection();
+    }
+
+    @Override
+    public void onAttachedToWindow() {
+        super.onAttachedToWindow();
         enforceScreenProtection();
     }
 
@@ -86,6 +99,12 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    protected void onPostResume() {
+        super.onPostResume();
+        enforceScreenProtection();
+    }
+
+    @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         enforceScreenProtection();
@@ -93,15 +112,17 @@ public class MainActivity extends BridgeActivity {
 }
 `;
     fs.writeFileSync(activityPath, patched, 'utf8');
-    console.log('[OK] Patched Java MainActivity with full-lifecycle FLAG_SECURE + Recents block:', activityPath);
+    console.log('[OK] Patched Java MainActivity with full-lifecycle FLAG_SECURE + Recents + WebView lock:', activityPath);
   } else {
     const pkgMatch = src.match(/^package\s+([^\r\n]+)/m);
     const pkgLine = pkgMatch ? pkgMatch[0] : 'package com.conceptcleared.lms';
     const patched = `${pkgLine}
 
+import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
+import android.webkit.WebView
 import com.getcapacitor.BridgeActivity
 
 class MainActivity : BridgeActivity() {
@@ -114,11 +135,20 @@ class MainActivity : BridgeActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             setRecentsScreenshotEnabled(false)
         }
+        val isDebuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (!isDebuggable) {
+            WebView.setWebContentsDebuggingEnabled(false)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enforceScreenProtection()
         super.onCreate(savedInstanceState)
+        enforceScreenProtection()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
         enforceScreenProtection()
     }
 
@@ -132,6 +162,11 @@ class MainActivity : BridgeActivity() {
         enforceScreenProtection()
     }
 
+    override fun onPostResume() {
+        super.onPostResume()
+        enforceScreenProtection()
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         enforceScreenProtection()
@@ -139,7 +174,7 @@ class MainActivity : BridgeActivity() {
 }
 `;
     fs.writeFileSync(activityPath, patched, 'utf8');
-    console.log('[OK] Patched Kotlin MainActivity with full-lifecycle FLAG_SECURE + Recents block:', activityPath);
+    console.log('[OK] Patched Kotlin MainActivity with full-lifecycle FLAG_SECURE + Recents + WebView lock:', activityPath);
   }
 }
 

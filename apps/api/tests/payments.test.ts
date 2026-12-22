@@ -4,11 +4,21 @@ import { createApp } from '../src/app';
 import { supabaseAdmin } from '../src/config/supabase';
 import { buildUpiPaymentUri } from '../src/utils/upi';
 
-describe('Manual UPI Payment Verification & Integrity Tests (Scenarios 6, 7, 8)', () => {
+describe('Direct UPI Payment Verification & Integrity Tests (Scenarios 6, 7, 8)', () => {
   const app = createApp();
 
   beforeEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('requires a signature on the optional settlement webhook endpoint', async () => {
+    const res = await request(app)
+      .post('/api/v1/payments/webhook')
+      .set('Content-Type', 'application/json')
+      .send({ event: 'payment.settled' });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.message).toBe('Payment settlement signature is required.');
   });
 
   it('Generates valid NPCI UPI deep link URI with exact amount and order reference', () => {
@@ -53,7 +63,7 @@ describe('Manual UPI Payment Verification & Integrity Tests (Scenarios 6, 7, 8)'
     expect(res.status).toBe(403);
   });
 
-  it('Scenario 7: Duplicate UTR submission is rejected with 409 CONFLICT', async () => {
+  it('Scenario 7: Duplicate UTR across two orders is rejected with 409 Conflict', async () => {
     vi.spyOn(supabaseAdmin.auth, 'getUser').mockResolvedValue({
       data: { user: { id: 'stu-1', email: 'stu@test.com', email_confirmed_at: '2026-01-01T00:00:00Z' } as never },
       error: null,
@@ -84,6 +94,7 @@ describe('Manual UPI Payment Verification & Integrity Tests (Scenarios 6, 7, 8)'
                   status: 'PENDING_PAYMENT',
                   expires_at: new Date(Date.now() + 3600_000).toISOString(),
                 },
+                error: null,
               }),
             }),
             ilike: () => ({
@@ -143,6 +154,7 @@ describe('Manual UPI Payment Verification & Integrity Tests (Scenarios 6, 7, 8)'
                   final_amount_inr: 999,
                   status: 'UNDER_REVIEW',
                 },
+                error: null,
               }),
             }),
           }),

@@ -4,6 +4,7 @@ import { validateBody } from '../../middleware/validate';
 import { paymentSubmitRateLimiter } from '../../middleware/rateLimit';
 import { createPaymentOrderSchema, submitUtrSchema } from '../../validators/payments.schema';
 import { createManualUpiOrder, submitOrderUtr } from '../../services/payment.service';
+import { processPaymentSettlementWebhook } from '../../services/payment-webhook.service';
 import { supabaseAdmin } from '../../config/supabase';
 import { sendSuccess } from '../../utils/response';
 import { Errors } from '../../utils/errors';
@@ -18,7 +19,17 @@ paymentsRouter.post('/orders', requireAuth, validateBody(createPaymentOrderSchem
       productId: req.body.productId,
       couponCode: req.body.couponCode,
     });
-    return sendSuccess(res, order, 'UPI payment order created', 201);
+    return sendSuccess(
+      res,
+      {
+        id: order.id,
+        orderNumber: order.order_number,
+        amountInr: Number(order.final_amount_inr),
+        status: order.status,
+      },
+      'UPI payment order created',
+      201
+    );
   } catch (err) {
     return next(err);
   }
@@ -27,12 +38,16 @@ paymentsRouter.post('/orders', requireAuth, validateBody(createPaymentOrderSchem
 paymentsRouter.get('/orders/:id/qr', requireAuth, async (req, res, next) => {
   try {
     const orderId = assertValidUuid(req.params.id, 'order ID');
-    const { data: order } = await supabaseAdmin
+    const { data: order, error } = await supabaseAdmin
       .from('payment_orders')
       .select('*, products(id, title, product_type, reference_id)')
       .eq('id', orderId)
       .single();
 
+    if (error) {
+      if (error.code === 'PGRST116') return next(Errors.notFound('Order not found'));
+      return next(new Error(`Failed to load payment order: ${error.message}`));
+    }
     if (!order) return next(Errors.notFound('Order not found'));
     if (order.user_id !== req.user!.id && req.user!.role !== 'ADMIN') {
       return next(Errors.forbidden());
@@ -40,18 +55,19 @@ paymentsRouter.get('/orders/:id/qr', requireAuth, async (req, res, next) => {
 
     let purchaseId: string | null = null;
     if (order.status === 'APPROVED') {
-      const { data: purchase } = await supabaseAdmin
+      const { data: purchase, error: purchaseError } = await supabaseAdmin
         .from('purchases')
         .select('id')
         .eq('payment_order_id', order.id)
         .maybeSingle();
+      if (purchaseError) return next(purchaseError);
       purchaseId = purchase?.id ?? null;
     }
 
     return sendSuccess(res, {
       orderId: order.id,
       orderNumber: order.order_number,
-      amountInr: order.final_amount_inr,
+      amountInr: Number(order.final_amount_inr),
       merchantUpiId: order.merchant_upi_id,
       merchantName: order.merchant_name,
       upiUri: order.upi_uri,
@@ -73,7 +89,7 @@ paymentsRouter.post(
   async (req, res, next) => {
     try {
       const orderId = assertValidUuid(req.params.id, 'order ID');
-      const updated = await submitOrderUtr({
+      const activated = await submitOrderUtr({
         orderId,
         userId: req.user!.id,
         utrNumber: req.body.utrNumber,
@@ -81,8 +97,8 @@ paymentsRouter.post(
       });
       return sendSuccess(
         res,
-        updated,
-        'Access unlocked immediately after UTR submission.'
+        activated,
+        'Payment confirmed! Your study material is unlocked immediately — zero approval wait.'
       );
     } catch (err) {
       return next(err);
@@ -90,13 +106,29 @@ paymentsRouter.post(
   }
 );
 
+paymentsRouter.post('/webhook', async (req, res, next) => {
+  try {
+    if (!Buffer.isBuffer(req.body)) {
+      return next(Errors.badRequest('Payment settlement webhook must use application/json.'));
+    }
+    const signature = req.get('x-payment-signature');
+    if (!signature) return next(Errors.badRequest('Payment settlement signature is required.'));
+
+    await processPaymentSettlementWebhook({ rawBody: req.body, signature });
+    return sendSuccess(res, { processed: true }, 'Payment settlement processed');
+  } catch (err) {
+    return next(err);
+  }
+});
+
 paymentsRouter.get('/history', requireAuth, async (req, res, next) => {
   try {
-    const { data } = await supabaseAdmin
+    const { data, error } = await supabaseAdmin
       .from('payment_orders')
-      .select('*, products(title, product_type)')
+      .select('id, order_number, final_amount_inr, status, utr_number, created_at, products(title, product_type)')
       .eq('user_id', req.user!.id)
       .order('created_at', { ascending: false });
+    if (error) return next(error);
     return sendSuccess(res, data ?? []);
   } catch (err) {
     return next(err);

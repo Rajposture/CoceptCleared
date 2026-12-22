@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import { CheckCircle2, ClipboardList, CreditCard, Send } from 'lucide-react';
 import { apiRequest, ApiClientError } from '@/lib/api';
 import { invalidateCache } from '@/lib/cache';
@@ -180,7 +181,7 @@ export function PaymentsTab({
       const res = await apiRequest(`/payments/orders/${orderId}/submit`, {
         method: 'POST',
         auth: true,
-        body: { utrNumber: utr.trim() },
+        body: { utrNumber: utr.trim().replace(/[\s\-_/]+/g, '') },
       });
       invalidateCache('auth:');
       invalidateCache('pub:');
@@ -236,7 +237,7 @@ export function PaymentsTab({
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span
                 className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                   ord.status === 'APPROVED'
@@ -246,19 +247,27 @@ export function PaymentsTab({
                       : 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
                 }`}
               >
-                {ord.status}
+                {ord.status === 'APPROVED' ? 'Unlocked' : ord.status.replace('_', ' ')}
               </span>
               {ord.status === 'PENDING_PAYMENT' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUtrOrderId(utrOrderId === ord.id ? null : ord.id);
-                    setUtr('');
-                  }}
-                  className="rounded-lg bg-baby-500 px-3 py-1 text-xs font-semibold text-white hover:bg-baby-600"
-                >
-                  Submit UTR
-                </button>
+                <>
+                  <Link
+                    href={`/checkout/${ord.id}`}
+                    className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
+                  >
+                    Open QR
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUtrOrderId(utrOrderId === ord.id ? null : ord.id);
+                      setUtr('');
+                    }}
+                    className="rounded-lg bg-emerald-600 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-700"
+                  >
+                    Enter UTR &amp; Unlock
+                  </button>
+                </>
               )}
             </div>
           </div>
@@ -270,12 +279,12 @@ export function PaymentsTab({
                 minLength={12}
                 value={utr}
                 onChange={(e) => setUtr(e.target.value)}
-                placeholder="Enter 12-digit UTR reference"
-                className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-950"
+                placeholder="Enter 12-digit UTR reference from PhonePe / GPay / Paytm"
+                className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
               />
               <button
                 type="button"
-                disabled={submitting || utr.trim().length < 12}
+                disabled={submitting || utr.trim().replace(/[\s\-_/]+/g, '').length < 12}
                 onClick={() => void handleSubmitUtr(ord.id)}
                 className="rounded-xl bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
               >

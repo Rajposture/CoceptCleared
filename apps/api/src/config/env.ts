@@ -21,6 +21,8 @@ const envSchema = z.object({
   RESEND_API_KEY: z.string().min(5).default('re_placeholder_key'),
   EMAIL_FROM: z.string().min(5).default('ConceptCleared <noreply@example.com>'),
 
+  PAYMENT_SETTLEMENT_WEBHOOK_SECRET: z.string().min(32).optional(),
+
   PDF_PROCESSOR_URL: z.string().url().default('http://localhost:8001'),
   PDF_PROCESSOR_SECRET: z.string().min(16),
 

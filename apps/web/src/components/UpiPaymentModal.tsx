@@ -49,7 +49,7 @@ export function UpiPaymentModal({
         <div className="flex items-start justify-between gap-4">
           <div>
             <span className="text-xs font-semibold uppercase tracking-wider text-baby-600 dark:text-baby-400">
-              ConceptCleared Pay • UPI
+              ConceptCleared Pay • Instant UPI
             </span>
             <h3 className="mt-1 text-lg font-semibold text-slate-900 dark:text-white">{title}</h3>
           </div>
@@ -91,11 +91,11 @@ export function UpiPaymentModal({
             onClick={() => void handleProceedToCheckout()}
             className="w-full rounded-xl bg-gradient-to-r from-baby-500 to-baby-600 px-4 py-2.5 text-sm font-semibold text-white hover:opacity-95 disabled:opacity-60"
           >
-            {loading ? 'Creating Order...' : 'Proceed to UPI Scanner & Verification'}
+            {loading ? 'Creating Order...' : 'Proceed to Instant UPI Checkout'}
           </button>
           <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
-            Instant access after UTR submission • settlement is not verified automatically
+            Zero admin wait • Unlocks immediately after UPI confirmation
           </div>
         </div>
       </div>

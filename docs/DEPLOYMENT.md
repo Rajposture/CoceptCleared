@@ -7,8 +7,8 @@
      - `jee-platform-private-masters`
      - `generated-pdfs`
      - `temp-files`
-   - Migration `20260101000012_instant_upi_activation.sql` installs the atomic UPI access-activation RPC. Apply it before deploying the API version that calls it.
-   - The current UPI flow activates access from a student's submitted UTR; it does not independently confirm bank settlement. For payment-verified production access, integrate a payment provider's signed server-side webhook before granting entitlements.
+   - Migration `20260101000012_instant_upi_activation.sql` installs the atomic `activate_upi_payment` RPC for zero-wait direct UPI access activation with duplicate-UTR blocking, plus Admin 1-click Revoke Access.
+   - Optional: setting `PAYMENT_SETTLEMENT_WEBHOOK_SECRET` (minimum 32 characters, API only) enables signed bank/acquirer webhooks at `POST /api/v1/payments/webhook` (`X-Payment-Signature` HMAC-SHA256 over raw body). Direct UPI checkout does not require this variable.
    - Direct `anon`/`authenticated` reads on those buckets are blocked by RLS; all file access is mediated by `apps/api` and `services/pdf-processor`.
 2. Collect from **Supabase Dashboard -> Project Settings -> API**:
    - `SUPABASE_URL`
@@ -29,6 +29,7 @@ Required Render environment variables for `conceptcleared-api`:
 - `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
 - `PDF_PROCESSOR_SECRET`, `APP_ENCRYPTION_KEY` (64-char hex), `DEVICE_TOKEN_SECRET`, `JOB_SECRET`
 - `RESEND_API_KEY`, `EMAIL_FROM`
+- Optional: `PAYMENT_SETTLEMENT_WEBHOOK_SECRET` (minimum 32 characters; only needed if connecting a bank/acquirer settlement relay)
 
 > **Low-Load Architecture:** `apps/api` uses an in-memory HTTP response cache + `ETag` (`304 Not Modified`) on public catalog routes (`/academics`, `/courses`, `/notes`, `/test-series`) with automatic invalidation on Admin writes, paired with client-side `localStorage` SWR caching and request deduplication in `apps/web` to keep Render CPU/RAM and Supabase DB load minimal.
 
@@ -54,7 +55,7 @@ Required Render environment variables for `conceptcleared-api`:
    npx cap open android
    ```
    Build and install a fresh APK after enabling this native flag; an already-installed APK will not gain screenshot protection from a web deployment. The APK wraps the remote Vercel app, and its native Android `FLAG_SECURE` blocks ordinary OS screenshot and recording capture on supported devices. Mobile browsers and PWAs cannot block OS-level screenshots or recordings; web-side deterrence is best-effort only.
-   The app watermark is generic and does not display a student's name or email.
+   Student app screens do not display a watermark overlay. Generated PDF files retain generic branding and a non-personal purchase reference.
 3. In Android Studio, choose **Build -> Generate Signed App Bundle / APK -> APK** to produce your release `.apk`.
    - `apps/api` automatically allows `capacitor://localhost`, `https://localhost`, and `http://localhost` via CORS with credentials enabled.
 
