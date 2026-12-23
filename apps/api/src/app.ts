@@ -44,12 +44,19 @@ export function createApp() {
       },
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Device-Token', 'X-Job-Secret', 'If-None-Match'],
+      allowedHeaders: [
+        'Content-Type',
+        'Authorization',
+        'X-Device-Token',
+        'X-Job-Secret',
+        'X-ConceptCleared-Secret',
+        'If-None-Match',
+      ],
     })
   );
   app.use('/api/v1/payments/webhook', express.raw({ type: 'application/json', limit: '1mb' }));
-  app.use('/api/v1/payments/webhooks', express.raw({ type: 'application/json', limit: '1mb' }));
   app.use(express.json({ limit: '2mb' }));
+  app.use(express.urlencoded({ extended: false, limit: '256kb' }));
   app.use(cookieParser());
   app.use(generalRateLimiter);
   app.use(requestLogger);

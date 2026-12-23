@@ -9,8 +9,7 @@
     "allowNavigation": [
       "conceptcleared.vercel.app",
       "*.onrender.com",
-      "*.supabase.co",
-      "*.cashfree.com"
+      "*.supabase.co"
     ]
   },
   "android": {

@@ -1,14 +1,15 @@
 import { Router } from 'express';
 import { requireAuth } from '../../middleware/auth';
+import { paymentSubmitRateLimiter } from '../../middleware/rateLimit';
 import { validateBody } from '../../middleware/validate';
 import { createPaymentOrderSchema } from '../../validators/payments.schema';
 import {
+  checkOrderUnlockStatus,
   createManualUpiOrder,
-  isCashfreeOrderRow,
-  processCashfreeWebhook,
-  verifyGatewayOrderPayment,
+  processIndependentBankAlert,
 } from '../../services/payment.service';
 import { processPaymentSettlementWebhook } from '../../services/payment-webhook.service';
+import { expandUpiUriToAppLinks } from '../../utils/upi';
 import { supabaseAdmin } from '../../config/supabase';
 import { sendSuccess } from '../../utils/response';
 import { Errors } from '../../utils/errors';
@@ -16,7 +17,12 @@ import { assertValidUuid } from '../../utils/sanitize';
 
 export const paymentsRouter = Router();
 
-paymentsRouter.post('/orders', requireAuth, validateBody(createPaymentOrderSchema), async (req, res, next) => {
+paymentsRouter.post(
+  '/orders',
+  requireAuth,
+  paymentSubmitRateLimiter,
+  validateBody(createPaymentOrderSchema),
+  async (req, res, next) => {
   try {
     const order = await createManualUpiOrder({
       userId: req.user!.id,
@@ -28,12 +34,14 @@ paymentsRouter.post('/orders', requireAuth, validateBody(createPaymentOrderSchem
       {
         id: order.id,
         orderNumber: order.order_number,
+        baseAmountInr: Number(order.base_amount_inr),
+        discountInr: Number(order.discount_amount_inr),
         amountInr: Number(order.final_amount_inr),
         status: order.status,
         gatewayMode: order.gatewayMode,
-        paymentUrl: order.paymentUrl,
+        upiLinks: order.upiLinks,
       },
-      'Automatic UPI checkout ready',
+      'ConceptCleared Pay direct UPI order ready',
       201
     );
   } catch (err) {
@@ -70,15 +78,19 @@ paymentsRouter.get('/orders/:id/qr', requireAuth, async (req, res, next) => {
       purchaseId = purchase?.id ?? null;
     }
 
-    const isGateway = isCashfreeOrderRow(order);
+    const isPending = order.status === 'PENDING_PAYMENT';
+    const upiLinks = isPending ? expandUpiUriToAppLinks(order.upi_uri) : null;
 
     return sendSuccess(res, {
       orderId: order.id,
       orderNumber: order.order_number,
+      baseAmountInr: Number(order.base_amount_inr),
+      discountInr: Number(order.discount_amount_inr),
       amountInr: Number(order.final_amount_inr),
-      merchantName: order.merchant_name,
-      paymentUrl: isGateway ? order.upi_uri : null,
-      gatewayMode: 'CASHFREE',
+      merchantName: order.merchant_name || 'ConceptCleared Pay',
+      merchantUpiId: isPending ? order.merchant_upi_id : null,
+      gatewayMode: 'INDEPENDENT_UPI',
+      upiLinks,
       status: order.status,
       expiresAt: order.expires_at,
       purchaseId,
@@ -89,51 +101,66 @@ paymentsRouter.get('/orders/:id/qr', requireAuth, async (req, res, next) => {
   }
 });
 
-// Authoritative post-payment verification endpoint (called automatically when UPI redirects back to the app)
+// Polled automatically by ConceptCleared Pay while awaiting bank credit settlement
 paymentsRouter.post('/orders/:id/verify', requireAuth, async (req, res, next) => {
   try {
     const orderId = assertValidUuid(req.params.id, 'order ID');
-    const result = await verifyGatewayOrderPayment({
+    const result = await checkOrderUnlockStatus({
       orderId,
       userId: req.user!.id,
     });
     return sendSuccess(
       res,
       result,
-      result.verified ? 'Payment verified! Unlocking your content now.' : 'Payment has not completed yet.'
+      result.verified
+        ? 'Payment confirmed! Unlocking your content now.'
+        : 'Waiting for bank credit confirmation.'
     );
   } catch (err) {
     return next(err);
   }
 });
 
-// Manual student UTR / UPI ID submission has been permanently removed
+// Manual student UTR / UPI ID submission is permanently removed
 paymentsRouter.post('/orders/:id/submit', requireAuth, (_req, _res, next) =>
   next(
     Errors.gone(
-      'Manual UTR and UPI ID submission has been removed. Complete your UPI payment to unlock access automatically.'
+      'Manual UTR and UPI ID submission has been removed. Pay the exact UPI amount shown to unlock access automatically.'
     )
   )
 );
 
-// Signed Cashfree UPI webhook (server-to-server automatic unlock even if student closes app right after paying)
-paymentsRouter.post('/webhooks/cashfree', async (req, res, next) => {
+// Private Independent Bank-Alert Settlement Bridge (called ONLY by Admin's own Gmail Script or Android Bridge)
+paymentsRouter.post('/independent/bank-alert', async (req, res, next) => {
   try {
-    if (!Buffer.isBuffer(req.body)) {
-      return next(Errors.badRequest('Cashfree webhook must use application/json.'));
-    }
-    const signature = req.get('x-webhook-signature') || '';
-    const timestamp = req.get('x-webhook-timestamp') || '';
-    if (!signature || !timestamp) {
-      return next(Errors.badRequest('Cashfree webhook signature headers are required.'));
+    const headerSecret =
+      req.get('x-conceptcleared-secret') ||
+      (req.get('authorization')?.startsWith('Bearer ') ? req.get('authorization')!.slice(7) : '') ||
+      '';
+    if (!headerSecret) {
+      return next(Errors.forbidden('ConceptCleared independent bridge secret header is required.'));
     }
 
-    const result = await processCashfreeWebhook({
-      rawBody: req.body,
-      timestamp,
-      signature,
+    const body = (req.body ?? {}) as { title?: unknown; text?: unknown; message?: unknown; source?: unknown };
+    const title = typeof body.title === 'string' ? body.title.slice(0, 300) : undefined;
+    const rawText =
+      typeof body.text === 'string'
+        ? body.text
+        : typeof body.message === 'string'
+          ? body.message
+          : '';
+    if (!rawText.trim()) {
+      return next(Errors.badRequest('Bank alert text is required.'));
+    }
+
+    const result = await processIndependentBankAlert({
+      receivedSecret: headerSecret,
+      title,
+      text: rawText.slice(0, 4000),
+      source: typeof body.source === 'string' ? body.source.slice(0, 60) : 'BANK_ALERT_BRIDGE',
     });
-    return sendSuccess(res, result, 'Cashfree webhook processed');
+
+    return sendSuccess(res, result, result.matched ? 'Payment matched and unlocked' : 'Bank alert processed');
   } catch (err) {
     return next(err);
   }

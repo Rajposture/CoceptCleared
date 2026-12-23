@@ -41,6 +41,10 @@ import { ThumbnailUploader } from '@/components/admin/ThumbnailUploader';
 import { MediaThumbnail } from '@/components/MediaThumbnail';
 import { AdminNoteEditPanel, type EditableNote } from '@/components/admin/AdminNoteEditPanel';
 import {
+  IndependentUpiSetupCard,
+  type IndependentGatewayStatus,
+} from '@/components/admin/IndependentUpiSetupCard';
+import {
   AdminContextHint,
   AdminGuidedTour,
   hasSeenAdminGuide,
@@ -141,11 +145,7 @@ export default function AdminConsolePage() {
   const [examGoalSetting, setExamGoalSetting] = useState('99+ Percentile');
   const [savingExamCountdown, setSavingExamCountdown] = useState(false);
   const [paymentFilter, setPaymentFilter] = useState<'ALL' | 'APPROVED' | 'REJECTED'>('ALL');
-  const [gatewayStatus, setGatewayStatus] = useState<{
-    gatewayMode: 'CASHFREE' | 'UNCONFIGURED';
-    cashfreeEnabled: boolean;
-    cashfreeEnv: string;
-  } | null>(null);
+  const [gatewayStatus, setGatewayStatus] = useState<IndependentGatewayStatus | null>(null);
   const [paymentSearch, setPaymentSearch] = useState('');
   const [studentSearch, setStudentSearch] = useState('');
   const [securitySubTab, setSecuritySubTab] = useState<'events' | 'audit'>('events');
@@ -218,11 +218,9 @@ export default function AdminConsolePage() {
         apiRequest<{ unreadCount: number }>('/chat/unread-count', { auth: true }).catch(() => ({
           data: { unreadCount: 0 },
         })),
-        apiRequest<{
-          gatewayMode: 'CASHFREE' | 'UNCONFIGURED';
-          cashfreeEnabled: boolean;
-          cashfreeEnv: string;
-        }>('/admin/payment-gateway/status', { auth: true }).catch(() => ({ data: null })),
+        apiRequest<IndependentGatewayStatus>('/admin/payment-gateway/status', { auth: true }).catch(() => ({
+          data: null,
+        })),
       ]);
       setOverview(ov.data);
       setChatUnread(chatUnreadRes.data.unreadCount);
@@ -1569,41 +1567,8 @@ export default function AdminConsolePage() {
             onOpenGuide={() => openGuideAt(4)}
           />
 
-          {/* Automatic Cashfree UPI Gateway Status */}
-          <div
-            className={`rounded-2xl border p-4 ${
-              gatewayStatus?.cashfreeEnabled
-                ? 'border-emerald-200/80 bg-emerald-50/60 dark:border-emerald-900/50 dark:bg-emerald-950/20'
-                : 'border-amber-200/80 bg-amber-50/60 dark:border-amber-900/50 dark:bg-amber-950/20'
-            }`}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div
-                className={`flex items-center gap-2 text-xs font-bold ${
-                  gatewayStatus?.cashfreeEnabled
-                    ? 'text-emerald-800 dark:text-emerald-300'
-                    : 'text-amber-900 dark:text-amber-300'
-                }`}
-              >
-                <ShieldCheck className="h-4 w-4 shrink-0" />
-                {gatewayStatus?.cashfreeEnabled
-                  ? `Cashfree Automatic UPI Active (${gatewayStatus.cashfreeEnv})`
-                  : 'Action Required: Connect Cashfree UPI Credentials on Render'}
-              </div>
-              <span
-                className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold text-white ${
-                  gatewayStatus?.cashfreeEnabled ? 'bg-emerald-600' : 'bg-amber-600'
-                }`}
-              >
-                ZERO UTR • ZERO ADMIN APPROVAL
-              </span>
-            </div>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-slate-700 dark:text-slate-300">
-              {gatewayStatus?.cashfreeEnabled
-                ? 'Students pay in GPay / PhonePe / Paytm, redirect straight back into ConceptCleared, and unlock Courses & Master PDFs automatically with zero UTR entry.'
-                : 'Manual UTR and UPI ID entry have been completely removed. Add CASHFREE_APP_ID, CASHFREE_SECRET_KEY, CASHFREE_ENV=production, and BACKEND_PUBLIC_URL in Render Environment Variables to activate live UPI checkout.'}
-            </p>
-          </div>
+          {/* 100% Independent ConceptCleared Pay UPI Setup */}
+          <IndependentUpiSetupCard status={gatewayStatus} onReload={loadData} />
 
           {/* Search & Status Filters */}
           <div className="space-y-2.5">

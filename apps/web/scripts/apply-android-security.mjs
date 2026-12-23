@@ -5,8 +5,9 @@
  *     + release-mode WebView debugging lock.
  *  2. Chrome-mediated Google Sign-In bridge (`ConceptClearedNative.openExternalAuth`
  *     + `conceptcleared://auth-callback` deep link).
- *  3. Reliable UPI & Cashfree intent launcher (`upi://`, `tez://`, `gpay://`, `phonepe://`,
- *     `paytmmp://`, `bhim://`, `credpay://`, `intent://`) + Android 11+ `<queries>` manifest declarations.
+ *  3. Reliable UPI intent launcher (`upi://`, `tez://`, `gpay://`, `phonepe://`,
+ *     `paytmmp://`, `bhim://`, `credpay://`, `intent://`), Gallery QR saver (`saveQrBase64`),
+ *     and Android 11+ `<queries>` manifest declarations.
  *  4. Native FileProvider PDF opener (`ConceptClearedNative.openPdfBase64`) + DownloadManager hook
  *     so watermarked Course PDFs and Master PDFs always open cleanly inside the Android APK.
  *
@@ -55,6 +56,8 @@ for (const activityPath of mainActivities) {
 
 import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
@@ -62,6 +65,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.provider.MediaStore;
 import android.util.Base64;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
@@ -74,6 +78,7 @@ import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebViewClient;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.OutputStream;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Locale;
@@ -111,6 +116,74 @@ public class MainActivity extends BridgeActivity {
                 return;
             }
             runOnUiThread(() -> launchExternalOrUpiUrl(url.trim()));
+        }
+
+        @JavascriptInterface
+        public void saveQrBase64(final String base64Png, final String fileName) {
+            if (base64Png == null || base64Png.isEmpty()) {
+                return;
+            }
+            new Thread(() -> {
+                try {
+                    byte[] pngBytes = Base64.decode(base64Png, Base64.DEFAULT);
+                    if (pngBytes.length < 8
+                            || (pngBytes[0] & 0xFF) != 0x89
+                            || pngBytes[1] != 'P'
+                            || pngBytes[2] != 'N'
+                            || pngBytes[3] != 'G') {
+                        runOnUiThread(() ->
+                            Toast.makeText(MainActivity.this, "Invalid QR image.", Toast.LENGTH_SHORT).show()
+                        );
+                        return;
+                    }
+
+                    String rawName = (fileName == null || fileName.trim().isEmpty()) ? "ConceptCleared_UPI_QR.png" : fileName;
+                    String safeName = rawName.replaceAll("[^a-zA-Z0-9._-]", "_");
+                    if (!safeName.toLowerCase(Locale.US).endsWith(".png")) {
+                        safeName = safeName + ".png";
+                    }
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        ContentValues values = new ContentValues();
+                        values.put(MediaStore.Images.Media.DISPLAY_NAME, safeName);
+                        values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+                        values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/ConceptCleared");
+                        ContentResolver resolver = getContentResolver();
+                        Uri imageUri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                        if (imageUri != null) {
+                            try (OutputStream out = resolver.openOutputStream(imageUri)) {
+                                if (out != null) {
+                                    out.write(pngBytes);
+                                    out.flush();
+                                }
+                            }
+                        }
+                    } else {
+                        File picDir = new File(getExternalFilesDir(Environment.DIRECTORY_PICTURES), "ConceptCleared");
+                        if (!picDir.exists()) {
+                            //noinspection ResultOfMethodCallIgnored
+                            picDir.mkdirs();
+                        }
+                        File outFile = new File(picDir, safeName);
+                        try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                            fos.write(pngBytes);
+                            fos.flush();
+                        }
+                    }
+
+                    runOnUiThread(() ->
+                        Toast.makeText(
+                            MainActivity.this,
+                            "UPI QR saved to Gallery! Open GPay/PhonePe -> Scan from Gallery.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    );
+                } catch (Exception e) {
+                    runOnUiThread(() ->
+                        Toast.makeText(MainActivity.this, "Could not save QR to Gallery.", Toast.LENGTH_SHORT).show()
+                    );
+                }
+            }).start();
         }
 
         @JavascriptInterface
@@ -185,7 +258,7 @@ public class MainActivity extends BridgeActivity {
         Uri uri = Uri.parse(urlStr);
         String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.US) : "";
 
-        // 1. Android intent:// URIs (used by Cashfree, PhonePe, Google Pay, and Paytm web checkouts)
+        // 1. Android intent:// URIs (used by PhonePe, Google Pay, and Paytm UPI flows)
         if ("intent".equals(scheme)) {
             try {
                 Intent intent = Intent.parseUri(urlStr, Intent.URI_INTENT_SCHEME);
@@ -235,6 +308,18 @@ public class MainActivity extends BridgeActivity {
                     startActivity(intent);
                 }
             } catch (ActivityNotFoundException e) {
+                // If a specific UPI app (e.g. PhonePe/Paytm/GPay) is not installed, fall back to generic UPI chooser
+                String encodedQuery = uri.getEncodedQuery();
+                if (!"upi".equals(scheme) && encodedQuery != null && encodedQuery.contains("pa=")) {
+                    try {
+                        Intent fallbackUpi = new Intent(Intent.ACTION_VIEW, Uri.parse("upi://pay?" + encodedQuery));
+                        fallbackUpi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(Intent.createChooser(fallbackUpi, "Pay with UPI App"));
+                        return true;
+                    } catch (ActivityNotFoundException ignored) {
+                        // Fall through to toast below
+                    }
+                }
                 Toast.makeText(
                     MainActivity.this,
                     "No UPI app found on this device. Please install GPay, PhonePe, or Paytm.",

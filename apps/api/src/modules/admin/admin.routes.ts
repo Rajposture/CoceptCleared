@@ -32,8 +32,13 @@ import {
 import { createTestSchema, createTestSeriesSchema } from '../../validators/exams.schema';
 import { createAssignmentSchema, gradeAssignmentSchema } from '../../validators/assignments.schema';
 import { adminRejectPaymentOrder } from '../../services/payment.service';
-import { getActivePaymentGatewayMode, isCashfreeConfigured } from '../../services/cashfree.service';
-import { env } from '../../config/env';
+import {
+  getMerchantUpiConfig,
+  getOrCreateIndependentBridgeConfig,
+  isValidUpiId,
+  rotateIndependentBridgeSecret,
+} from '../../services/independent-upi.service';
+import { parseIndianBankCreditAlert } from '../../services/bank-alert-parser.service';
 import {
   deleteManagedThumbnailByUrl,
   deletePrivateMasterObject,
@@ -1599,12 +1604,59 @@ adminRouter.get('/payments', async (req, res, next) => {
   }
 });
 
-adminRouter.get('/payment-gateway/status', async (_req, res) => {
-  return sendSuccess(res, {
-    gatewayMode: getActivePaymentGatewayMode(),
-    cashfreeEnabled: isCashfreeConfigured(),
-    cashfreeEnv: env.CASHFREE_ENV,
-  });
+adminRouter.get('/payment-gateway/status', async (_req, res, next) => {
+  try {
+    const [upiConfig, bridge] = await Promise.all([
+      getMerchantUpiConfig(),
+      getOrCreateIndependentBridgeConfig(),
+    ]);
+    return sendSuccess(res, {
+      gatewayMode: 'INDEPENDENT_UPI',
+      upiConfigured: upiConfig.configured,
+      merchantUpiId: upiConfig.upiId,
+      merchantName: upiConfig.merchantName,
+      bridgeWebhookUrl: bridge.webhookUrl,
+      bridgeSecret: bridge.secret,
+      bridgeSecretSource: bridge.source,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+adminRouter.post('/payment-gateway/rotate-secret', async (req, res, next) => {
+  try {
+    const bridge = await rotateIndependentBridgeSecret(req.user!.id);
+    await recordAuditLog({
+      actorId: req.user!.id,
+      actorRole: 'ADMIN',
+      action: 'INDEPENDENT_UPI_BRIDGE_SECRET_ROTATED',
+      entityType: 'PLATFORM_SETTING',
+      entityId: 'upi_autoverify_bridge',
+    });
+    return sendSuccess(res, {
+      bridgeWebhookUrl: bridge.webhookUrl,
+      bridgeSecret: bridge.secret,
+      bridgeSecretSource: bridge.source,
+    }, 'Bridge secret rotated');
+  } catch (err) {
+    return next(err);
+  }
+});
+
+adminRouter.post('/payment-gateway/test-alert', async (req, res, next) => {
+  try {
+    const body = (req.body ?? {}) as { title?: unknown; text?: unknown };
+    const text = typeof body.text === 'string' ? body.text : '';
+    const title = typeof body.title === 'string' ? body.title : undefined;
+    if (!text.trim()) {
+      return next(Errors.badRequest('Sample bank alert text is required.'));
+    }
+    const parsed = parseIndianBankCreditAlert(title, text.slice(0, 4000));
+    return sendSuccess(res, parsed, 'Alert parsed');
+  } catch (err) {
+    return next(err);
+  }
 });
 
 adminRouter.post('/payments/:id/verify', (_req, _res, next) =>
@@ -1941,7 +1993,10 @@ adminRouter.get('/security-events', async (_req, res, next) => {
 
 adminRouter.get('/settings', async (_req, res, next) => {
   try {
-    const { data } = await supabaseAdmin.from('platform_settings').select('*');
+    const { data } = await supabaseAdmin
+      .from('platform_settings')
+      .select('*')
+      .neq('key', 'upi_autoverify_bridge');
     return sendSuccess(res, data ?? []);
   } catch (err) {
     return next(err);
@@ -1950,6 +2005,21 @@ adminRouter.get('/settings', async (_req, res, next) => {
 
 adminRouter.put('/settings/:key', async (req, res, next) => {
   try {
+    if (req.params.key === 'upi_autoverify_bridge') {
+      return next(Errors.forbidden('Use the secret rotation endpoint to manage the bridge secret.'));
+    }
+    if (req.params.key === 'upi_config') {
+      const val = (req.body?.value ?? {}) as { upiId?: unknown; merchantName?: unknown };
+      const upiId = typeof val.upiId === 'string' ? val.upiId.trim() : '';
+      const merchantName = typeof val.merchantName === 'string' ? val.merchantName.trim() : 'ConceptCleared Education';
+      if (!isValidUpiId(upiId)) {
+        return next(Errors.badRequest('Please enter a valid Merchant UPI ID (e.g. yourname@okaxis or business@ybl).'));
+      }
+      if (merchantName.length < 2 || merchantName.length > 80) {
+        return next(Errors.badRequest('Merchant display name must be 2 to 80 characters.'));
+      }
+      req.body.value = { upiId, merchantName };
+    }
     const { data, error } = await supabaseAdmin
       .from('platform_settings')
       .upsert(
