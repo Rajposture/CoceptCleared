@@ -29,6 +29,9 @@ testSeriesRouter.get('/', async (_req, res, next) => {
 
     const enriched = (data ?? []).map((ts) => ({
       ...ts,
+      tests: Array.isArray(ts.tests)
+        ? (ts.tests as Array<{ status?: string }>).filter((t) => t.status === 'PUBLISHED')
+        : [],
       products: ts.product_id ? productMap.get(ts.product_id) ?? null : null,
     }));
 
@@ -44,6 +47,7 @@ testSeriesRouter.get('/:id', async (req, res, next) => {
       .from('test_series')
       .select('*, academic_programmes(name, class_level), tests(*)')
       .eq('id', req.params.id)
+      .eq('status', 'PUBLISHED')
       .single();
 
     if (error || !data) return next(Errors.notFound('Test series not found'));
@@ -56,7 +60,10 @@ testSeriesRouter.get('/:id', async (req, res, next) => {
         .maybeSingle();
       product = prod ?? null;
     }
-    return sendSuccess(res, { ...data, products: product });
+    const publishedTests = Array.isArray(data.tests)
+      ? (data.tests as Array<{ status?: string }>).filter((t) => t.status === 'PUBLISHED')
+      : [];
+    return sendSuccess(res, { ...data, tests: publishedTests, products: product });
   } catch (err) {
     return next(err);
   }

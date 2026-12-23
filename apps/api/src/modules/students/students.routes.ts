@@ -122,13 +122,15 @@ studentsRouter.patch('/profile', requireAuth, validateBody(updateProfileSchema),
 
 studentsRouter.get('/progress', requireAuth, async (req, res, next) => {
   try {
+    const nowIso = new Date().toISOString();
     const [{ data: enrollments }, { data: lessonProgress }, { data: recentResults }, { data: upcomingAssignments }] =
       await Promise.all([
         supabaseAdmin
           .from('enrollments')
           .select('*, courses(id, title, slug, thumbnail_url)')
           .eq('user_id', req.user!.id)
-          .eq('status', 'ACTIVE'),
+          .eq('status', 'ACTIVE')
+          .or(`expires_at.is.null,expires_at.gt.${nowIso}`),
         supabaseAdmin.from('lesson_progress').select('*').eq('user_id', req.user!.id),
         supabaseAdmin
           .from('test_results')

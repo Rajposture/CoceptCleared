@@ -57,6 +57,14 @@ describe('ConceptCleared Pay — 100% Independent Self-Hosted UPI Engine (Full P
       const paidToYou = parseIndianBankCreditAlert('GPay', 'Aarav paid ₹499 to you. For any unauthorized transaction call support.');
       expect(paidToYou.isCredit).toBe(true);
       expect(paidToYou.amountInr).toBe(499);
+
+      const accountNumberNotUtr = parseIndianBankCreditAlert(
+        'Bank Credit Alert',
+        'Rs. 499.00 credited to your Account No. 501001234567 via UPI from student@okaxis.'
+      );
+      expect(accountNumberNotUtr.isCredit).toBe(true);
+      expect(accountNumberNotUtr.amountInr).toBe(499);
+      expect(accountNumberNotUtr.bankReference).toBeNull();
     });
 
     it('strictly rejects debits, OTPs, failed transactions, and UPI collect requests', () => {
@@ -321,25 +329,33 @@ describe('ConceptCleared Pay — 100% Independent Self-Hosted UPI Engine (Full P
         if (table === 'payment_orders') {
           return {
             select: () => ({
-              eq: () => ({
-                gt: () => ({
-                  order: () => ({
-                    limit: async () => ({
-                      data: [
-                        {
-                          id: '00000000-0000-4000-8000-000000000010',
-                          user_id: '00000000-0000-4000-8000-000000000020',
-                          order_number: 'ORD-20261223-IND001',
-                          final_amount_inr: 499,
-                          status: 'PENDING_PAYMENT',
-                          created_at: new Date().toISOString(),
-                        },
-                      ],
-                      error: null,
+              eq: (col: string) => {
+                if (col === 'order_number' || col === 'utr_number') {
+                  return {
+                    eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }),
+                    maybeSingle: async () => ({ data: null, error: null }),
+                  };
+                }
+                return {
+                  gt: () => ({
+                    order: () => ({
+                      limit: async () => ({
+                        data: [
+                          {
+                            id: '00000000-0000-4000-8000-000000000010',
+                            user_id: '00000000-0000-4000-8000-000000000020',
+                            order_number: 'ORD-20261223-IND001',
+                            final_amount_inr: 499,
+                            status: 'PENDING_PAYMENT',
+                            created_at: new Date().toISOString(),
+                          },
+                        ],
+                        error: null,
+                      }),
                     }),
                   }),
-                }),
-              }),
+                };
+              },
             }),
           } as never;
         }

@@ -12,7 +12,7 @@ lessonsRouter.get('/:id', requireAuth, async (req, res, next) => {
   try {
     const { data: lesson } = await supabaseAdmin
       .from('lessons')
-      .select('*, lesson_resources(*), course_modules(course_id, courses(is_free))')
+      .select('*, lesson_resources(*), course_modules(course_id, courses(is_free, status))')
       .eq('id', req.params.id)
       .single();
 
@@ -20,6 +20,10 @@ lessonsRouter.get('/:id', requireAuth, async (req, res, next) => {
 
     const mod = Array.isArray(lesson.course_modules) ? lesson.course_modules[0] : lesson.course_modules;
     const courseObj = Array.isArray(mod?.courses) ? mod?.courses[0] : mod?.courses;
+
+    if (req.user!.role !== 'ADMIN' && (lesson.status !== 'PUBLISHED' || courseObj?.status !== 'PUBLISHED')) {
+      return next(Errors.notFound('Lesson not found'));
+    }
 
     if (req.user!.role !== 'ADMIN' && !lesson.is_free_preview && !courseObj?.is_free) {
       const nowIso = new Date().toISOString();
@@ -63,6 +67,44 @@ lessonsRouter.get('/:id', requireAuth, async (req, res, next) => {
 
 lessonsRouter.patch('/:id/progress', requireAuth, validateBody(updateLessonProgressSchema), async (req, res, next) => {
   try {
+    const { data: lesson } = await supabaseAdmin
+      .from('lessons')
+      .select('id, status, is_free_preview, course_modules(course_id, courses(is_free, status))')
+      .eq('id', req.params.id)
+      .maybeSingle();
+
+    if (!lesson) return next(Errors.notFound('Lesson not found'));
+
+    const mod = Array.isArray(lesson.course_modules) ? lesson.course_modules[0] : lesson.course_modules;
+    const courseObj = Array.isArray(mod?.courses) ? mod?.courses[0] : mod?.courses;
+
+    if (req.user!.role !== 'ADMIN' && !lesson.is_free_preview && !courseObj?.is_free) {
+      const nowIso = new Date().toISOString();
+      const [{ data: enrollment }, { data: courseEnt }] = await Promise.all([
+        supabaseAdmin
+          .from('enrollments')
+          .select('id')
+          .eq('user_id', req.user!.id)
+          .eq('course_id', mod?.course_id)
+          .eq('status', 'ACTIVE')
+          .gt('expires_at', nowIso)
+          .maybeSingle(),
+        supabaseAdmin
+          .from('entitlements')
+          .select('id')
+          .eq('user_id', req.user!.id)
+          .eq('product_type', 'COURSE')
+          .eq('reference_id', mod?.course_id)
+          .eq('status', 'ACTIVE')
+          .gt('expires_at', nowIso)
+          .maybeSingle(),
+      ]);
+
+      if (!enrollment && !courseEnt) {
+        return next(Errors.forbidden('Active course enrollment is required to update lesson progress'));
+      }
+    }
+
     const isCompleted = req.body.isCompleted ?? req.body.completionPercent >= 90;
     const { data, error } = await supabaseAdmin
       .from('lesson_progress')

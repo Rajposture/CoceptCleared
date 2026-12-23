@@ -29,9 +29,11 @@ export function Navbar() {
   const [menuOpen, setMenuOpen] = useState(false);
 
   const isAdminRoute = pathname.startsWith('/admin');
-  // Course detail sub-pages render their own native Android back AppBar on mobile
+  // Course detail sub-pages, exams, and full-screen signed-in Chat render their own native Android AppBar on mobile
   const isNativeSubScreenMobile =
-    /^\/courses\/[^/]+$/.test(pathname) || pathname.startsWith('/exams/');
+    /^\/courses\/[^/]+$/.test(pathname) ||
+    pathname.startsWith('/exams/') ||
+    (pathname.startsWith('/chat') && Boolean(profile));
 
   useEffect(() => {
     const stored = typeof window !== 'undefined' ? window.localStorage.getItem('cc_theme') : null;
@@ -159,6 +161,11 @@ export function Navbar() {
           {profile?.role === 'STUDENT' && !isAdminRoute && (
             <Link
               href="/dashboard?tab=notifications"
+              onClick={() => {
+                if (typeof window !== 'undefined') {
+                  window.dispatchEvent(new CustomEvent('cc-dashboard-tab', { detail: 'notifications' }));
+                }
+              }}
               aria-label="Notifications"
               className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white/90 text-slate-600 transition hover:border-baby-300 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
             >

@@ -24,7 +24,7 @@ examinationsRouter.get('/', requireAuth, async (_req, res, next) => {
 
 examinationsRouter.post('/:id/start', requireAuth, async (req, res, next) => {
   try {
-    const payload = await startExamAttempt(req.user!.id, req.params.id);
+    const payload = await startExamAttempt(req.user!.id, req.params.id, req.user!.role);
     return sendSuccess(res, payload, 'Examination started', 201);
   } catch (err) {
     return next(err);

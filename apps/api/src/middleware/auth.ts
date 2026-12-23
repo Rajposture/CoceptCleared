@@ -54,13 +54,23 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
       return next(Errors.forbidden('Invalid account role configuration'));
     }
 
+    const isEmailVerified = Boolean(profile.email_verified || authData.user.email_confirmed_at);
+
+    // Keep profiles.email_verified synchronized when verified via Supabase confirmation link
+    if (isEmailVerified && !profile.email_verified) {
+      void supabaseAdmin
+        .from('profiles')
+        .update({ email_verified: true })
+        .eq('id', profile.id);
+    }
+
     req.user = {
       id: profile.id,
       email: profile.email,
       fullName: profile.full_name,
       role: profile.role as UserRole,
       status: profile.status,
-      emailVerified: Boolean(profile.email_verified || authData.user.email_confirmed_at),
+      emailVerified: isEmailVerified,
       batchId: profile.batch_id,
     };
 

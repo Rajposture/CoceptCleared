@@ -7,7 +7,7 @@ export interface ParsedBankCreditAlert {
 }
 
 const DEBIT_OR_NON_CREDIT_PATTERNS: RegExp[] = [
-  /\b(?:debited|withdrawn|spent|deducted|paid\s+to|sent\s+to|transferred\s+to|purchase\s+of)\b/i,
+  /\b(?:debited|withdrawn|spent|deducted|paid\s+to(?!\s+you\b)|sent\s+to|transferred\s+to|purchase\s+of)\b/i,
   /\b(?:your\s+(?:otp|one\s*time\s*password|verification\s*code)|otp\s+(?:is|for)\b|\d{4,8}\s+is\s+your\s+otp)\b/i,
   /\b(?:collect\s+request|payment\s+request|has\s+requested|requested\s+(?:rs\.?|inr|₹)|approve\s+request)\b/i,
   /\b(?:(?:transaction|payment|transfer|upi)\s+(?:has\s+)?(?:failed|declined|reversed|been\s+rejected|expired)|(?:is|was|status)\s+(?:failed|declined|reversed|unsuccessful|rejected))\b/i,
@@ -112,10 +112,16 @@ function extractBankReference(text: string): string | null {
     }
   }
 
-  // Fallback: standalone 12-digit NPCI RRN (common in SBI/HDFC/ICICI/Axis/Paytm Business SMS)
-  const standaloneDigits = text.match(/(?<!\d)(\d{12})(?!\d)/);
-  if (standaloneDigits?.[1]) {
-    return standaloneDigits[1];
+  // Fallback: standalone 12-digit NPCI RRN (common in SBI/HDFC/ICICI/Axis/Paytm Business SMS),
+  // excluding static account/customer/card/helpline numbers so merchant A/C numbers are never saved as UTR
+  const standaloneMatches = text.matchAll(/(?<!\d)(\d{12})(?!\d)/g);
+  for (const m of standaloneMatches) {
+    const idx = m.index ?? 0;
+    const prefix = text.slice(Math.max(0, idx - 28), idx).toLowerCase();
+    if (/(?:a\/c|acct|account|card|cust(?:omer)?|call|helpline|toll|1800|mobile|phone)\s*(?:no\.?|number|id|#|:|-)?\s*$/i.test(prefix)) {
+      continue;
+    }
+    return m[1];
   }
 
   return null;

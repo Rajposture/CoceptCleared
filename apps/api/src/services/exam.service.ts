@@ -26,7 +26,7 @@ export function evaluateQuestionResponse(params: {
       return { isCorrect: false, marksAwarded: 0, status: 'INCORRECT' };
     }
     const diff = Math.abs(Number(numericalResponse) - Number(numericalAnswer));
-    const tol = Number(numericalTolerance ?? params.markingScheme.numerical.tolerance ?? 0.01);
+    const tol = Number(numericalTolerance ?? params.markingScheme?.numerical?.tolerance ?? 0.01);
     if (diff <= tol) {
       return { isCorrect: true, marksAwarded: Number(params.positiveMarks), status: 'CORRECT' };
     }
@@ -57,7 +57,7 @@ export function evaluateQuestionResponse(params: {
     return { isCorrect: true, marksAwarded: Number(params.positiveMarks), status: 'CORRECT' };
   }
 
-  if (params.markingScheme.multipleMcq.allowPartial) {
+  if (params.markingScheme?.multipleMcq?.allowPartial) {
     const partialScore = uniqueSelected.length * Number(params.markingScheme.multipleMcq.partialPerOption || 1);
     return { isCorrect: false, marksAwarded: partialScore, status: 'CORRECT' };
   }
@@ -65,7 +65,7 @@ export function evaluateQuestionResponse(params: {
   return { isCorrect: false, marksAwarded: -Math.abs(Number(params.negativeMarks)), status: 'INCORRECT' };
 }
 
-export async function startExamAttempt(userId: string, testId: string) {
+export async function startExamAttempt(userId: string, testId: string, userRole: 'STUDENT' | 'ADMIN' = 'STUDENT') {
   const { data: test, error } = await supabaseAdmin
     .from('tests')
     .select('*')
@@ -77,21 +77,36 @@ export async function startExamAttempt(userId: string, testId: string) {
     throw Errors.notFound('Examination not found or not published');
   }
 
-  // Check entitlement unless test is free
-  if (!test.is_free) {
-    const nowIso = new Date().toISOString();
-    const { data: entitlement } = await supabaseAdmin
-      .from('entitlements')
-      .select('id')
-      .eq('user_id', userId)
-      .eq('product_type', 'TEST_SERIES')
-      .eq('reference_id', test.test_series_id)
-      .eq('status', 'ACTIVE')
-      .gt('expires_at', nowIso)
-      .maybeSingle();
+  // Check entitlement unless test is free, parent test series is free, or caller is ADMIN
+  if (!test.is_free && userRole !== 'ADMIN') {
+    let seriesIsFree = false;
+    if (test.test_series_id) {
+      const { data: parentSeries } = await supabaseAdmin
+        .from('test_series')
+        .select('id, is_free, status')
+        .eq('id', test.test_series_id)
+        .maybeSingle();
+      seriesIsFree = Boolean(parentSeries?.status === 'PUBLISHED' && parentSeries?.is_free);
+    }
 
-    if (!entitlement) {
-      throw Errors.forbidden('Active test series enrollment is required to start this examination.');
+    if (!seriesIsFree) {
+      if (!test.test_series_id) {
+        throw Errors.forbidden('Active test series enrollment is required to start this examination.');
+      }
+      const nowIso = new Date().toISOString();
+      const { data: entitlement } = await supabaseAdmin
+        .from('entitlements')
+        .select('id')
+        .eq('user_id', userId)
+        .eq('product_type', 'TEST_SERIES')
+        .eq('reference_id', test.test_series_id)
+        .eq('status', 'ACTIVE')
+        .gt('expires_at', nowIso)
+        .maybeSingle();
+
+      if (!entitlement) {
+        throw Errors.forbidden('Active test series enrollment is required to start this examination.');
+      }
     }
   }
 
@@ -168,6 +183,20 @@ export async function startExamAttempt(userId: string, testId: string) {
     const ans = Array.isArray(q.question_answers) ? q.question_answers[0] : q.question_answers;
     const exp = Array.isArray(q.question_explanations) ? q.question_explanations[0] : q.question_explanations;
 
+    const rawOptions = Array.isArray(q.question_options)
+      ? (q.question_options as Array<{ id?: string; option_key: string; option_text: string; image_url?: string | null }>)
+      : [];
+    const normalizedOptions = rawOptions
+      .map((o) => ({
+        id: o.id,
+        key: o.option_key,
+        text: o.option_text,
+        option_key: o.option_key,
+        option_text: o.option_text,
+        image_url: o.image_url ?? null,
+      }))
+      .sort((a, b) => a.key.localeCompare(b.key));
+
     // Public question snapshot sent to browser (NEVER contains answer key)
     const questionSnapshot = {
       id: q.id,
@@ -180,7 +209,7 @@ export async function startExamAttempt(userId: string, testId: string) {
       diagramUrl: q.diagram_url,
       positiveMarks: tq.positive_marks_override ?? q.positive_marks,
       negativeMarks: tq.negative_marks_override ?? q.negative_marks,
-      options: q.question_options ?? [],
+      options: normalizedOptions,
     };
 
     // Server-only answer key snapshot for evaluation & post-submission review
@@ -205,19 +234,23 @@ export async function startExamAttempt(userId: string, testId: string) {
   });
 
   if (snapshotRows.length > 0) {
-    await supabaseAdmin.from('attempt_responses').insert(snapshotRows);
+    const { error: insertRespErr } = await supabaseAdmin.from('attempt_responses').insert(snapshotRows);
+    if (insertRespErr) {
+      throw new Error(`Failed to initialize attempt questions: ${insertRespErr.message}`);
+    }
   }
 
-  // Return strictly sanitized question list without answer_key_snapshot
+  // Return strictly sanitized question list matching the exact snake_case shape used by resumed attempts & CBT UI
   const sanitizedQuestions = snapshotRows.map((row) => ({
-    questionId: row.question_id,
-    sectionId: row.section_id,
-    displayOrder: row.display_order,
-    question: row.question_snapshot,
-    selectedOptions: [],
-    numericalResponse: null,
-    responseState: row.response_state,
-    isMarkedForReview: false,
+    question_id: row.question_id,
+    section_id: row.section_id,
+    display_order: row.display_order,
+    question_snapshot: row.question_snapshot,
+    selected_options: [] as string[],
+    numerical_response: null as number | null,
+    response_state: row.response_state,
+    is_marked_for_review: false,
+    time_spent_seconds: 0,
   }));
 
   return { attempt, questions: sanitizedQuestions };
@@ -263,6 +296,16 @@ export async function saveAttemptAnswer(params: {
   else if (hasAnswer) responseState = 'ANSWERED';
   else if (params.isMarkedForReview) responseState = 'MARKED_FOR_REVIEW';
 
+  const safeDelta = Math.max(0, Math.min(3600, Math.floor(Number(params.timeSpentDeltaSeconds) || 0)));
+  const { data: existingResp } = await supabaseAdmin
+    .from('attempt_responses')
+    .select('time_spent_seconds')
+    .eq('attempt_id', params.attemptId)
+    .eq('question_id', params.questionId)
+    .maybeSingle();
+
+  const nextTimeSpent = Number(existingResp?.time_spent_seconds || 0) + safeDelta;
+
   const { data: updated, error } = await supabaseAdmin
     .from('attempt_responses')
     .update({
@@ -270,10 +313,11 @@ export async function saveAttemptAnswer(params: {
       numerical_response: params.numericalResponse ?? null,
       is_marked_for_review: params.isMarkedForReview,
       response_state: responseState,
+      time_spent_seconds: nextTimeSpent,
     })
     .eq('attempt_id', params.attemptId)
     .eq('question_id', params.questionId)
-    .select('question_id, selected_options, numerical_response, is_marked_for_review, response_state')
+    .select('question_id, selected_options, numerical_response, is_marked_for_review, response_state, time_spent_seconds')
     .single();
 
   if (error || !updated) {
@@ -382,9 +426,19 @@ export async function finalizeExamAttempt(attemptId: string, userId: string, isA
   const totalAttempted = correctCount + incorrectCount;
   const accuracyPercent = totalAttempted > 0 ? Number(((correctCount / totalAttempted) * 100).toFixed(2)) : 0;
 
+  const subjectIds = Array.from(subjectMap.keys()).filter(Boolean);
+  let subjectNameMap = new Map<string, string>();
+  if (subjectIds.length > 0) {
+    const { data: subjectRows } = await supabaseAdmin
+      .from('subjects')
+      .select('id, name')
+      .in('id', subjectIds);
+    subjectNameMap = new Map((subjectRows ?? []).map((s) => [s.id as string, s.name as string]));
+  }
+
   const subjectBreakdown = Array.from(subjectMap.values()).map((s) => ({
     subjectId: s.subjectId,
-    subjectName: s.subjectId,
+    subjectName: subjectNameMap.get(s.subjectId) || s.subjectId,
     score: Number(s.score.toFixed(2)),
     maxScore: Number(s.maxScore.toFixed(2)),
     accuracyPercent: s.attempted > 0 ? Number(((s.correct / s.attempted) * 100).toFixed(2)) : 0,
@@ -427,6 +481,21 @@ export async function finalizeExamAttempt(attemptId: string, userId: string, isA
 
   if (resErr) {
     throw new Error(`Failed to persist test result: ${resErr.message}`);
+  }
+
+  // Best-effort populate subject-level result_analytics for student performance dashboard
+  if (subjectMap.size > 0) {
+    const analyticsRows = Array.from(subjectMap.values()).map((s) => ({
+      attempt_id: attemptId,
+      user_id: userId,
+      subject_id: s.subjectId,
+      attempted_count: s.attempted,
+      correct_count: s.correct,
+      score: Number(s.score.toFixed(2)),
+      max_score: Number(s.maxScore.toFixed(2)),
+      accuracy_percent: s.attempted > 0 ? Number(((s.correct / s.attempted) * 100).toFixed(2)) : 0,
+    }));
+    await supabaseAdmin.from('result_analytics').insert(analyticsRows).then(() => undefined, () => undefined);
   }
 
   return result;

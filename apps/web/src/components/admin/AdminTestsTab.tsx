@@ -61,7 +61,7 @@ export function AdminTestsTab({
   const [optB, setOptB] = useState('');
   const [optC, setOptC] = useState('');
   const [optD, setOptD] = useState('');
-  const [correctKey, setCorrectKey] = useState<'A' | 'B' | 'C' | 'D'>('A');
+  const [correctKeys, setCorrectKeys] = useState<Array<'A' | 'B' | 'C' | 'D'>>(['A']);
   const [numAnswer, setNumAnswer] = useState('');
   const [qExplanation, setQExplanation] = useState('');
   const [savingQuestion, setSavingQuestion] = useState(false);
@@ -184,7 +184,7 @@ export function AdminTestsTab({
                 { optionKey: 'C', optionText: optC.trim() },
                 { optionKey: 'D', optionText: optD.trim() },
               ],
-          correctOptionKeys: isNumerical ? [] : [correctKey],
+          correctOptionKeys: isNumerical ? [] : correctKeys.length > 0 ? correctKeys : ['A'],
           numericalAnswer: isNumerical ? Number(numAnswer) : null,
           numericalTolerance: 0.01,
           explanationText: qExplanation.trim() || 'Refer to standard MHT-CET concept derivation.',
@@ -458,22 +458,39 @@ export function AdminTestsTab({
               placeholder="Option D"
               className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
             />
-            <div className="flex items-center gap-2 text-xs sm:col-span-2">
-              <span className="font-semibold">Correct Option:</span>
-              {(['A', 'B', 'C', 'D'] as const).map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => setCorrectKey(k)}
-                  className={`rounded-lg px-3 py-1 font-bold ${
-                    correctKey === k
-                      ? 'bg-emerald-600 text-white'
-                      : 'border border-slate-200 dark:border-slate-700'
-                  }`}
-                >
-                  {k}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-2 text-xs sm:col-span-2">
+              <span className="font-semibold">
+                {qType === 'MULTIPLE_MCQ' ? 'Correct Options (select 1 or more):' : 'Correct Option:'}
+              </span>
+              {(['A', 'B', 'C', 'D'] as const).map((k) => {
+                const isSelected = correctKeys.includes(k);
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => {
+                      if (qType === 'MULTIPLE_MCQ') {
+                        setCorrectKeys((prev) =>
+                          prev.includes(k)
+                            ? prev.length > 1
+                              ? prev.filter((item) => item !== k)
+                              : prev
+                            : [...prev, k].sort()
+                        );
+                      } else {
+                        setCorrectKeys([k]);
+                      }
+                    }}
+                    className={`rounded-lg px-3 py-1 font-bold ${
+                      isSelected
+                        ? 'bg-emerald-600 text-white'
+                        : 'border border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    {k}
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}

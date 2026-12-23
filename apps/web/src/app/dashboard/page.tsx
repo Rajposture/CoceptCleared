@@ -113,22 +113,37 @@ export default function DashboardPage() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    const requestedTab = params.get('tab');
-    if (requestedTab === 'chat') {
-      // Chats live in their dedicated bottom tab (/chat)
-      router.replace('/chat');
-      return;
-    }
-    if (
-      requestedTab === 'library' ||
-      requestedTab === 'assignments' ||
-      requestedTab === 'payments' ||
-      requestedTab === 'notifications' ||
-      requestedTab === 'security'
-    ) {
-      setTab(requestedTab);
-    }
+    const syncFromUrl = (overrideTab?: string | null) => {
+      const requestedTab = overrideTab ?? new URLSearchParams(window.location.search).get('tab');
+      if (requestedTab === 'chat') {
+        // Chats live in their dedicated bottom tab (/chat)
+        router.replace('/chat');
+        return;
+      }
+      if (
+        requestedTab === 'overview' ||
+        requestedTab === 'library' ||
+        requestedTab === 'assignments' ||
+        requestedTab === 'payments' ||
+        requestedTab === 'notifications' ||
+        requestedTab === 'security'
+      ) {
+        setTab(requestedTab);
+      }
+    };
+
+    syncFromUrl();
+    const onTabEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<string>).detail;
+      if (detail) syncFromUrl(detail);
+    };
+    const onPopState = () => syncFromUrl();
+    window.addEventListener('cc-dashboard-tab', onTabEvent);
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('cc-dashboard-tab', onTabEvent);
+      window.removeEventListener('popstate', onPopState);
+    };
   }, [router]);
 
   const loadDashboard = useCallback(async (forceRefresh = false) => {
@@ -774,6 +789,17 @@ export default function DashboardPage() {
                       </div>
                       <div className="mt-0.5 text-sm font-semibold">{n.title}</div>
                       <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">{n.message}</p>
+                      {n.action_url && n.action_url.startsWith('/') && (
+                        <Link
+                          href={n.action_url}
+                          onClick={() => {
+                            if (!n.is_read) void markNotificationRead(n.id);
+                          }}
+                          className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-baby-600 hover:underline dark:text-baby-400"
+                        >
+                          Open →
+                        </Link>
+                      )}
                     </div>
                     {!n.is_read && (
                       <button

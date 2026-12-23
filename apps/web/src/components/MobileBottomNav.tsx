@@ -34,8 +34,13 @@ export function MobileBottomNav() {
     return () => window.clearInterval(id);
   }, [profile, pathname]);
 
-  // Hide on Admin Console (which has its own Admin bottom bar) and distraction-free CBT exams
-  if (pathname.startsWith('/admin') || pathname.startsWith('/exams/')) {
+  // Hide on Admin Console (which has its own Admin bottom bar), distraction-free CBT exams,
+  // and full-screen native WhatsApp Chat when signed in (so Android keyboard never reveals bottom tabs)
+  if (
+    pathname.startsWith('/admin') ||
+    pathname.startsWith('/exams/') ||
+    (pathname.startsWith('/chat') && Boolean(profile))
+  ) {
     return null;
   }
 

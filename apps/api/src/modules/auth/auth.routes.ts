@@ -22,6 +22,9 @@ import { checkLoginLockout, clearLoginAttempts, recordFailedLoginAttempt } from 
 import { verifyFirebaseIdToken } from '../../utils/firebaseAuth';
 import { env } from '../../config/env';
 
+const primaryFrontendOrigin = () =>
+  env.FRONTEND_URL.split(',')[0]?.trim().replace(/\/+$/, '') || 'http://localhost:3000';
+
 export const authRouter = Router();
 
 // Strictly prevent browsers/proxies from ever caching auth tokens or credentials
@@ -39,7 +42,7 @@ authRouter.post('/register', registerRateLimiter, validateBody(registerSchema), 
       password,
       options: {
         data: { full_name: fullName },
-        emailRedirectTo: `${env.FRONTEND_URL}/verify-email`,
+        emailRedirectTo: `${primaryFrontendOrigin()}/verify-email`,
       },
     });
 
@@ -238,11 +241,11 @@ async function authenticateFirebaseUser(params: {
     googleAccessToken: params.googleAccessToken,
   });
 
-  // 1. Check if a profile already exists for this verified Google email
+  // 1. Check if a profile already exists for this verified Google email (exact match avoids `_` wildcard in ILIKE)
   let { data: profile, error: profileErr } = await supabaseAdmin
     .from('profiles')
     .select('*')
-    .ilike('email', verified.email)
+    .eq('email', verified.email.toLowerCase())
     .maybeSingle();
 
   if (profileErr) {
@@ -475,6 +478,13 @@ authRouter.post('/logout', requireAuth, async (req, res, next) => {
       .eq('user_id', req.user!.id)
       .eq('is_revoked', false);
 
+    res.clearCookie(DEVICE_COOKIE_NAME, {
+      httpOnly: true,
+      secure: env.NODE_ENV === 'production',
+      sameSite: env.NODE_ENV === 'production' ? 'none' : 'lax',
+      path: '/',
+    });
+
     return sendSuccess(res, { loggedOut: true }, 'Logged out successfully');
   } catch (err) {
     return next(err);
@@ -502,15 +512,16 @@ authRouter.get('/me', requireAuth, async (req, res, next) => {
   }
 });
 
-authRouter.post('/verify-email', async (req, res, next) => {
+authRouter.post('/verify-email', authRateLimiter, async (req, res, next) => {
   try {
     const { tokenHash, type } = req.body as { tokenHash?: string; type?: string };
-    if (!tokenHash) {
+    if (!tokenHash || typeof tokenHash !== 'string') {
       return next(Errors.badRequest('Verification tokenHash is required'));
     }
+    const safeType: 'signup' | 'email' = type === 'signup' ? 'signup' : 'email';
     const { data, error } = await supabasePublic.auth.verifyOtp({
       token_hash: tokenHash,
-      type: (type as 'signup' | 'email') || 'email',
+      type: safeType,
     });
     if (error || !data.user) {
       return next(Errors.badRequest(error?.message || 'Email verification failed'));
@@ -525,7 +536,7 @@ authRouter.post('/verify-email', async (req, res, next) => {
 authRouter.post('/forgot-password', authRateLimiter, validateBody(forgotPasswordSchema), async (req, res, next) => {
   try {
     await supabasePublic.auth.resetPasswordForEmail(req.body.email, {
-      redirectTo: `${env.FRONTEND_URL}/reset-password`,
+      redirectTo: `${primaryFrontendOrigin()}/reset-password`,
     });
     return sendSuccess(res, { sent: true }, 'If an account exists for that email, a reset link has been sent.');
   } catch (err) {
@@ -566,10 +577,50 @@ authRouter.post('/device/register', requireAuth, validateBody(registerDeviceSche
   try {
     const { data: existingActive } = await supabaseAdmin
       .from('devices')
-      .select('id, device_label, registered_at')
+      .select('id, device_label, registered_at, device_token_hash')
       .eq('user_id', req.user!.id)
       .eq('is_active', true)
       .maybeSingle();
+
+    // Idempotent fast-path: if caller already presents the valid active device token, keep it
+    // without revoking or burning the 30-day device-switch quota (crucial for APK retries/reloads).
+    const presentedToken =
+      (req.cookies?.[DEVICE_COOKIE_NAME] as string | undefined) ||
+      (typeof req.headers['x-device-token'] === 'string' ? req.headers['x-device-token'].trim() : undefined);
+
+    if (existingActive && presentedToken) {
+      const presentedHash = hmacDeviceToken(presentedToken);
+      const a = Buffer.from(presentedHash, 'hex');
+      const b = Buffer.from(existingActive.device_token_hash || '', 'hex');
+      if (a.length === b.length && a.length > 0 && crypto.timingSafeEqual(a, b)) {
+        await supabaseAdmin
+          .from('devices')
+          .update({ last_seen_at: new Date().toISOString() })
+          .eq('id', existingActive.id);
+
+        res.cookie(DEVICE_COOKIE_NAME, presentedToken, {
+          httpOnly: true,
+          secure: env.NODE_ENV === 'production',
+          sameSite: env.NODE_ENV === 'production' ? 'none' : 'lax',
+          maxAge: 365 * 24 * 60 * 60 * 1000,
+          path: '/',
+        });
+
+        return sendSuccess(
+          res,
+          {
+            device: {
+              id: existingActive.id,
+              device_label: existingActive.device_label,
+              registered_at: existingActive.registered_at,
+            },
+            deviceToken: presentedToken,
+          },
+          'Device already authorized',
+          200
+        );
+      }
+    }
 
     if (existingActive) {
       // Allow legitimate students switching from Website -> Android APK or reinstalling APK up to 6 times / 30 days,

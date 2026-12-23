@@ -53,6 +53,19 @@ const threadStatusSchema = z.object({
   status: z.enum(['OPEN', 'RESOLVED']),
 });
 
+const typingSchema = z.object({
+  isTyping: z.boolean(),
+});
+
+function formatPreviewText(cleanCaption: string, hasImage: boolean, imageFallback: string): string {
+  // Strip optional quote-reply header (`> [Name]: ...\n\nactual text`) for crisp inbox previews
+  const stripped = cleanCaption.replace(/^> \[[^\]]+\]:[^\n]*\n\n/, '').trim() || cleanCaption;
+  if (hasImage) {
+    return stripped ? `📷 ${stripped}`.slice(0, 140) : imageFallback;
+  }
+  return stripped.slice(0, 140);
+}
+
 const startThreadSchema = z.object({
   studentId: z.string().uuid('Valid student ID is required'),
 });
@@ -198,37 +211,71 @@ chatRouter.get('/stream', async (req: Request, res: Response, next: NextFunction
       return next(Errors.forbidden('Account is suspended or inactive'));
     }
 
+    // Guard against client disconnecting while auth/profile queries were still in flight
+    if (req.destroyed || res.writableEnded || res.destroyed) {
+      return;
+    }
+
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
 
-    res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, role: profile.role })}\n\n`);
+    let closed = false;
+    let heartbeat: ReturnType<typeof setInterval> | null = null;
+    let unsubscribe: (() => void) | null = null;
 
-    const unsubscribe = subscribeChatEvents((event) => {
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      if (heartbeat) {
+        clearInterval(heartbeat);
+        heartbeat = null;
+      }
+      if (unsubscribe) {
+        unsubscribe();
+        unsubscribe = null;
+      }
+    };
+
+    try {
+      res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, role: profile.role })}\n\n`);
+    } catch {
+      cleanup();
+      return;
+    }
+
+    unsubscribe = subscribeChatEvents((event) => {
+      if (closed || res.writableEnded || res.destroyed) {
+        cleanup();
+        return;
+      }
       if (profile.role !== 'ADMIN' && event.studentId !== profile.id) {
         return;
       }
       try {
         res.write(`event: chat\ndata: ${JSON.stringify(event)}\n\n`);
       } catch {
-        // Ignore broken pipe; close handler cleans up
+        cleanup();
       }
     });
 
-    const heartbeat = setInterval(() => {
+    heartbeat = setInterval(() => {
+      if (closed || res.writableEnded || res.destroyed) {
+        cleanup();
+        return;
+      }
       try {
         res.write(': ping\n\n');
       } catch {
-        // Ignore
+        cleanup();
       }
     }, 25_000);
 
-    req.on('close', () => {
-      clearInterval(heartbeat);
-      unsubscribe();
-    });
+    req.on('close', cleanup);
+    res.on('close', cleanup);
+    res.on('error', cleanup);
   } catch (err) {
     return next(err);
   }
@@ -288,22 +335,27 @@ chatRouter.get('/my-thread', requireAuth, async (req, res, next) => {
 
     const thread = await ensureStudentThread(req.user!.id);
     const after = typeof req.query.after === 'string' && req.query.after.trim() ? req.query.after.trim() : null;
+    if (after && Number.isNaN(Date.parse(after))) {
+      return next(Errors.badRequest('Invalid "after" timestamp parameter'));
+    }
 
     let query = supabaseAdmin
       .from('chat_messages')
       .select('id, thread_id, sender_id, sender_role, body, read_at, created_at')
-      .eq('thread_id', thread.id)
-      .order('created_at', { ascending: true })
-      .limit(150);
+      .eq('thread_id', thread.id);
 
     if (after) {
-      query = query.gt('created_at', after);
+      query = query.gt('created_at', after).order('created_at', { ascending: true }).limit(150);
+    } else {
+      // Always fetch the MOST RECENT 150 messages so long threads never drop new messages on reload
+      query = query.order('created_at', { ascending: false }).limit(150);
     }
 
     const { data: rawMessages, error: msgErr } = await query;
     if (msgErr) throw msgErr;
 
-    const messages = await hydrateMessages((rawMessages || []) as RawMessageRow[], thread.id);
+    const orderedRaw = after ? (rawMessages || []) : [...(rawMessages || [])].reverse();
+    const messages = await hydrateMessages(orderedRaw as RawMessageRow[], thread.id);
 
     const hasUnread =
       Number(thread.student_unread_count || 0) > 0 ||
@@ -391,11 +443,7 @@ chatRouter.post(
 
       if (msgErr || !message) throw msgErr || new Error('Failed to send message');
 
-      const preview = uploadedKey
-        ? cleanCaption
-          ? `📷 ${cleanCaption}`.slice(0, 140)
-          : '📷 Sent a screenshot / photo'
-        : cleanCaption.slice(0, 140);
+      const preview = formatPreviewText(cleanCaption, Boolean(uploadedKey), '📷 Sent a screenshot / photo');
 
       const nextAdminUnread = Number(thread.admin_unread_count || 0) + 1;
 
@@ -424,6 +472,14 @@ chatRouter.post(
       };
 
       emitChatEvent({
+        type: 'TYPING',
+        threadId: thread.id,
+        studentId: req.user!.id,
+        senderRole: 'STUDENT',
+        isTyping: false,
+      });
+
+      emitChatEvent({
         type: 'NEW_MESSAGE',
         threadId: thread.id,
         studentId: req.user!.id,
@@ -447,6 +503,33 @@ chatRouter.post(
     }
   }
 );
+
+// Lightweight real-time typing indicator (Student -> Admin, zero DB writes)
+chatRouter.post('/my-thread/typing', requireAuth, validateBody(typingSchema), async (req, res, next) => {
+  try {
+    if (req.user!.role === 'ADMIN') {
+      return sendSuccess(res, { ok: true });
+    }
+    const { data: thread } = await supabaseAdmin
+      .from('chat_threads')
+      .select('id')
+      .eq('student_id', req.user!.id)
+      .maybeSingle();
+
+    if (thread?.id) {
+      emitChatEvent({
+        type: 'TYPING',
+        threadId: thread.id,
+        studentId: req.user!.id,
+        senderRole: 'STUDENT',
+        isTyping: Boolean(req.body.isTyping),
+      });
+    }
+    return sendSuccess(res, { ok: true });
+  } catch (err) {
+    return forwardChatError(err, next);
+  }
+});
 
 // ============================================================================
 // ADMIN DASHBOARD CHAT INBOX ENDPOINTS
@@ -539,6 +622,9 @@ chatRouter.get('/admin/threads/:threadId/messages', requireAuth, requireRole('AD
     }
 
     const after = typeof req.query.after === 'string' && req.query.after.trim() ? req.query.after.trim() : null;
+    if (after && Number.isNaN(Date.parse(after))) {
+      return next(Errors.badRequest('Invalid "after" timestamp parameter'));
+    }
 
     const { data: threadRow, error: tErr } = await supabaseAdmin
       .from('chat_threads')
@@ -554,18 +640,20 @@ chatRouter.get('/admin/threads/:threadId/messages', requireAuth, requireRole('AD
     let msgQuery = supabaseAdmin
       .from('chat_messages')
       .select('id, thread_id, sender_id, sender_role, body, read_at, created_at')
-      .eq('thread_id', threadId)
-      .order('created_at', { ascending: true })
-      .limit(200);
+      .eq('thread_id', threadId);
 
     if (after) {
-      msgQuery = msgQuery.gt('created_at', after);
+      msgQuery = msgQuery.gt('created_at', after).order('created_at', { ascending: true }).limit(200);
+    } else {
+      // Always fetch the MOST RECENT 200 messages so active threads never hide new messages on reload
+      msgQuery = msgQuery.order('created_at', { ascending: false }).limit(200);
     }
 
     const { data: rawMessages, error: mErr } = await msgQuery;
     if (mErr) throw mErr;
 
-    const messages = await hydrateMessages((rawMessages || []) as RawMessageRow[], threadId);
+    const orderedRaw = after ? (rawMessages || []) : [...(rawMessages || [])].reverse();
+    const messages = await hydrateMessages(orderedRaw as RawMessageRow[], threadId);
 
     const hasUnread =
       Number(threadRow.admin_unread_count || 0) > 0 ||
@@ -674,11 +762,7 @@ chatRouter.post(
 
       if (msgErr || !message) throw msgErr || new Error('Failed to send reply');
 
-      const preview = uploadedKey
-        ? cleanCaption
-          ? `📷 ${cleanCaption}`.slice(0, 140)
-          : '📷 Sent a solution / screenshot'
-        : cleanCaption.slice(0, 140);
+      const preview = formatPreviewText(cleanCaption, Boolean(uploadedKey), '📷 Sent a solution / screenshot');
 
       const nextStudentUnread = Number(thread.student_unread_count || 0) + 1;
 
@@ -706,6 +790,14 @@ chatRouter.post(
       };
 
       emitChatEvent({
+        type: 'TYPING',
+        threadId: thread.id,
+        studentId: thread.student_id,
+        senderRole: 'ADMIN',
+        isTyping: false,
+      });
+
+      emitChatEvent({
         type: 'NEW_MESSAGE',
         threadId: thread.id,
         studentId: thread.student_id,
@@ -720,7 +812,7 @@ chatRouter.post(
         category: 'ANNOUNCEMENT',
         title: 'New Reply from Support Team',
         message: preview,
-        actionUrl: '/dashboard?tab=chat',
+        actionUrl: '/chat',
       }).catch(() => undefined);
 
       return sendSuccess(
@@ -732,6 +824,40 @@ chatRouter.post(
         'Reply sent',
         201
       );
+    } catch (err) {
+      return forwardChatError(err, next);
+    }
+  }
+);
+
+// Lightweight real-time typing indicator (Admin -> Student, zero DB writes)
+chatRouter.post(
+  '/admin/threads/:threadId/typing',
+  requireAuth,
+  requireRole('ADMIN'),
+  validateBody(typingSchema),
+  async (req, res, next) => {
+    try {
+      const { threadId } = req.params;
+      if (!UUID_REGEX.test(threadId)) {
+        return next(Errors.badRequest('Invalid chat thread ID'));
+      }
+      const { data: thread } = await supabaseAdmin
+        .from('chat_threads')
+        .select('id, student_id')
+        .eq('id', threadId)
+        .maybeSingle();
+
+      if (thread) {
+        emitChatEvent({
+          type: 'TYPING',
+          threadId: thread.id,
+          studentId: thread.student_id,
+          senderRole: 'ADMIN',
+          isTyping: Boolean(req.body.isTyping),
+        });
+      }
+      return sendSuccess(res, { ok: true });
     } catch (err) {
       return forwardChatError(err, next);
     }

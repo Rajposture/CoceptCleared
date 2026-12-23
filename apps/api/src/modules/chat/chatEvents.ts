@@ -12,13 +12,15 @@ export interface ChatMessagePayload {
 }
 
 export interface ChatRealtimeEvent {
-  type: 'NEW_MESSAGE' | 'THREAD_UPDATED' | 'MESSAGES_READ';
+  type: 'NEW_MESSAGE' | 'THREAD_UPDATED' | 'MESSAGES_READ' | 'TYPING';
   threadId: string;
   studentId: string;
   message?: ChatMessagePayload;
   status?: 'OPEN' | 'RESOLVED';
   readByRole?: 'STUDENT' | 'ADMIN';
   readAt?: string;
+  isTyping?: boolean;
+  senderRole?: 'STUDENT' | 'ADMIN';
   lastMessagePreview?: string | null;
   lastMessageAt?: string;
 }

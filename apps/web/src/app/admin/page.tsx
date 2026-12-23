@@ -126,6 +126,24 @@ function formatMb(bytes: number): string {
 export default function AdminConsolePage() {
   const { profile, loading: authLoading } = useAuth();
   const [tab, setTab] = useState<AdminTab>('overview');
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const requested = new URLSearchParams(window.location.search).get('tab');
+    const validTabs: AdminTab[] = [
+      'overview',
+      'courses',
+      'tests',
+      'notes',
+      'payments',
+      'chat',
+      'students',
+      'security',
+    ];
+    if (requested && validTabs.includes(requested as AdminTab)) {
+      setTab(requested as AdminTab);
+    }
+  }, []);
   const [overview, setOverview] = useState<OverviewStats | null>(null);
   const [payments, setPayments] = useState<AdminPaymentRow[]>([]);
   const [students, setStudents] = useState<AdminStudentRow[]>([]);
@@ -166,25 +184,9 @@ export default function AdminConsolePage() {
   const [priceInr, setPriceInr] = useState('199');
   const [noteThumbnailUrl, setNoteThumbnailUrl] = useState<string | null>(null);
   const [noteThumbUploading, setNoteThumbUploading] = useState(false);
+  const [uploadingNote, setUploadingNote] = useState(false);
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [pdfFile, setPdfFile] = useState<File | null>(null);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const requestedTab = new URLSearchParams(window.location.search).get('tab');
-    if (
-      requestedTab === 'overview' ||
-      requestedTab === 'courses' ||
-      requestedTab === 'tests' ||
-      requestedTab === 'notes' ||
-      requestedTab === 'payments' ||
-      requestedTab === 'chat' ||
-      requestedTab === 'students' ||
-      requestedTab === 'security'
-    ) {
-      setTab(requestedTab);
-    }
-  }, []);
 
   const loadData = useCallback(async () => {
     setRefreshing(true);
@@ -418,7 +420,8 @@ export default function AdminConsolePage() {
 
   const handleUploadNote = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!pdfFile) return;
+    if (!pdfFile || uploadingNote) return;
+    setUploadingNote(true);
     setError(null);
     setStatusMsg(null);
     try {
@@ -453,6 +456,8 @@ export default function AdminConsolePage() {
       await loadData();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Upload failed');
+    } finally {
+      setUploadingNote(false);
     }
   };
 
@@ -1441,10 +1446,14 @@ export default function AdminConsolePage() {
             </div>
             <button
               type="submit"
-              disabled={noteThumbUploading}
+              disabled={noteThumbUploading || uploadingNote}
               className="w-full rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition active:scale-[0.99] hover:bg-slate-800 disabled:opacity-60 dark:bg-baby-500 dark:hover:bg-baby-600 sm:w-auto"
             >
-              {noteThumbUploading ? 'Uploading Cover Thumbnail...' : 'Upload & Publish PDF'}
+              {uploadingNote
+                ? 'Uploading & Publishing PDF...'
+                : noteThumbUploading
+                  ? 'Uploading Cover Thumbnail...'
+                  : 'Upload & Publish PDF'}
             </button>
           </form>
 

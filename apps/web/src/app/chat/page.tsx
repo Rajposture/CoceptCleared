@@ -61,7 +61,7 @@ export default function ChatPage() {
 
   return (
     <div className="mx-auto max-w-3xl">
-      <StudentChatPanel embeddedTab />
+      <StudentChatPanel onBack={() => router.push('/')} />
     </div>
   );
 }

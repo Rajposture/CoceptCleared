@@ -54,10 +54,19 @@ quizzesRouter.post('/:id/start', requireAuth, async (req, res, next) => {
 // Evaluates quiz server-side and returns score + explanations post-submission
 quizzesRouter.post('/:id/submit', requireAuth, validateBody(submitQuizSchema), async (req, res, next) => {
   try {
+    const { data: quiz } = await supabaseAdmin
+      .from('quizzes')
+      .select('id, status')
+      .eq('id', req.params.id)
+      .eq('status', 'PUBLISHED')
+      .maybeSingle();
+
+    if (!quiz) return next(Errors.notFound('Quiz not found or not published'));
+
     const { data: rows } = await supabaseAdmin
       .from('quiz_questions')
       .select('questions(id, subject_id, chapter_id, topic_id, question_type, prompt_text, positive_marks, negative_marks, question_answers(correct_option_keys, numerical_answer, numerical_tolerance), question_explanations(explanation_text))')
-      .eq('quiz_id', req.params.id);
+      .eq('quiz_id', quiz.id);
 
     const responseMap = new Map<string, { selectedOptions: string[]; numericalResponse?: number | null }>(
       req.body.responses.map((r: { questionId: string; selectedOptions: string[]; numericalResponse?: number | null }) => [

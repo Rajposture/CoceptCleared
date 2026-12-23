@@ -79,8 +79,13 @@ export function AdminNoteEditPanel({
   const filteredSubjects = useMemo(() => {
     if (!programmeId) return subjects;
     const matched = subjects.filter((s) => s.programme_id === programmeId);
+    // Always preserve the note's currently linked subject so editing a cross-programme course PDF never clobbers it
+    if (subjectId && !matched.some((s) => s.id === subjectId)) {
+      const currentSubj = subjects.find((s) => s.id === subjectId);
+      if (currentSubj) return [currentSubj, ...matched];
+    }
     return matched.length > 0 ? matched : subjects;
-  }, [programmeId, subjects]);
+  }, [programmeId, subjects, subjectId]);
 
   useEffect(() => {
     if (filteredSubjects.length > 0 && !filteredSubjects.some((s) => s.id === subjectId)) {

@@ -475,24 +475,86 @@ export async function processIndependentBankAlert(params: {
   }
 
   const candidates = pendingOrders ?? [];
-  let matchedOrder =
-    parsed.orderNumber
-      ? candidates.find(
-          (ord) =>
-            ord.order_number.toUpperCase() === parsed.orderNumber &&
-            Number(ord.final_amount_inr).toFixed(2) === targetAmountFixed
-        )
-      : undefined;
+  let matchedOrder: (typeof candidates)[number] | undefined;
 
-  if (!matchedOrder) {
+  if (parsed.orderNumber) {
+    const sameOrderPending = candidates.find(
+      (ord) => ord.order_number.toUpperCase() === parsed.orderNumber
+    );
+
+    if (sameOrderPending) {
+      if (Number(sameOrderPending.final_amount_inr).toFixed(2) === targetAmountFixed) {
+        matchedOrder = sameOrderPending;
+      } else {
+        return {
+          processed: true,
+          matched: false,
+          amountInr: parsed.amountInr,
+          orderNumber: parsed.orderNumber,
+          reason: 'Credited amount does not match the required full order amount.',
+        };
+      }
+    } else {
+      // Never fall through to an unrelated student's order when the alert explicitly named an order number!
+      // Check if this order was already unlocked (e.g. duplicate bank email or already confirmed via Android UPI).
+      const { data: existingOrder } = await supabaseAdmin
+        .from('payment_orders')
+        .select('id, order_number, status')
+        .eq('order_number', parsed.orderNumber)
+        .maybeSingle();
+
+      if (existingOrder?.status === 'APPROVED') {
+        return {
+          processed: true,
+          matched: true,
+          unlocked: true,
+          alreadyUnlocked: true,
+          orderId: existingOrder.id,
+          orderNumber: existingOrder.order_number,
+          amountInr: parsed.amountInr,
+        };
+      }
+
+      return {
+        processed: true,
+        matched: false,
+        amountInr: parsed.amountInr,
+        orderNumber: parsed.orderNumber,
+        reason: 'Bank alert order reference did not match an active pending checkout for this exact amount.',
+      };
+    }
+  } else {
+    // Idempotency guard: if this exact bank UTR was already activated earlier, return 200 without unlocking another order
+    if (parsed.bankReference) {
+      const { data: existingByUtr } = await supabaseAdmin
+        .from('payment_orders')
+        .select('id, order_number, status')
+        .eq('utr_number', parsed.bankReference)
+        .eq('status', 'APPROVED')
+        .maybeSingle();
+
+      if (existingByUtr) {
+        return {
+          processed: true,
+          matched: true,
+          unlocked: true,
+          alreadyUnlocked: true,
+          orderId: existingByUtr.id,
+          orderNumber: existingByUtr.order_number,
+          amountInr: parsed.amountInr,
+          bankReference: parsed.bankReference,
+        };
+      }
+    }
+
     const exactAmountMatches = candidates.filter(
       (ord) => Number(ord.final_amount_inr).toFixed(2) === targetAmountFixed
     );
     if (exactAmountMatches.length === 1) {
       matchedOrder = exactAmountMatches[0];
     } else if (exactAmountMatches.length > 1) {
-      // Unique micro-paise allocation prevents collisions; if an edge race occurred, take newest exact match
-      matchedOrder = exactAmountMatches[0];
+      // Pick the oldest active pending order matching the exact amount (FIFO) rather than newest unpaid checkout
+      matchedOrder = exactAmountMatches[exactAmountMatches.length - 1];
     }
   }
 
@@ -515,6 +577,19 @@ export async function processIndependentBankAlert(params: {
   });
 
   if (activationErr) {
+    // Duplicate redelivery of the exact same bank reference is idempotent
+    if (activationErr.code === '23505') {
+      return {
+        processed: true,
+        matched: true,
+        unlocked: true,
+        alreadyUnlocked: true,
+        orderId: matchedOrder.id,
+        orderNumber: matchedOrder.order_number,
+        amountInr: parsed.amountInr,
+        bankReference: paymentRef,
+      };
+    }
     throw new Error(`Independent UPI activation failed: ${activationErr.message}`);
   }
 

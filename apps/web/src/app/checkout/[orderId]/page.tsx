@@ -392,29 +392,37 @@ export default function CheckoutVerificationPage() {
     return () => window.clearInterval(poller);
   }, [orderIdVal, orderStatusVal, checkPaymentStatus]);
 
+  const orderPurchaseIdVal = order?.purchaseId ?? null;
+  const orderProductTypeVal = order?.product?.product_type ?? null;
+  const orderProductRefIdVal = order?.product?.reference_id ?? null;
+
   // Immediately redirect straight into the unlocked Course Content / PDF Viewer / CBT Tests (zero wait, zero reload)
   useEffect(() => {
-    if (!order || order.status !== 'APPROVED' || autoRedirectedRef.current) return;
+    if (orderStatusVal !== 'APPROVED' || autoRedirectedRef.current) return;
+    // For standalone Master PDFs, wait until purchaseId is available before redirecting to /viewer/[purchaseId]
+    if (orderProductTypeVal === 'NOTE' && !orderPurchaseIdVal) return;
+
     invalidateCache('auth:');
     invalidateCache('pub:');
 
-    const pType = order.product?.product_type || 'NOTE';
+    const pType = orderProductTypeVal || 'NOTE';
     let targetHref = '/store?tab=courses&unlocked=1';
-    if (pType === 'COURSE' && order.product?.reference_id) {
-      targetHref = `/courses/${order.product.reference_id}?tab=content&unlocked=1`;
-    } else if (pType === 'NOTE' && order.purchaseId) {
-      targetHref = `/viewer/${order.purchaseId}`;
+    if (pType === 'COURSE' && orderProductRefIdVal) {
+      targetHref = `/courses/${orderProductRefIdVal}?tab=content&unlocked=1`;
+    } else if (pType === 'NOTE' && orderPurchaseIdVal) {
+      targetHref = `/viewer/${orderPurchaseIdVal}`;
     } else if (pType === 'TEST_SERIES') {
       targetHref = '/store?tab=tests&unlocked=1';
     }
 
-    autoRedirectedRef.current = true;
     const dest = targetHref;
     const timer = window.setTimeout(() => {
+      if (autoRedirectedRef.current) return;
+      autoRedirectedRef.current = true;
       router.replace(dest);
-    }, 250);
+    }, 200);
     return () => window.clearTimeout(timer);
-  }, [order, router]);
+  }, [orderStatusVal, orderPurchaseIdVal, orderProductTypeVal, orderProductRefIdVal, router]);
 
   const handleOpenUpiApp = useCallback(
     (appName: string, targetUri: string | null | undefined) => {

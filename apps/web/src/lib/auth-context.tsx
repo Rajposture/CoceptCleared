@@ -2,6 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
+  ApiClientError,
   apiRequest,
   getStoredAccessToken,
   getStoredDeviceToken,
@@ -91,12 +92,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setProfile(res.data.profile);
       setActiveDevice(res.data.activeDevice);
       writeCache(AUTH_CACHE_KEY, res.data, AUTH_FRESH_TTL_MS, true);
-    } catch {
-      setStoredSessionTokens(null);
-      invalidateCache('auth:');
-      autoBoundUserIdRef.current = null;
-      setProfile(null);
-      setActiveDevice(null);
+    } catch (err) {
+      // Only wipe session on real 401/403 authentication failure — never log out
+      // students during temporary offline blips or Render API cold-start 502/503s!
+      const isAuthRejected =
+        err instanceof ApiClientError && (err.status === 401 || err.status === 403);
+      if (isAuthRejected) {
+        setStoredSessionTokens(null);
+        setStoredDeviceToken(null);
+        invalidateCache('auth:');
+        autoBoundUserIdRef.current = null;
+        setProfile(null);
+        setActiveDevice(null);
+      }
     } finally {
       setLoading(false);
     }
@@ -117,8 +125,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         method: 'POST',
         body: { email, password },
       });
-      // Purge any previous account's cached auth data before storing new session
+      // Purge any previous account's cached auth data & stale device token before storing new session
       invalidateCache('auth:');
+      if (profile && profile.id !== res.data.profile.id) {
+        setStoredDeviceToken(null);
+      }
       setStoredSessionTokens({
         accessToken: res.data.accessToken,
         refreshToken: res.data.refreshToken,
@@ -150,6 +161,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         },
       });
       invalidateCache('auth:');
+      if (profile && profile.id !== res.data.profile.id) {
+        setStoredDeviceToken(null);
+      }
       setStoredSessionTokens({
         accessToken: res.data.accessToken,
         refreshToken: res.data.refreshToken,
@@ -160,7 +174,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await refreshMe(true);
       return res.data.profile;
     },
-    [refreshMe]
+    [profile, refreshMe]
   );
 
   const completeAppGoogleLogin = useCallback(
@@ -175,6 +189,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         body: { code },
       });
       invalidateCache('auth:');
+      if (profile && profile.id !== res.data.profile.id) {
+        setStoredDeviceToken(null);
+      }
       setStoredSessionTokens({
         accessToken: res.data.accessToken,
         refreshToken: res.data.refreshToken,
@@ -185,7 +202,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await refreshMe(true);
       return res.data.profile;
     },
-    [refreshMe]
+    [profile, refreshMe]
   );
 
   const logout = useCallback(async () => {
@@ -198,6 +215,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Clear local session even if server token already expired
     } finally {
       setStoredSessionTokens(null);
+      setStoredDeviceToken(null);
       invalidateCache('auth:');
       autoBoundUserIdRef.current = null;
       setProfile(null);
@@ -236,15 +254,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [profile]
   );
 
+  const activeDeviceRef = useRef<ActiveDevice | null>(null);
+  activeDeviceRef.current = activeDevice;
+
   const ensureDeviceRegistered = useCallback(
     async (force = false): Promise<ActiveDevice | null> => {
       if (!profile || profile.role !== 'STUDENT') return null;
       if (!force && getStoredDeviceToken()) {
-        return activeDevice;
+        return activeDeviceRef.current;
       }
       return registerDevice();
     },
-    [profile, activeDevice, registerDevice]
+    [profile, registerDevice]
   );
 
   // Silently bind a newly installed Android APK or fresh browser once per session so PDFs open on 1st tap

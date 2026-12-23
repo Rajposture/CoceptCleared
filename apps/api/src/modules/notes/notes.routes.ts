@@ -101,7 +101,7 @@ notesRouter.post('/:id/access', requireAuth, pdfDownloadRateLimiter, async (req,
     const noteId = assertValidUuid(req.params.id, 'note ID');
     const { data: note } = await supabaseAdmin
       .from('notes')
-      .select('id, title, programme_id, is_free, status')
+      .select('id, product_id, title, programme_id, is_free, status')
       .eq('id', noteId)
       .eq('status', 'PUBLISHED')
       .single();
@@ -112,48 +112,58 @@ notesRouter.post('/:id/access', requireAuth, pdfDownloadRateLimiter, async (req,
     let licenseRef = note.is_free ? `FREE-${note.id.slice(0, 8).toUpperCase()}` : 'ADMIN-PREVIEW';
     let requiresStrictDeviceCheck = false;
 
-    // For PAID notes, ONLY grant course-bundle access if student holds an ACTIVE, NON-EXPIRED PAID COURSE ENTITLEMENT
-    // for a course this PDF is explicitly attached to (or legacy programme-level paid course when unlinked).
-    // Enrolling in a FREE demo course can NEVER unlock paid PDFs!
+    // For non-free notes, ONLY grant access if explicitly attached to a published course the student owns:
+    // - Paid linked course -> requires an ACTIVE, NON-EXPIRED PAID COURSE ENTITLEMENT + strict single-device lock.
+    // - Free linked course -> ONLY for course-exclusive PDFs (product_id IS NULL), never for standalone paid Master PDFs!
+    // Standalone paid Master PDFs (unlinked / product_id !== null) can NEVER be bypassed via another course in the same programme.
     if (!authorized) {
       const nowIso = new Date().toISOString();
       const linkedCourseIds = await getCourseIdsForNote(note.id);
-      let paidCourseIds: string[] = [];
 
       if (linkedCourseIds.length > 0) {
-        const { data: linkedPaidCourses } = await supabaseAdmin
+        const { data: linkedCourses } = await supabaseAdmin
           .from('courses')
-          .select('id')
+          .select('id, is_free')
           .in('id', linkedCourseIds)
-          .eq('status', 'PUBLISHED')
-          .eq('is_free', false);
-        paidCourseIds = (linkedPaidCourses ?? []).map((c) => c.id);
-      } else if (note.programme_id) {
-        const { data: paidProgCourses } = await supabaseAdmin
-          .from('courses')
-          .select('id')
-          .eq('programme_id', note.programme_id)
-          .eq('status', 'PUBLISHED')
-          .eq('is_free', false);
-        paidCourseIds = (paidProgCourses ?? []).map((c) => c.id);
-      }
+          .eq('status', 'PUBLISHED');
 
-      if (paidCourseIds.length > 0) {
-        const { data: activeCourseEnt } = await supabaseAdmin
-          .from('entitlements')
-          .select('id, purchase_id, expires_at')
-          .eq('user_id', req.user!.id)
-          .eq('product_type', 'COURSE')
-          .eq('status', 'ACTIVE')
-          .in('reference_id', paidCourseIds)
-          .gt('expires_at', nowIso)
-          .limit(1)
-          .maybeSingle();
+        const paidCourseIds = (linkedCourses ?? []).filter((c) => !c.is_free).map((c) => c.id);
+        const freeCourseIds = (linkedCourses ?? []).filter((c) => Boolean(c.is_free)).map((c) => c.id);
 
-        if (activeCourseEnt) {
-          authorized = true;
-          requiresStrictDeviceCheck = true;
-          licenseRef = `CRS-${String(activeCourseEnt.purchase_id || activeCourseEnt.id).slice(0, 8).toUpperCase()}`;
+        if (paidCourseIds.length > 0) {
+          const { data: activeCourseEnt } = await supabaseAdmin
+            .from('entitlements')
+            .select('id, purchase_id, expires_at')
+            .eq('user_id', req.user!.id)
+            .eq('product_type', 'COURSE')
+            .eq('status', 'ACTIVE')
+            .in('reference_id', paidCourseIds)
+            .gt('expires_at', nowIso)
+            .limit(1)
+            .maybeSingle();
+
+          if (activeCourseEnt) {
+            authorized = true;
+            requiresStrictDeviceCheck = true;
+            licenseRef = `CRS-${String(activeCourseEnt.purchase_id || activeCourseEnt.id).slice(0, 8).toUpperCase()}`;
+          }
+        }
+
+        // Course-exclusive PDF attached inside a published Free Course
+        if (!authorized && !note.product_id && freeCourseIds.length > 0) {
+          const { data: activeFreeEnrollment } = await supabaseAdmin
+            .from('enrollments')
+            .select('id, course_id')
+            .eq('user_id', req.user!.id)
+            .eq('status', 'ACTIVE')
+            .in('course_id', freeCourseIds)
+            .limit(1)
+            .maybeSingle();
+
+          if (activeFreeEnrollment) {
+            authorized = true;
+            licenseRef = `FCRS-${String(activeFreeEnrollment.course_id).slice(0, 8).toUpperCase()}`;
+          }
         }
       }
     }

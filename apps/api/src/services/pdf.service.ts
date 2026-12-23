@@ -68,8 +68,17 @@ export async function ensureIndividualizedPdf(params: {
     .eq('id', params.userId)
     .single();
 
-  if (!user || !user.email_verified) {
+  if (!user) {
     throw Errors.forbidden('Verified email is required before generating individualized PDFs.');
+  }
+
+  if (!user.email_verified) {
+    const { data: authUserRes } = await supabaseAdmin.auth.admin.getUserById(params.userId);
+    if (authUserRes?.user?.email_confirmed_at) {
+      await supabaseAdmin.from('profiles').update({ email_verified: true }).eq('id', params.userId);
+    } else {
+      throw Errors.forbidden('Verified email is required before generating individualized PDFs.');
+    }
   }
 
   const { data: purchase } = await supabaseAdmin
@@ -132,9 +141,25 @@ export async function ensureIndividualizedPdf(params: {
       .single();
 
     if (credErr || !insertedCred) {
-      throw new Error(`Failed to store encrypted PDF credential: ${credErr?.message}`);
+      if (credErr?.code === '23505') {
+        const { data: racedCred } = await supabaseAdmin
+          .from('access_credentials')
+          .select('*')
+          .eq('purchase_id', params.purchaseId)
+          .eq('note_id', params.noteId)
+          .maybeSingle();
+        if (racedCred) {
+          cred = racedCred;
+          plainPdfPassword = decryptSecret(racedCred.encrypted_password, racedCred.iv_hex, racedCred.auth_tag_hex);
+        } else {
+          throw new Error(`Failed to store encrypted PDF credential: ${credErr.message}`);
+        }
+      } else {
+        throw new Error(`Failed to store encrypted PDF credential: ${credErr?.message}`);
+      }
+    } else {
+      cred = insertedCred;
     }
-    cred = insertedCred;
   } else {
     plainPdfPassword = decryptSecret(cred.encrypted_password, cred.iv_hex, cred.auth_tag_hex);
   }
@@ -185,9 +210,9 @@ export async function ensureIndividualizedPdf(params: {
     env.NODE_ENV === 'production' && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(env.PDF_PROCESSOR_URL);
 
   if (!isLocalFallbackInProd && env.PDF_PROCESSOR_URL) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 8000);
       const resp = await fetch(`${env.PDF_PROCESSOR_URL}/api/v1/pdf/personalize`, {
         method: 'POST',
         headers: {
@@ -204,7 +229,6 @@ export async function ensureIndividualizedPdf(params: {
           allow_printing: true,
         }),
       });
-      clearTimeout(timeout);
 
       if (resp.ok) {
         processed = (await resp.json()) as {
@@ -220,6 +244,8 @@ export async function ensureIndividualizedPdf(params: {
       }
     } catch (err) {
       logger.warn({ err }, 'External PDF processor unreachable; using built-in Node watermarker');
+    } finally {
+      clearTimeout(timeout);
     }
   }
 

@@ -76,8 +76,12 @@ async function refreshAccessTokenSilently(): Promise<string | null> {
       }> | null;
 
       if (!resp.ok || !json || !json.success || !json.data?.accessToken) {
-        setStoredSessionTokens(null);
-        invalidateCache('auth:');
+        // Only purge stored session on definitive auth rejection (401/403);
+        // keep session intact on transient 5xx cold-starts or 429 rate limits.
+        if (resp.status === 401 || resp.status === 403) {
+          setStoredSessionTokens(null);
+          invalidateCache('auth:');
+        }
         return null;
       }
 
@@ -190,8 +194,15 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
     body: serializedBody,
   });
 
-  // On 401 for authenticated routes, attempt one deduplicated silent token refresh and retry
-  if (response.status === 401 && auth && !normalizedPath.startsWith('/auth/')) {
+  // On 401 for authenticated routes (including /auth/me & /auth/device/register),
+  // attempt one deduplicated silent token refresh and retry
+  const isUnauthenticatedAuthEndpoint =
+    normalizedPath === '/auth/login' ||
+    normalizedPath === '/auth/register' ||
+    normalizedPath === '/auth/refresh' ||
+    normalizedPath.startsWith('/auth/firebase');
+
+  if (response.status === 401 && auth && !isUnauthenticatedAuthEndpoint) {
     const freshToken = await refreshAccessTokenSilently();
     if (freshToken) {
       headers.set('Authorization', `Bearer ${freshToken}`);
@@ -240,6 +251,18 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
       invalidateCache('auth:/assignments');
     } else if (normalizedPath.startsWith('/notifications')) {
       invalidateCache('auth:/notifications');
+    } else if (
+      normalizedPath.includes('/enroll') ||
+      normalizedPath.startsWith('/lessons/') ||
+      normalizedPath.startsWith('/exams/attempts/') ||
+      normalizedPath.startsWith('/students/study-session')
+    ) {
+      invalidateCache('auth:/students/progress');
+      invalidateCache('auth:/analytics');
+      invalidateCache('auth:/purchases');
+    } else if (normalizedPath.startsWith('/auth/device')) {
+      invalidateCache('auth:/security');
+      invalidateCache('auth:/auth/me');
     }
   }
 

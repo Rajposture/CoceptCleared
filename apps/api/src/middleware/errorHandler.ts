@@ -1,4 +1,5 @@
 import { NextFunction, Request, Response } from 'express';
+import multer from 'multer';
 import { ZodError } from 'zod';
 import { AppError } from '../utils/errors';
 import { logger } from './requestLogger';
@@ -22,6 +23,29 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
         code: 'VALIDATION_ERROR',
         message: 'Request input validation failed',
         details: err.flatten(),
+      },
+    });
+  }
+
+  if (err instanceof multer.MulterError) {
+    const isTooLarge = err.code === 'LIMIT_FILE_SIZE';
+    return res.status(isTooLarge ? 413 : 400).json({
+      success: false,
+      error: {
+        code: isTooLarge ? 'FILE_TOO_LARGE' : 'UPLOAD_ERROR',
+        message: isTooLarge
+          ? 'Uploaded file exceeds the maximum allowed size limit.'
+          : err.message || 'Invalid file upload request.',
+      },
+    });
+  }
+
+  if (err instanceof SyntaxError && 'status' in err && (err as { status?: number }).status === 400) {
+    return res.status(400).json({
+      success: false,
+      error: {
+        code: 'INVALID_JSON',
+        message: 'Malformed JSON request body.',
       },
     });
   }

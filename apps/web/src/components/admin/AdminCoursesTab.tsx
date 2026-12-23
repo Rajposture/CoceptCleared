@@ -574,7 +574,7 @@ export function AdminCoursesTab({
           subjectId: pdfSubjectId,
           chapterId: pdfChapterId || undefined,
           thumbnailUrl: pdfThumbnailUrl,
-          isFree: pdfIsFree,
+          isFree: Boolean(selectedPdfCourse.is_free) || pdfIsFree,
           priceInr: '0',
           index: i,
         });

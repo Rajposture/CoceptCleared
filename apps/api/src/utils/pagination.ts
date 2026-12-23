@@ -6,8 +6,10 @@ export function parsePagination(query: Record<string, unknown>): {
   from: number;
   to: number;
 } {
-  const page = Math.max(1, Number(query.page) || 1);
-  const limit = Math.min(300, Math.max(1, Number(query.limit) || 20));
+  const rawPage = Math.floor(Number(query.page));
+  const rawLimit = Math.floor(Number(query.limit));
+  const page = Number.isFinite(rawPage) && rawPage >= 1 ? rawPage : 1;
+  const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(300, rawLimit) : 20;
   const from = (page - 1) * limit;
   const to = from + limit - 1;
   return { page, limit, from, to };

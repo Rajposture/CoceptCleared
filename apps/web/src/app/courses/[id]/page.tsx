@@ -217,30 +217,40 @@ export default function CourseDetailPage() {
       setAnnouncements([]);
       return;
     }
+    const checkOwned = (entitlementRows: PurchaseEntitlementRow[]) => {
+      const lookup = buildEntitlementLookup(entitlementRows);
+      setNotePurchaseMap(lookup.notePurchaseByKey);
+      const ownedViaEnt =
+        lookup.ownedCourseKeys.has(params.id) ||
+        Boolean(course?.products?.id && lookup.ownedCourseKeys.has(`prod:${course.products.id}`));
+      if (ownedViaEnt) {
+        setIsCourseOwned(true);
+        if (requestedUnlockedToast) setJustUnlockedBanner(true);
+        return;
+      }
+      if (course?.is_free) {
+        apiRequest<{ enrollments: Array<{ course_id: string }> }>('/students/progress', { auth: true })
+          .then((prog) => {
+            const enrolledFree = (prog.data.enrollments ?? []).some((e) => e.course_id === params.id);
+            setIsCourseOwned(enrolledFree);
+          })
+          .catch(() => setIsCourseOwned(false));
+      } else {
+        setIsCourseOwned(false);
+      }
+    };
+
     cachedApiRequest<PurchaseEntitlementRow[]>('/purchases/entitlements', {
       auth: true,
       ttlMs: 5_000,
       forceRefresh: true,
       staleWhileRevalidate: false,
       onRevalidate: (fresh) => {
-        const lookup = buildEntitlementLookup((fresh.data as PurchaseEntitlementRow[]) ?? []);
-        setNotePurchaseMap(lookup.notePurchaseByKey);
-        const owned =
-          lookup.ownedCourseKeys.has(params.id) ||
-          Boolean(course?.products?.id && lookup.ownedCourseKeys.has(`prod:${course.products.id}`));
-        setIsCourseOwned(owned);
+        checkOwned((fresh.data as PurchaseEntitlementRow[]) ?? []);
       },
     })
       .then((res) => {
-        const lookup = buildEntitlementLookup(res.data ?? []);
-        setNotePurchaseMap(lookup.notePurchaseByKey);
-        const owned =
-          lookup.ownedCourseKeys.has(params.id) ||
-          Boolean(course?.products?.id && lookup.ownedCourseKeys.has(`prod:${course.products.id}`));
-        setIsCourseOwned(owned);
-        if (owned && requestedUnlockedToast) {
-          setJustUnlockedBanner(true);
-        }
+        checkOwned(res.data ?? []);
       })
       .catch(() => {
         setNotePurchaseMap({});
@@ -250,7 +260,7 @@ export default function CourseDetailPage() {
     cachedApiRequest<AnnouncementRow[]>('/notifications/announcements', { auth: true, ttlMs: 180_000 })
       .then((res) => setAnnouncements(res.data ?? []))
       .catch(() => setAnnouncements([]));
-  }, [profile, params.id, course?.products?.id, requestedUnlockedToast]);
+  }, [profile, params.id, course?.products?.id, course?.is_free, requestedUnlockedToast]);
 
   const getNotePurchaseId = (n: RelatedNoteRow) =>
     notePurchaseMap[n.id] || (n.product_id ? notePurchaseMap[`prod:${n.product_id}`] : undefined);
@@ -544,6 +554,17 @@ export default function CourseDetailPage() {
           className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition active:scale-95 hover:bg-emerald-500"
         >
           <Eye className="h-3.5 w-3.5" /> View PDF
+        </button>
+      );
+    }
+    if (course.is_free) {
+      return (
+        <button
+          type="button"
+          onClick={() => void handleFreeEnroll()}
+          className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+        >
+          Enroll Free
         </button>
       );
     }
@@ -943,11 +964,37 @@ export default function CourseDetailPage() {
                 {activeLesson.lesson.video_provider === 'YOUTUBE_UNLISTED' ? (
                   <iframe
                     title={activeLesson.lesson.title}
-                    src={
-                      activeLesson.lesson.video_reference.startsWith('http')
-                        ? activeLesson.lesson.video_reference.replace('watch?v=', 'embed/')
-                        : `https://www.youtube.com/embed/${activeLesson.lesson.video_reference}`
-                    }
+                    src={(() => {
+                      const raw = activeLesson.lesson.video_reference.trim();
+                      if (!raw.startsWith('http')) {
+                        return `https://www.youtube.com/embed/${encodeURIComponent(raw)}`;
+                      }
+                      try {
+                        const u = new URL(raw);
+                        let videoId = u.searchParams.get('v');
+                        if (!videoId && u.hostname.includes('youtu.be')) {
+                          videoId = u.pathname.replace(/^\/+/, '').split('/')[0];
+                        } else if (!videoId && (u.pathname.includes('/shorts/') || u.pathname.includes('/embed/'))) {
+                          videoId = u.pathname.split('/').filter(Boolean)[1] || null;
+                        }
+                        return videoId
+                          ? `https://www.youtube.com/embed/${encodeURIComponent(videoId)}`
+                          : raw;
+                      } catch {
+                        return raw;
+                      }
+                    })()}
+                    className="aspect-video w-full"
+                    allowFullScreen
+                  />
+                ) : activeLesson.lesson.video_provider === 'VIMEO' ? (
+                  <iframe
+                    title={activeLesson.lesson.title}
+                    src={(() => {
+                      const raw = activeLesson.lesson.video_reference.trim();
+                      const idMatch = raw.match(/(\d{6,12})/);
+                      return idMatch ? `https://player.vimeo.com/video/${idMatch[1]}` : raw;
+                    })()}
                     className="aspect-video w-full"
                     allowFullScreen
                   />

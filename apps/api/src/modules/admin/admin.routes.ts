@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import multer from 'multer';
+import { PDFDocument } from 'pdf-lib';
 import { requireAuth } from '../../middleware/auth';
 import { requireRole } from '../../middleware/rbac';
 import { validateBody } from '../../middleware/validate';
@@ -1304,7 +1305,16 @@ adminRouter.post('/notes', upload.single('pdfFile'), async (req, res, next) => {
       uploadedBy: req.user!.id,
     });
 
-    const detectedPageCount = optimized.pageCount ?? (Number(req.body.pageCount) || 1);
+    let fallbackPageCount = Number(req.body.pageCount) || 1;
+    if (!optimized.pageCount) {
+      try {
+        const parsedPdf = await PDFDocument.load(optimized.buffer, { ignoreEncryption: true });
+        fallbackPageCount = Math.max(1, parsedPdf.getPageCount());
+      } catch {
+        // Keep fallback
+      }
+    }
+    const detectedPageCount = optimized.pageCount ?? fallbackPageCount;
     await supabaseAdmin.from('notes').update({ page_count: detectedPageCount }).eq('id', note.id);
 
     const { data: version } = await supabaseAdmin
@@ -1333,7 +1343,8 @@ adminRouter.post('/notes', upload.single('pdfFile'), async (req, res, next) => {
     // Only create a standalone NOTE commerce product for Master PDFs (NOT for Course-exclusive PDFs,
     // which unlock strictly through their parent Course!)
     if (!meta.isFree && !verifiedCourseId) {
-      const { data: product } = await supabaseAdmin
+      const safePrice = Math.max(1, Number(meta.priceInr) || 0);
+      const { data: product, error: prodErr } = await supabaseAdmin
         .from('products')
         .insert({
           product_type: 'NOTE',
@@ -1341,16 +1352,20 @@ adminRouter.post('/notes', upload.single('pdfFile'), async (req, res, next) => {
           programme_id: note.programme_id,
           title: note.title,
           description: note.summary,
-          price_inr: meta.priceInr,
-          mrp_inr: Math.max(meta.mrpInr, meta.priceInr),
+          price_inr: safePrice,
+          mrp_inr: Math.max(meta.mrpInr, safePrice),
+          is_active: note.status === 'PUBLISHED',
         })
         .select('id')
         .single();
 
+      if (prodErr) return next(prodErr);
       if (product) {
         await supabaseAdmin.from('notes').update({ product_id: product.id }).eq('id', note.id);
+        note.product_id = product.id;
       }
     }
+    note.page_count = detectedPageCount;
 
     if (verifiedCourseId) {
       await attachNoteToCourse(verifiedCourseId, note.id, req.user!.id);
@@ -1407,7 +1422,16 @@ adminRouter.post('/notes/:id/versions', upload.single('pdfFile'), async (req, re
       uploadedBy: req.user!.id,
     });
 
-    const pageCount = optimized.pageCount ?? (Number(req.body.pageCount) || 1);
+    let fallbackVersionPages = Number(req.body.pageCount) || 1;
+    if (!optimized.pageCount) {
+      try {
+        const parsedPdf = await PDFDocument.load(optimized.buffer, { ignoreEncryption: true });
+        fallbackVersionPages = Math.max(1, parsedPdf.getPageCount());
+      } catch {
+        // Keep fallback
+      }
+    }
+    const pageCount = optimized.pageCount ?? fallbackVersionPages;
     const { data: version, error: versionErr } = await supabaseAdmin
       .from('note_versions')
       .insert({
@@ -1708,6 +1732,13 @@ adminRouter.patch('/entitlements/:id', async (req, res, next) => {
       .select('*')
       .single();
 
+    if (status === 'REVOKED' && data) {
+      await supabaseAdmin
+        .from('enrollments')
+        .update({ status: 'REVOKED' })
+        .eq('entitlement_id', data.id);
+    }
+
     await recordAuditLog({
       actorId: req.user!.id,
       actorRole: 'ADMIN',
@@ -1766,6 +1797,9 @@ adminRouter.post('/refunds', validateBody(createRefundSchema), async (req, res, 
       .single();
 
     if (!purchase) return next(Errors.notFound('Purchase not found'));
+    if (Number(req.body.refundAmountInr) > Number(purchase.amount_paid_inr)) {
+      return next(Errors.badRequest('Refund amount cannot exceed the original paid amount.'));
+    }
 
     const { data: refund, error } = await supabaseAdmin
       .from('refunds')
@@ -1786,10 +1820,26 @@ adminRouter.post('/refunds', validateBody(createRefundSchema), async (req, res, 
     if (error) return next(error);
 
     if (req.body.revokeEntitlement) {
-      await supabaseAdmin
+      const { data: revokedEnts } = await supabaseAdmin
         .from('entitlements')
         .update({ status: 'REVOKED', revoked_by: req.user!.id, revoked_reason: `Refunded: ${req.body.reason}` })
-        .eq('purchase_id', purchase.id);
+        .eq('purchase_id', purchase.id)
+        .select('id');
+
+      const entIds = (revokedEnts ?? []).map((e) => e.id as string);
+      if (entIds.length > 0) {
+        await supabaseAdmin
+          .from('enrollments')
+          .update({ status: 'REVOKED' })
+          .in('entitlement_id', entIds);
+      }
+
+      if (purchase.payment_order_id) {
+        await supabaseAdmin
+          .from('payment_orders')
+          .update({ status: 'REFUNDED' })
+          .eq('id', purchase.payment_order_id);
+      }
     }
 
     await recordAuditLog({
@@ -1827,7 +1877,8 @@ adminRouter.post('/test-series', validateBody(createTestSeriesSchema), async (re
     if (error || !series) return next(error);
 
     if (!req.body.isFree) {
-      const { data: product } = await supabaseAdmin
+      const safePrice = Math.max(1, Number(req.body.priceInr) || 0);
+      const { data: product, error: prodErr } = await supabaseAdmin
         .from('products')
         .insert({
           product_type: 'TEST_SERIES',
@@ -1835,12 +1886,14 @@ adminRouter.post('/test-series', validateBody(createTestSeriesSchema), async (re
           programme_id: series.programme_id,
           title: series.title,
           description: series.description,
-          price_inr: req.body.priceInr,
-          mrp_inr: Math.max(req.body.mrpInr, req.body.priceInr),
+          price_inr: safePrice,
+          mrp_inr: Math.max(req.body.mrpInr, safePrice),
+          is_active: series.status === 'PUBLISHED',
         })
         .select('id')
         .single();
 
+      if (prodErr) return next(prodErr);
       if (product) {
         await supabaseAdmin.from('test_series').update({ product_id: product.id }).eq('id', series.id);
       }
@@ -1938,7 +1991,7 @@ adminRouter.patch('/assignment-submissions/:id/grade', validateBody(gradeAssignm
         category: 'ASSIGNMENT',
         title: 'Assignment Graded',
         message: `Your assignment submission received ${req.body.marksAwarded} marks.`,
-        actionUrl: '/assignments',
+        actionUrl: '/dashboard?tab=assignments',
       });
     }
 

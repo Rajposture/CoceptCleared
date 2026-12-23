@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
-import { Download, FileText, KeyRound, Laptop, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { Download, Eye, FileText, KeyRound, Laptop, ShieldAlert, ShieldCheck } from 'lucide-react';
 import {
   apiRequest,
   ApiClientError,
@@ -25,7 +25,7 @@ interface DocumentAccessMeta {
 
 export default function ProtectedViewerPage() {
   const params = useParams<{ purchaseId: string }>();
-  const { activeDevice, registerDevice, ensureDeviceRegistered } = useAuth();
+  const { activeDevice, loading: authLoading, registerDevice, ensureDeviceRegistered } = useAuth();
   const [meta, setMeta] = useState<DocumentAccessMeta | null>(null);
   const [pdfBlob, setPdfBlob] = useState<Blob | null>(null);
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
@@ -34,6 +34,24 @@ export default function ProtectedViewerPage() {
   const [isEncryptedDownload, setIsEncryptedDownload] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const pdfBlobUrlRef = useRef<string | null>(null);
+
+  const setManagedBlobUrl = useCallback((nextUrl: string | null) => {
+    if (pdfBlobUrlRef.current && pdfBlobUrlRef.current !== nextUrl) {
+      URL.revokeObjectURL(pdfBlobUrlRef.current);
+    }
+    pdfBlobUrlRef.current = nextUrl;
+    setPdfBlobUrl(nextUrl);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (pdfBlobUrlRef.current) {
+        URL.revokeObjectURL(pdfBlobUrlRef.current);
+        pdfBlobUrlRef.current = null;
+      }
+    };
+  }, []);
 
   const loadDocument = useCallback(async () => {
     setLoading(true);
@@ -50,7 +68,7 @@ export default function ProtectedViewerPage() {
         includeDeviceToken: true,
       });
       setPdfBlob(blob);
-      setPdfBlobUrl(URL.createObjectURL(blob));
+      setManagedBlobUrl(URL.createObjectURL(blob));
     };
 
     try {
@@ -74,15 +92,12 @@ export default function ProtectedViewerPage() {
     } finally {
       setLoading(false);
     }
-  }, [params.purchaseId, ensureDeviceRegistered]);
+  }, [params.purchaseId, ensureDeviceRegistered, setManagedBlobUrl]);
 
   useEffect(() => {
+    if (authLoading) return;
     void loadDocument();
-    return () => {
-      if (pdfBlobUrl) URL.revokeObjectURL(pdfBlobUrl);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loadDocument]);
+  }, [authLoading, loadDocument]);
 
   const handleBindDevice = async () => {
     setError(null);
@@ -272,8 +287,22 @@ export default function ProtectedViewerPage() {
                   </button>
                 </>
               ) : (
-                <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-800 dark:border-amber-800/50 dark:bg-amber-950/40 dark:text-amber-200">
-                  Strict View-Only Protection is enabled. Downloads are disabled; web browsers cannot block device screenshots.
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (pdfBlob) {
+                        openPdfBlobCrossPlatform(pdfBlob, meta?.title || 'ConceptCleared_ViewOnly');
+                      }
+                    }}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-sky-600 px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-sky-500"
+                  >
+                    <Eye className="h-4 w-4" />
+                    Open Protected PDF
+                  </button>
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[11px] font-medium text-amber-800 dark:border-amber-800/50 dark:bg-amber-950/40 dark:text-amber-200">
+                    View-Only Protection enabled • Direct downloads are disabled.
+                  </div>
                 </div>
               )}
             </div>

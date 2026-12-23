@@ -35,12 +35,27 @@ assignmentsRouter.post('/:id/submit', requireAuth, validateBody(submitAssignment
   try {
     const { data: assignment } = await supabaseAdmin
       .from('assignments')
-      .select('id, status')
+      .select('id, status, due_at')
       .eq('id', req.params.id)
       .eq('status', 'PUBLISHED')
       .single();
 
     if (!assignment) return next(Errors.notFound('Assignment not found'));
+
+    if (assignment.due_at && new Date(assignment.due_at).getTime() < Date.now()) {
+      return next(Errors.conflict('The submission deadline for this assignment has passed.'));
+    }
+
+    const { data: existingSub } = await supabaseAdmin
+      .from('assignment_submissions')
+      .select('id, status')
+      .eq('assignment_id', assignment.id)
+      .eq('user_id', req.user!.id)
+      .maybeSingle();
+
+    if (existingSub?.status === 'GRADED') {
+      return next(Errors.conflict('This assignment has already been graded and cannot be overwritten.'));
+    }
 
     const { data: submission, error } = await supabaseAdmin
       .from('assignment_submissions')
