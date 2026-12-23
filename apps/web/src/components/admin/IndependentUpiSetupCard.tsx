@@ -23,8 +23,12 @@ export interface IndependentGatewayStatus {
   merchantUpiId: string;
   merchantName: string;
   bridgeWebhookUrl: string;
+  bridgePingUrl?: string;
   bridgeSecret: string;
   bridgeSecretSource: 'ENV' | 'DATABASE';
+  bridgeConnected?: boolean;
+  lastBridgeHeartbeatAt?: string | null;
+  lastBridgeSource?: string | null;
 }
 
 interface TestAlertResult {
@@ -35,14 +39,26 @@ interface TestAlertResult {
   reason?: string;
 }
 
-function buildGmailAppsScript(webhookUrl: string, secret: string): string {
+function buildGmailAppsScript(webhookUrl: string, pingUrl: string, secret: string): string {
   return `// ConceptCleared Independent UPI Auto-Verify (Google Apps Script — 100% Free, 24/7)
 // Setup: https://script.google.com -> New Project -> Paste -> Triggers -> Add Trigger -> checkBankCreditEmails -> Time-driven -> Every minute
 
 var WEBHOOK_URL = ${JSON.stringify(webhookUrl)};
+var PING_URL = ${JSON.stringify(pingUrl)};
 var BRIDGE_SECRET = ${JSON.stringify(secret)};
 
 function checkBankCreditEmails() {
+  // 1. Send live heartbeat so Admin Panel confirms auto-unlock bridge is active
+  try {
+    UrlFetchApp.fetch(PING_URL, {
+      method: 'post',
+      contentType: 'application/json',
+      headers: { 'x-conceptcleared-secret': BRIDGE_SECRET },
+      payload: JSON.stringify({ source: 'GMAIL_APPS_SCRIPT' }),
+      muteHttpExceptions: true
+    });
+  } catch (e) {}
+
   var props = PropertiesService.getScriptProperties();
   var seenRaw = props.getProperty('CC_SEEN_MSG_IDS') || '[]';
   var seenList = [];
@@ -50,7 +66,7 @@ function checkBankCreditEmails() {
   var seenMap = {};
   for (var k = 0; k < seenList.length; k++) { seenMap[seenList[k]] = true; }
 
-  // Tracks individual message IDs (not threads!) so repeated bank alerts with identical subjects are never skipped
+  // 2. Tracks individual message IDs (not threads!) so repeated bank alerts with identical subjects are never skipped
   var query = '(credited OR "payment received" OR "received Rs" OR "received INR" OR "UPI") newer_than:2d';
   var threads = GmailApp.search(query, 0, 20);
   var changed = false;
@@ -106,7 +122,7 @@ export function IndependentUpiSetupCard({
   const [savingUpi, setSavingUpi] = useState(false);
   const [rotatingSecret, setRotatingSecret] = useState(false);
   const [showSecret, setShowSecret] = useState(false);
-  const [setupOpen, setSetupOpen] = useState(false);
+  const [setupOpen, setSetupOpen] = useState(true);
   const [bridgeTab, setBridgeTab] = useState<'gmail' | 'android' | 'test'>('gmail');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -122,6 +138,9 @@ export function IndependentUpiSetupCard({
     if (status) {
       setUpiId(status.merchantUpiId || '');
       setMerchantName(status.merchantName || 'ConceptCleared Education');
+      if (status.bridgeConnected) {
+        setSetupOpen(false);
+      }
     }
   }, [status]);
 
@@ -198,14 +217,17 @@ export function IndependentUpiSetupCard({
   };
 
   const configured = Boolean(status?.upiConfigured);
+  const bridgeConnected = Boolean(status?.bridgeConnected);
+  const fullyLive = configured && bridgeConnected;
   const webhookUrl = status?.bridgeWebhookUrl || 'https://conceptcleared-api.onrender.com/api/v1/payments/independent/bank-alert';
+  const pingUrl = status?.bridgePingUrl || 'https://conceptcleared-api.onrender.com/api/v1/payments/independent/ping';
   const bridgeSecret = status?.bridgeSecret || '';
-  const gmailScript = buildGmailAppsScript(webhookUrl, bridgeSecret);
+  const gmailScript = buildGmailAppsScript(webhookUrl, pingUrl, bridgeSecret);
 
   return (
     <div
       className={`rounded-2xl border p-4 transition ${
-        configured
+        fullyLive
           ? 'border-emerald-200/80 bg-emerald-50/50 dark:border-emerald-900/50 dark:bg-emerald-950/20'
           : 'border-amber-200/80 bg-amber-50/60 dark:border-amber-900/50 dark:bg-amber-950/20'
       }`}
@@ -214,27 +236,33 @@ export function IndependentUpiSetupCard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div
           className={`flex items-center gap-2 text-xs font-bold ${
-            configured ? 'text-emerald-800 dark:text-emerald-300' : 'text-amber-900 dark:text-amber-300'
+            fullyLive ? 'text-emerald-800 dark:text-emerald-300' : 'text-amber-900 dark:text-amber-300'
           }`}
         >
           <ShieldCheck className="h-4 w-4 shrink-0" />
-          {configured
-            ? `ConceptCleared Pay Independent UPI Active (${status?.merchantUpiId})`
-            : 'Action Required: Enter Your Own Merchant UPI ID Below'}
+          {!configured
+            ? 'Step 1 Required: Enter Your Own Merchant UPI ID Below'
+            : !bridgeConnected
+              ? `Step 2 Required: Connect Bank Auto-Verify Bridge for ${status?.merchantUpiId}`
+              : `ConceptCleared Pay Live (${status?.merchantUpiId} • Bridge Synced ${
+                  status?.lastBridgeHeartbeatAt
+                    ? new Date(status.lastBridgeHeartbeatAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                    : 'Now'
+                })`}
         </div>
         <span
           className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold text-white ${
-            configured ? 'bg-emerald-600' : 'bg-amber-600'
+            fullyLive ? 'bg-emerald-600' : 'bg-amber-600'
           }`}
         >
-          100% INDEPENDENT • 0% FEE • ZERO UTR
+          {fullyLive ? 'AUTO-UNLOCK LIVE • 0% FEE' : 'BRIDGE NOT CONNECTED YET'}
         </span>
       </div>
 
       <p className="mt-1.5 text-[11px] leading-relaxed text-slate-700 dark:text-slate-300">
-        Zero external payment gateways, zero platform fees, and 100% full course price (no automatic discounts). Android
-        APK payments confirm immediately when GPay / PhonePe / Paytm completes, and the optional Gmail/Android bank
-        bridge handles web QR unlocks automatically.
+        {fullyLive
+          ? 'Zero external gateways, 0% fees, and 100% full course price. QR scans and Android APK UPI payments unlock automatically and redirect students straight into their unlocked course.'
+          : 'IMPORTANT: Because you are running 100% independently without Cashfree/Razorpay, students who scan your QR code stay waiting until you connect the 2-minute Free Gmail Script (or Android Bridge) below so your server knows when money lands in your bank.'}
       </p>
 
       {feedback && (

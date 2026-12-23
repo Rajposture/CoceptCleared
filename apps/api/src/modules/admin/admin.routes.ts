@@ -1608,7 +1608,7 @@ adminRouter.get('/payment-gateway/status', async (_req, res, next) => {
   try {
     const [upiConfig, bridge] = await Promise.all([
       getMerchantUpiConfig(),
-      getOrCreateIndependentBridgeConfig(),
+      getOrCreateIndependentBridgeConfig({ includeHeartbeat: true }),
     ]);
     return sendSuccess(res, {
       gatewayMode: 'INDEPENDENT_UPI',
@@ -1616,8 +1616,12 @@ adminRouter.get('/payment-gateway/status', async (_req, res, next) => {
       merchantUpiId: upiConfig.upiId,
       merchantName: upiConfig.merchantName,
       bridgeWebhookUrl: bridge.webhookUrl,
+      bridgePingUrl: bridge.pingUrl,
       bridgeSecret: bridge.secret,
       bridgeSecretSource: bridge.source,
+      bridgeConnected: bridge.bridgeConnected,
+      lastBridgeHeartbeatAt: bridge.lastHeartbeatAt,
+      lastBridgeSource: bridge.lastHeartbeatSource,
     });
   } catch (err) {
     return next(err);

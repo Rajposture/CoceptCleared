@@ -139,7 +139,7 @@ export async function createManualUpiOrder(params: {
     throw Errors.badRequest('Final payable amount must be at least ₹1 for UPI checkout.');
   }
 
-  // Reuse an existing fresh pending independent UPI order if the student tapped Buy twice
+  // Reuse an existing fresh pending independent UPI order ONLY if amount & UPI ID match exactly
   const minReusableExpiry = new Date(Date.now() + 10 * 60_000).toISOString();
   let reusableQuery = supabaseAdmin
     .from('payment_orders')
@@ -147,6 +147,7 @@ export async function createManualUpiOrder(params: {
     .eq('user_id', params.userId)
     .eq('product_id', product.id)
     .eq('status', 'PENDING_PAYMENT')
+    .eq('final_amount_inr', discountedAmount)
     .eq('merchant_upi_id', upiConfig.upiId)
     .like('upi_uri', 'upi://pay?%')
     .gt('expires_at', minReusableExpiry)

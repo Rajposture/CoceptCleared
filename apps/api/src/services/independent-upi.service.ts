@@ -17,6 +17,10 @@ export interface IndependentBridgeConfig {
   secret: string;
   source: 'ENV' | 'DATABASE';
   webhookUrl: string;
+  pingUrl: string;
+  lastHeartbeatAt: string | null;
+  lastHeartbeatSource: string | null;
+  bridgeConnected: boolean;
 }
 
 export function isValidUpiId(upiId: string): boolean {
@@ -64,30 +68,76 @@ export async function getMerchantUpiConfig(): Promise<MerchantUpiConfig> {
  * generates and persists a cryptographically random 64-char hex secret inside `platform_settings`
  * so the independent service works with ZERO extra Render environment variables.
  */
-export async function getOrCreateIndependentBridgeConfig(): Promise<IndependentBridgeConfig> {
+export async function getOrCreateIndependentBridgeConfig(options?: {
+  includeHeartbeat?: boolean;
+}): Promise<IndependentBridgeConfig> {
   const backendBase = (env.BACKEND_PUBLIC_URL || 'https://conceptcleared-api.onrender.com').replace(/\/+$/, '');
   const webhookUrl = `${backendBase}/api/v1/payments/independent/bank-alert`;
+  const pingUrl = `${backendBase}/api/v1/payments/independent/ping`;
+
+  if (
+    !options?.includeHeartbeat &&
+    env.PAYMENT_SETTLEMENT_WEBHOOK_SECRET &&
+    env.PAYMENT_SETTLEMENT_WEBHOOK_SECRET.length >= 32
+  ) {
+    return {
+      secret: env.PAYMENT_SETTLEMENT_WEBHOOK_SECRET,
+      source: 'ENV',
+      webhookUrl,
+      pingUrl,
+      lastHeartbeatAt: null,
+      lastHeartbeatSource: null,
+      bridgeConnected: false,
+    };
+  }
+
+  let existingVal: {
+    secret?: string;
+    lastHeartbeatAt?: string | null;
+    lastHeartbeatSource?: string | null;
+  } = {};
+
+  try {
+    const { data: existing } = await supabaseAdmin
+      .from('platform_settings')
+      .select('value')
+      .eq('key', BRIDGE_SETTING_KEY)
+      .maybeSingle();
+    existingVal = ((existing?.value ?? {}) as typeof existingVal) || {};
+  } catch {
+    if (!env.PAYMENT_SETTLEMENT_WEBHOOK_SECRET) {
+      throw Errors.serviceUnavailable('Unable to load bridge configuration right now.');
+    }
+  }
+  const lastHeartbeatAt = typeof existingVal.lastHeartbeatAt === 'string' ? existingVal.lastHeartbeatAt : null;
+  const lastHeartbeatSource =
+    typeof existingVal.lastHeartbeatSource === 'string' ? existingVal.lastHeartbeatSource : null;
+  // Consider bridge live if it checked in within the last 24 hours
+  const bridgeConnected = Boolean(
+    lastHeartbeatAt && Date.now() - new Date(lastHeartbeatAt).getTime() < 24 * 60 * 60 * 1000
+  );
 
   if (env.PAYMENT_SETTLEMENT_WEBHOOK_SECRET && env.PAYMENT_SETTLEMENT_WEBHOOK_SECRET.length >= 32) {
     return {
       secret: env.PAYMENT_SETTLEMENT_WEBHOOK_SECRET,
       source: 'ENV',
       webhookUrl,
+      pingUrl,
+      lastHeartbeatAt,
+      lastHeartbeatSource,
+      bridgeConnected,
     };
   }
 
-  const { data: existing } = await supabaseAdmin
-    .from('platform_settings')
-    .select('value')
-    .eq('key', BRIDGE_SETTING_KEY)
-    .maybeSingle();
-
-  const existingSecret = (existing?.value as { secret?: string } | null)?.secret;
-  if (typeof existingSecret === 'string' && existingSecret.length >= 32) {
+  if (typeof existingVal.secret === 'string' && existingVal.secret.length >= 32) {
     return {
-      secret: existingSecret,
+      secret: existingVal.secret,
       source: 'DATABASE',
       webhookUrl,
+      pingUrl,
+      lastHeartbeatAt,
+      lastHeartbeatSource,
+      bridgeConnected,
     };
   }
 
@@ -98,6 +148,8 @@ export async function getOrCreateIndependentBridgeConfig(): Promise<IndependentB
       value: {
         secret: generatedSecret,
         createdAt: new Date().toISOString(),
+        lastHeartbeatAt: null,
+        lastHeartbeatSource: null,
       },
       description: 'Private secret for ConceptCleared Independent UPI Bank-Alert Auto-Verification Bridge',
       updated_at: new Date().toISOString(),
@@ -109,7 +161,40 @@ export async function getOrCreateIndependentBridgeConfig(): Promise<IndependentB
     secret: generatedSecret,
     source: 'DATABASE',
     webhookUrl,
+    pingUrl,
+    lastHeartbeatAt: null,
+    lastHeartbeatSource: null,
+    bridgeConnected: false,
   };
+}
+
+export async function recordIndependentBridgeHeartbeat(source: string): Promise<string> {
+  const nowIso = new Date().toISOString();
+  try {
+    const { data: existing } = await supabaseAdmin
+      .from('platform_settings')
+      .select('value')
+      .eq('key', BRIDGE_SETTING_KEY)
+      .maybeSingle();
+
+    const prev = (existing?.value ?? {}) as Record<string, unknown>;
+    await supabaseAdmin.from('platform_settings').upsert(
+      {
+        key: BRIDGE_SETTING_KEY,
+        value: {
+          ...prev,
+          lastHeartbeatAt: nowIso,
+          lastHeartbeatSource: source.slice(0, 60),
+        },
+        description: 'Private secret for ConceptCleared Independent UPI Bank-Alert Auto-Verification Bridge',
+        updated_at: nowIso,
+      },
+      { onConflict: 'key' }
+    );
+  } catch {
+    // Heartbeat persistence must never block payment unlocking
+  }
+  return nowIso;
 }
 
 export async function rotateIndependentBridgeSecret(adminId: string): Promise<IndependentBridgeConfig> {
@@ -126,6 +211,8 @@ export async function rotateIndependentBridgeSecret(adminId: string): Promise<In
       value: {
         secret: newSecret,
         rotatedAt: new Date().toISOString(),
+        lastHeartbeatAt: null,
+        lastHeartbeatSource: null,
       },
       description: 'Private secret for ConceptCleared Independent UPI Bank-Alert Auto-Verification Bridge',
       updated_by: adminId,
@@ -137,6 +224,10 @@ export async function rotateIndependentBridgeSecret(adminId: string): Promise<In
     secret: newSecret,
     source: 'DATABASE',
     webhookUrl: `${backendBase}/api/v1/payments/independent/bank-alert`,
+    pingUrl: `${backendBase}/api/v1/payments/independent/ping`,
+    lastHeartbeatAt: null,
+    lastHeartbeatSource: null,
+    bridgeConnected: false,
   };
 }
 

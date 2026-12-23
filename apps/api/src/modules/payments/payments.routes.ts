@@ -9,6 +9,11 @@ import {
   createManualUpiOrder,
   processIndependentBankAlert,
 } from '../../services/payment.service';
+import {
+  getOrCreateIndependentBridgeConfig,
+  recordIndependentBridgeHeartbeat,
+  timingSafeSecretMatch,
+} from '../../services/independent-upi.service';
 import { processPaymentSettlementWebhook } from '../../services/payment-webhook.service';
 import { expandUpiUriToAppLinks } from '../../utils/upi';
 import { supabaseAdmin } from '../../config/supabase';
@@ -162,6 +167,29 @@ paymentsRouter.post('/orders/:id/submit', requireAuth, (_req, _res, next) =>
   )
 );
 
+// Heartbeat endpoint so Admin's Gmail Script / Android Bridge confirms live connection in Admin Panel
+paymentsRouter.post('/independent/ping', async (req, res, next) => {
+  try {
+    const headerSecret =
+      req.get('x-conceptcleared-secret') ||
+      (req.get('authorization')?.startsWith('Bearer ') ? req.get('authorization')!.slice(7) : '') ||
+      '';
+    if (!headerSecret) {
+      return next(Errors.forbidden('ConceptCleared independent bridge secret header is required.'));
+    }
+    const bridge = await getOrCreateIndependentBridgeConfig();
+    if (!timingSafeSecretMatch(headerSecret, bridge.secret)) {
+      return next(Errors.forbidden('Invalid ConceptCleared independent bridge secret.'));
+    }
+    const body = (req.body ?? {}) as { source?: unknown };
+    const source = typeof body.source === 'string' && body.source.trim() ? body.source.trim() : 'BANK_ALERT_BRIDGE';
+    const lastHeartbeatAt = await recordIndependentBridgeHeartbeat(source);
+    return sendSuccess(res, { connected: true, source, lastHeartbeatAt }, 'Bridge heartbeat received');
+  } catch (err) {
+    return next(err);
+  }
+});
+
 // Private Independent Bank-Alert Settlement Bridge (called ONLY by Admin's own Gmail Script or Android Bridge)
 paymentsRouter.post('/independent/bank-alert', async (req, res, next) => {
   try {
@@ -185,12 +213,14 @@ paymentsRouter.post('/independent/bank-alert', async (req, res, next) => {
       return next(Errors.badRequest('Bank alert text is required.'));
     }
 
+    const source = typeof body.source === 'string' ? body.source.slice(0, 60) : 'BANK_ALERT_BRIDGE';
     const result = await processIndependentBankAlert({
       receivedSecret: headerSecret,
       title,
       text: rawText.slice(0, 4000),
-      source: typeof body.source === 'string' ? body.source.slice(0, 60) : 'BANK_ALERT_BRIDGE',
+      source,
     });
+    void recordIndependentBridgeHeartbeat(source);
 
     return sendSuccess(res, result, result.matched ? 'Payment matched and unlocked' : 'Bank alert processed');
   } catch (err) {

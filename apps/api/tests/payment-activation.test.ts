@@ -161,12 +161,14 @@ describe('ConceptCleared Pay — 100% Independent Self-Hosted UPI Engine (Full P
                 eq: () => ({
                   eq: () => ({
                     eq: () => ({
-                      like: () => ({
-                        gt: () => ({
-                          order: () => ({
-                            limit: () => ({
-                              is: () => ({
-                                maybeSingle: async () => ({ data: null, error: null }),
+                      eq: () => ({
+                        like: () => ({
+                          gt: () => ({
+                            order: () => ({
+                              limit: () => ({
+                                is: () => ({
+                                  maybeSingle: async () => ({ data: null, error: null }),
+                                }),
                               }),
                             }),
                           }),
