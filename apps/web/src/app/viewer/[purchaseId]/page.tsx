@@ -25,7 +25,7 @@ interface DocumentAccessMeta {
 
 export default function ProtectedViewerPage() {
   const params = useParams<{ purchaseId: string }>();
-  const { activeDevice, registerDevice } = useAuth();
+  const { activeDevice, registerDevice, ensureDeviceRegistered } = useAuth();
   const [meta, setMeta] = useState<DocumentAccessMeta | null>(null);
   const [pdfBlob, setPdfBlob] = useState<Blob | null>(null);
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
@@ -38,15 +38,7 @@ export default function ProtectedViewerPage() {
   const loadDocument = useCallback(async () => {
     setLoading(true);
     setError(null);
-    try {
-      // Automatically bind primary study device on first open so newly paid PDFs open smoothly
-      if (!getStoredDeviceToken()) {
-        try {
-          await registerDevice('Primary Study Browser');
-        } catch {
-          // If another device is already bound, let the server's strict single-device error surface below
-        }
-      }
+    const openDoc = async () => {
       const accessRes = await apiRequest<DocumentAccessMeta>(`/documents/${params.purchaseId}/access`, {
         method: 'POST',
         auth: true,
@@ -59,12 +51,30 @@ export default function ProtectedViewerPage() {
       });
       setPdfBlob(blob);
       setPdfBlobUrl(URL.createObjectURL(blob));
+    };
+
+    try {
+      // Automatically bind primary study device on first open so newly paid PDFs open smoothly in APK & web
+      if (!getStoredDeviceToken()) {
+        await ensureDeviceRegistered(false).catch(() => undefined);
+      }
+      await openDoc();
     } catch (err) {
+      if (err instanceof ApiClientError && err.status === 403 && /device/i.test(err.message)) {
+        try {
+          await ensureDeviceRegistered(true);
+          await openDoc();
+          return;
+        } catch (retryErr) {
+          setError(retryErr instanceof ApiClientError ? retryErr.message : 'Unable to open protected document');
+          return;
+        }
+      }
       setError(err instanceof ApiClientError ? err.message : 'Unable to open protected document');
     } finally {
       setLoading(false);
     }
-  }, [params.purchaseId, registerDevice]);
+  }, [params.purchaseId, ensureDeviceRegistered]);
 
   useEffect(() => {
     void loadDocument();

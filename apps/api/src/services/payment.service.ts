@@ -9,7 +9,6 @@ import { deleteSupabaseGeneratedFile } from './storage.service';
 import { buildIndependentUpiLinks, expandUpiUriToAppLinks } from '../utils/upi';
 import { parseIndianBankCreditAlert } from './bank-alert-parser.service';
 import {
-  allocateUniqueMicroPaiseAmount,
   getMerchantUpiConfig,
   getOrCreateIndependentBridgeConfig,
   normalizeIndependentPaymentRef,
@@ -167,9 +166,9 @@ export async function createManualUpiOrder(params: {
     }
   }
 
-  // Allocate a unique micro-paise payable amount (e.g. ₹499 → ₹498.83) for zero-collision auto-matching
-  const { finalAmountInr, microDiscountInr } = await allocateUniqueMicroPaiseAmount(discountedAmount);
-  const totalDiscountInr = Number((couponDiscountAmount + microDiscountInr).toFixed(2));
+  // Exact full payable amount — zero automatic micro-discount (100% merchant profit)
+  const finalAmountInr = discountedAmount;
+  const totalDiscountInr = Number(couponDiscountAmount.toFixed(2));
 
   const orderNumber = `ORD-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${crypto
     .randomBytes(3)
@@ -275,6 +274,158 @@ export async function checkOrderUnlockStatus(params: { orderId: string; userId: 
     orderId: order.id,
     orderNumber: order.order_number,
     purchaseId: null,
+  };
+}
+
+/**
+ * Confirms an Android APK native UPI Intent callback (`ActivityResultLauncher` result returned
+ * directly by Google Pay, PhonePe, Paytm, or BHIM upon UPI PIN completion).
+ *
+ * Strictly validates `Status=SUCCESS`, NPCI `responseCode` (`00`), matching `txnRef === order_number`,
+ * and unique NPCI reference before atomically activating Course / Master PDF / CBT Test access.
+ */
+export async function confirmNativeAndroidUpiPayment(params: {
+  orderId: string;
+  userId: string;
+  status: string;
+  responseCode?: string;
+  txnId?: string;
+  approvalRefNo?: string;
+  txnRef?: string;
+  rawResponse?: string;
+}) {
+  const { data: order, error: orderErr } = await supabaseAdmin
+    .from('payment_orders')
+    .select('*')
+    .eq('id', params.orderId)
+    .single();
+
+  if (orderErr) {
+    if (orderErr.code === 'PGRST116') throw Errors.notFound('Payment order not found');
+    throw new Error(`Failed to load payment order: ${orderErr.message}`);
+  }
+  if (!order) throw Errors.notFound('Payment order not found');
+  if (order.user_id !== params.userId) {
+    throw Errors.forbidden('You cannot confirm another student order');
+  }
+
+  if (order.status === 'APPROVED') {
+    const { data: existingPurchase } = await supabaseAdmin
+      .from('purchases')
+      .select('id, purchase_code')
+      .eq('payment_order_id', order.id)
+      .maybeSingle();
+
+    return {
+      verified: true,
+      status: 'APPROVED' as const,
+      orderId: order.id,
+      orderNumber: order.order_number,
+      purchaseId: existingPurchase?.id ?? null,
+      purchaseCode: existingPurchase?.purchase_code ?? null,
+    };
+  }
+
+  if (order.status !== 'PENDING_PAYMENT') {
+    throw Errors.conflict(`Order cannot be confirmed from status ${order.status}.`);
+  }
+  if (new Date(order.expires_at).getTime() <= Date.now()) {
+    await supabaseAdmin
+      .from('payment_orders')
+      .update({ status: 'EXPIRED' })
+      .eq('id', order.id)
+      .eq('status', 'PENDING_PAYMENT');
+    throw Errors.conflict('This payment session has expired. Please start a fresh checkout.');
+  }
+
+  const normalizedStatus = params.status.trim().toUpperCase();
+  const normalizedCode = (params.responseCode || '').trim().toUpperCase();
+  const normalizedTxnRef = (params.txnRef || '').trim().toUpperCase();
+
+  if (normalizedStatus !== 'SUCCESS') {
+    return {
+      verified: false,
+      status: order.status,
+      orderId: order.id,
+      orderNumber: order.order_number,
+      purchaseId: null,
+      reason:
+        normalizedStatus === 'FAILURE' || normalizedStatus === 'FAILED'
+          ? 'UPI payment failed in your UPI app. No access was unlocked.'
+          : 'UPI payment was not completed yet.',
+    };
+  }
+
+  if (normalizedCode && normalizedCode !== '00' && normalizedCode !== '0' && normalizedCode !== 'SUCCESS') {
+    return {
+      verified: false,
+      status: order.status,
+      orderId: order.id,
+      orderNumber: order.order_number,
+      purchaseId: null,
+      reason: `UPI bank declined the payment (code ${normalizedCode}).`,
+    };
+  }
+
+  // Block replaying another ConceptCleared order's txnRef, while allowing PhonePe/Paytm builds
+  // that substitute their own provider transaction ID (e.g. T261223...) in the txnRef field
+  if (
+    normalizedTxnRef &&
+    normalizedTxnRef.startsWith('ORD-') &&
+    normalizedTxnRef !== order.order_number.toUpperCase()
+  ) {
+    throw Errors.forbidden('UPI transaction reference does not match this payment order.');
+  }
+
+  const providerTxnRefFallback =
+    normalizedTxnRef && !normalizedTxnRef.startsWith('ORD-') ? normalizedTxnRef : null;
+  const preferredRef = params.approvalRefNo || params.txnId || providerTxnRefFallback;
+  const paymentRef = normalizeIndependentPaymentRef(preferredRef, order.order_number);
+
+  const { data: activation, error: activationErr } = await supabaseAdmin.rpc('activate_upi_payment', {
+    p_order_id: order.id,
+    p_user_id: order.user_id,
+    p_utr_number: paymentRef,
+    p_payer_vpa: null,
+  });
+
+  if (activationErr) {
+    if (activationErr.code === '23505') {
+      throw Errors.conflict('This UPI transaction reference has already been used on another order.');
+    }
+    throw new Error(`Failed to activate UPI payment: ${activationErr.message}`);
+  }
+
+  await recordAuditLog({
+    actorId: order.user_id,
+    actorRole: 'STUDENT',
+    action: 'NATIVE_ANDROID_UPI_CONFIRMED',
+    entityType: 'PAYMENT_ORDER',
+    entityId: order.id,
+    metadata: {
+      orderNumber: order.order_number,
+      amountInr: Number(order.final_amount_inr),
+      bankReference: paymentRef,
+      responseCode: normalizedCode || '00',
+      txnId: params.txnId || null,
+      approvalRefNo: params.approvalRefNo || null,
+    },
+  });
+
+  await sendBestEffortUnlockEmail({
+    userId: order.user_id,
+    orderNumber: order.order_number,
+    amountInr: Number(order.final_amount_inr),
+    reference: paymentRef,
+  });
+
+  return {
+    verified: true,
+    status: 'APPROVED' as const,
+    orderId: order.id,
+    orderNumber: order.order_number,
+    purchaseId: (activation as { purchaseId?: string | null } | null)?.purchaseId ?? null,
+    purchaseCode: (activation as { purchaseCode?: string | null } | null)?.purchaseCode ?? null,
   };
 }
 

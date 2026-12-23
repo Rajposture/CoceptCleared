@@ -179,7 +179,7 @@ function PdfFileRow({
 export default function NotesPage() {
   const router = useRouter();
   const reduce = useReducedMotion();
-  const { profile } = useAuth();
+  const { profile, ensureDeviceRegistered } = useAuth();
 
   const [notes, setNotes] = useState<NoteItem[]>([]);
   const [entitlementsByNote, setEntitlementsByNote] = useState<Record<string, string>>({});
@@ -238,14 +238,36 @@ export default function NotesPage() {
       return;
     }
     setError(null);
-    try {
-      const targetNote = notes.find((n) => n.id === noteId);
+    const targetNote = notes.find((n) => n.id === noteId);
+    const fetchAndOpen = async () => {
       const blob = await fetchAuthenticatedBlob(`/notes/${noteId}/access`, {
         method: 'POST',
         includeDeviceToken: true,
       });
       openPdfBlobCrossPlatform(blob, targetNote?.title || 'ConceptCleared_Notes');
+    };
+
+    try {
+      if (!targetNote?.is_free && profile.role === 'STUDENT') {
+        await ensureDeviceRegistered(false);
+      }
+      await fetchAndOpen();
     } catch (err) {
+      if (
+        profile.role === 'STUDENT' &&
+        err instanceof ApiClientError &&
+        err.status === 403 &&
+        /device/i.test(err.message)
+      ) {
+        try {
+          await ensureDeviceRegistered(true);
+          await fetchAndOpen();
+          return;
+        } catch (retryErr) {
+          setError(retryErr instanceof ApiClientError ? retryErr.message : 'Unable to stream note');
+          return;
+        }
+      }
       setError(err instanceof ApiClientError ? err.message : 'Unable to stream note');
     }
   };

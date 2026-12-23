@@ -168,7 +168,7 @@ export default function CourseDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const reduce = useReducedMotion();
-  const { profile, activeDevice, registerDevice } = useAuth();
+  const { profile, ensureDeviceRegistered } = useAuth();
 
   const [course, setCourse] = useState<CourseDetail | null>(null);
   const [announcements, setAnnouncements] = useState<AnnouncementRow[]>([]);
@@ -182,6 +182,8 @@ export default function CourseDetailPage() {
   const [shareCopied, setShareCopied] = useState(false);
   const [activeLesson, setActiveLesson] = useState<ActiveLessonData | null>(null);
   const [enrollingFree, setEnrollingFree] = useState(false);
+  const [requestedUnlockedToast, setRequestedUnlockedToast] = useState(false);
+  const [justUnlockedBanner, setJustUnlockedBanner] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [checkoutTarget, setCheckoutTarget] = useState<{
     productId: string;
@@ -191,9 +193,14 @@ export default function CourseDetailPage() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const requestedTab = new URLSearchParams(window.location.search).get('tab');
+    const qs = new URLSearchParams(window.location.search);
+    const requestedTab = qs.get('tab');
     if (requestedTab === 'content' || requestedTab === 'notices' || requestedTab === 'overview') {
       setTab(requestedTab);
+    }
+    if (qs.get('unlocked') === '1') {
+      setRequestedUnlockedToast(true);
+      setTab('content');
     }
   }, []);
 
@@ -212,8 +219,9 @@ export default function CourseDetailPage() {
     }
     cachedApiRequest<PurchaseEntitlementRow[]>('/purchases/entitlements', {
       auth: true,
-      ttlMs: 10_000,
+      ttlMs: 5_000,
       forceRefresh: true,
+      staleWhileRevalidate: false,
       onRevalidate: (fresh) => {
         const lookup = buildEntitlementLookup((fresh.data as PurchaseEntitlementRow[]) ?? []);
         setNotePurchaseMap(lookup.notePurchaseByKey);
@@ -230,6 +238,9 @@ export default function CourseDetailPage() {
           lookup.ownedCourseKeys.has(params.id) ||
           Boolean(course?.products?.id && lookup.ownedCourseKeys.has(`prod:${course.products.id}`));
         setIsCourseOwned(owned);
+        if (owned && requestedUnlockedToast) {
+          setJustUnlockedBanner(true);
+        }
       })
       .catch(() => {
         setNotePurchaseMap({});
@@ -239,7 +250,7 @@ export default function CourseDetailPage() {
     cachedApiRequest<AnnouncementRow[]>('/notifications/announcements', { auth: true, ttlMs: 180_000 })
       .then((res) => setAnnouncements(res.data ?? []))
       .catch(() => setAnnouncements([]));
-  }, [profile, params.id, course?.products?.id]);
+  }, [profile, params.id, course?.products?.id, requestedUnlockedToast]);
 
   const getNotePurchaseId = (n: RelatedNoteRow) =>
     notePurchaseMap[n.id] || (n.product_id ? notePurchaseMap[`prod:${n.product_id}`] : undefined);
@@ -323,17 +334,37 @@ export default function CourseDetailPage() {
       return;
     }
     setError(null);
-    try {
-      const targetNote = (course?.related_notes ?? []).find((n) => n.id === noteId);
-      if (!targetNote?.is_free && !activeDevice && profile.role === 'STUDENT') {
-        await registerDevice('Primary Study Device');
-      }
+    const targetNote = (course?.related_notes ?? []).find((n) => n.id === noteId);
+    const fetchAndOpen = async () => {
       const blob = await fetchAuthenticatedBlob(`/notes/${noteId}/access`, {
         method: 'POST',
         includeDeviceToken: true,
       });
       openPdfBlobCrossPlatform(blob, targetNote?.title || 'ConceptCleared_Course_PDF');
+    };
+
+    try {
+      if (!targetNote?.is_free && profile.role === 'STUDENT') {
+        await ensureDeviceRegistered(false);
+      }
+      await fetchAndOpen();
     } catch (err) {
+      // Auto-transfer device binding if this APK/browser had a missing or stale device token
+      if (
+        profile.role === 'STUDENT' &&
+        err instanceof ApiClientError &&
+        err.status === 403 &&
+        /device/i.test(err.message)
+      ) {
+        try {
+          await ensureDeviceRegistered(true);
+          await fetchAndOpen();
+          return;
+        } catch (retryErr) {
+          setError(retryErr instanceof ApiClientError ? retryErr.message : 'Unable to stream PDF');
+          return;
+        }
+      }
       setError(err instanceof ApiClientError ? err.message : 'Unable to stream PDF');
     }
   };
@@ -607,6 +638,30 @@ export default function CourseDetailPage() {
               </button>
             );
           })}
+        </div>
+      )}
+
+      {justUnlockedBanner && (
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/90 px-4 py-3 text-emerald-900 shadow-xs dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-100">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <div className="min-w-0">
+              <p className="text-xs font-extrabold sm:text-sm">
+                Payment Confirmed! This course and all its study PDFs are unlocked.
+              </p>
+              <p className="text-[11px] text-emerald-700 dark:text-emerald-300">
+                Tap any folder or PDF below to start studying immediately.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setJustUnlockedBanner(false)}
+            aria-label="Dismiss unlocked notification"
+            className="shrink-0 rounded-lg p-1 text-emerald-700 hover:bg-emerald-100 dark:text-emerald-300 dark:hover:bg-emerald-900/60"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
       )}
 

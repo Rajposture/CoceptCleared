@@ -210,4 +210,93 @@ describe('Security & Authorization Test Suite (Scenarios 1-6, 12, 14)', () => {
     expect(fifth.status).toBe(429);
     expect(fifth.headers['retry-after']).toBeTruthy();
   });
+
+  it('Seamlessly transfers single-device lock when switching from Web to Android APK within monthly limit', async () => {
+    vi.spyOn(supabaseAdmin.auth, 'getUser').mockResolvedValue({
+      data: { user: { id: 'stu-1', email: 'stu@test.com', email_confirmed_at: '2026-01-01T00:00:00Z' } as never },
+      error: null,
+    });
+
+    let previousRevoked = false;
+    vi.spyOn(supabaseAdmin, 'from').mockImplementation((table: string) => {
+      if (table === 'profiles') {
+        return {
+          select: () => ({
+            eq: () => ({
+              single: async () => ({
+                data: {
+                  id: 'stu-1',
+                  email: 'stu@test.com',
+                  full_name: 'Student One',
+                  role: 'STUDENT',
+                  status: 'ACTIVE',
+                  email_verified: true,
+                  batch_id: null,
+                },
+                error: null,
+              }),
+            }),
+          }),
+        } as never;
+      }
+      if (table === 'devices') {
+        return {
+          select: (_cols: string, opts?: { count?: string; head?: boolean }) => {
+            if (opts?.head) {
+              return {
+                eq: () => ({
+                  gte: async () => ({ count: 2, error: null }),
+                }),
+              };
+            }
+            return {
+              eq: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: {
+                      id: 'dev-old-chrome',
+                      device_label: 'Primary Study Browser',
+                      registered_at: '2026-12-20T00:00:00Z',
+                    },
+                    error: null,
+                  }),
+                }),
+              }),
+            };
+          },
+          update: () => ({
+            eq: () => ({
+              eq: async () => {
+                previousRevoked = true;
+                return { error: null };
+              },
+            }),
+          }),
+          insert: () => ({
+            select: () => ({
+              single: async () => ({
+                data: {
+                  id: 'dev-new-apk',
+                  device_label: 'ConceptCleared Android App',
+                  registered_at: new Date().toISOString(),
+                },
+                error: null,
+              }),
+            }),
+          }),
+        } as never;
+      }
+      return { insert: async () => ({ error: null }) } as never;
+    });
+
+    const res = await request(app)
+      .post('/api/v1/auth/device/register')
+      .set('Authorization', 'Bearer valid-student-jwt')
+      .send({ deviceLabel: 'ConceptCleared Android App' });
+
+    expect(res.status).toBe(201);
+    expect(previousRevoked).toBe(true);
+    expect(res.body.data.device.id).toBe('dev-new-apk');
+    expect(res.body.data.deviceToken).toBeTruthy();
+  });
 });

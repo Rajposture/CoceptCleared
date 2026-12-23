@@ -1,9 +1,11 @@
 'use client';
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   apiRequest,
   getStoredAccessToken,
+  getStoredDeviceToken,
+  isCapacitorNativeApp,
   setStoredDeviceToken,
   setStoredSessionTokens,
 } from './api';
@@ -49,6 +51,7 @@ interface AuthContextValue {
   completeAppGoogleLogin: (code: string) => Promise<AuthProfile>;
   logout: () => Promise<void>;
   registerDevice: (deviceLabel?: string) => Promise<ActiveDevice>;
+  ensureDeviceRegistered: (force?: boolean) => Promise<ActiveDevice | null>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -57,6 +60,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [profile, setProfile] = useState<AuthProfile | null>(null);
   const [activeDevice, setActiveDevice] = useState<ActiveDevice | null>(null);
   const [loading, setLoading] = useState(true);
+  const autoBoundUserIdRef = useRef<string | null>(null);
+  const registerInFlightRef = useRef<Promise<ActiveDevice> | null>(null);
 
   const refreshMe = useCallback(async (force = false) => {
     const token = getStoredAccessToken();
@@ -89,6 +94,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch {
       setStoredSessionTokens(null);
       invalidateCache('auth:');
+      autoBoundUserIdRef.current = null;
       setProfile(null);
       setActiveDevice(null);
     } finally {
@@ -193,27 +199,62 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setStoredSessionTokens(null);
       invalidateCache('auth:');
+      autoBoundUserIdRef.current = null;
       setProfile(null);
       setActiveDevice(null);
     }
   }, []);
 
   const registerDevice = useCallback(
-    async (deviceLabel = 'Primary Study Browser') => {
-      const res = await apiRequest<{ device: ActiveDevice; deviceToken: string }>('/auth/device/register', {
+    async (deviceLabel?: string) => {
+      if (registerInFlightRef.current) {
+        return registerInFlightRef.current;
+      }
+      const resolvedLabel =
+        deviceLabel ||
+        (isCapacitorNativeApp() ? 'ConceptCleared Android App' : 'Primary Study Browser');
+      const reqPromise = apiRequest<{ device: ActiveDevice; deviceToken: string }>('/auth/device/register', {
         method: 'POST',
         auth: true,
-        body: { deviceLabel },
-      });
-      setStoredDeviceToken(res.data.deviceToken);
-      setActiveDevice(res.data.device);
-      if (profile) {
-        writeCache(AUTH_CACHE_KEY, { profile, activeDevice: res.data.device }, AUTH_FRESH_TTL_MS, true);
-      }
-      return res.data.device;
+        body: { deviceLabel: resolvedLabel },
+      })
+        .then((res) => {
+          setStoredDeviceToken(res.data.deviceToken);
+          setActiveDevice(res.data.device);
+          if (profile) {
+            writeCache(AUTH_CACHE_KEY, { profile, activeDevice: res.data.device }, AUTH_FRESH_TTL_MS, true);
+          }
+          return res.data.device;
+        })
+        .finally(() => {
+          registerInFlightRef.current = null;
+        });
+
+      registerInFlightRef.current = reqPromise;
+      return reqPromise;
     },
     [profile]
   );
+
+  const ensureDeviceRegistered = useCallback(
+    async (force = false): Promise<ActiveDevice | null> => {
+      if (!profile || profile.role !== 'STUDENT') return null;
+      if (!force && getStoredDeviceToken()) {
+        return activeDevice;
+      }
+      return registerDevice();
+    },
+    [profile, activeDevice, registerDevice]
+  );
+
+  // Silently bind a newly installed Android APK or fresh browser once per session so PDFs open on 1st tap
+  useEffect(() => {
+    if (!profile || profile.role !== 'STUDENT') return;
+    if (getStoredDeviceToken()) return;
+    if (autoBoundUserIdRef.current === profile.id) return;
+    autoBoundUserIdRef.current = profile.id;
+    void registerDevice().catch(() => undefined);
+  }, [profile, registerDevice]);
 
   return (
     <AuthContext.Provider
@@ -227,6 +268,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         completeAppGoogleLogin,
         logout,
         registerDevice,
+        ensureDeviceRegistered,
       }}
     >
       {children}

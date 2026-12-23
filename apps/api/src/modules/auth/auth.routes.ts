@@ -559,7 +559,9 @@ authRouter.post('/reset-password', authRateLimiter, validateBody(resetPasswordSc
   }
 });
 
-// Single-device registration (sets HttpOnly, Secure, SameSite cookie)
+// Single-device registration (sets HttpOnly, Secure, SameSite cookie; seamlessly transfers binding when moving from Web -> APK)
+const MAX_SELF_DEVICE_SWITCHES_PER_30D = 6;
+
 authRouter.post('/device/register', requireAuth, validateBody(registerDeviceSchema), async (req, res, next) => {
   try {
     const { data: existingActive } = await supabaseAdmin
@@ -570,11 +572,45 @@ authRouter.post('/device/register', requireAuth, validateBody(registerDeviceSche
       .maybeSingle();
 
     if (existingActive) {
-      return next(
-        Errors.conflict(
-          `An active device ("${existingActive.device_label}") is already registered. Ask an administrator to reset your device binding if you switched devices.`
-        )
-      );
+      // Allow legitimate students switching from Website -> Android APK or reinstalling APK up to 6 times / 30 days,
+      // while still blocking rapid account-sharing rings and enforcing strictly 1 active device at any moment.
+      const thirtyDaysAgoIso = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+      const { count: recentRegistrations } = await supabaseAdmin
+        .from('devices')
+        .select('id', { count: 'exact', head: true })
+        .eq('user_id', req.user!.id)
+        .gte('registered_at', thirtyDaysAgoIso);
+
+      if ((recentRegistrations ?? 0) >= MAX_SELF_DEVICE_SWITCHES_PER_30D) {
+        await recordSecurityEvent({
+          userId: req.user!.id,
+          eventType: 'DEVICE_SWITCH_LIMIT_REACHED',
+          severity: 'MEDIUM',
+          description: `Student reached 30-day self-service device transfer limit (${recentRegistrations} devices).`,
+          ipAddress: req.ip,
+        });
+        return next(
+          Errors.conflict(
+            `Device transfer limit reached (${MAX_SELF_DEVICE_SWITCHES_PER_30D} devices in 30 days). Message Admin in Chats to reset your device.`
+          )
+        );
+      }
+
+      // Immediately deactivate previous device so strictly one device remains active
+      const { error: revokeErr } = await supabaseAdmin
+        .from('devices')
+        .update({
+          is_active: false,
+          revoked_at: new Date().toISOString(),
+          revoked_by: req.user!.id,
+          revoked_reason: `Transferred to ${req.body.deviceLabel}`,
+        })
+        .eq('user_id', req.user!.id)
+        .eq('is_active', true);
+
+      if (revokeErr) {
+        return next(new Error(`Failed to transfer device binding: ${revokeErr.message}`));
+      }
     }
 
     const rawToken = generateRandomDeviceToken();
@@ -595,7 +631,7 @@ authRouter.post('/device/register', requireAuth, validateBody(registerDeviceSche
       .single();
 
     if (error || !device) {
-      return next(Errors.conflict('Unable to register device; an active device may already exist.'));
+      return next(Errors.conflict('Unable to register device right now. Please try again.'));
     }
 
     res.cookie(DEVICE_COOKIE_NAME, rawToken, {
@@ -609,9 +645,10 @@ authRouter.post('/device/register', requireAuth, validateBody(registerDeviceSche
     await recordAuditLog({
       actorId: req.user!.id,
       actorRole: req.user!.role,
-      action: 'DEVICE_REGISTERED',
+      action: existingActive ? 'DEVICE_TRANSFERRED' : 'DEVICE_REGISTERED',
       entityType: 'DEVICE',
       entityId: device.id,
+      metadata: existingActive ? { previousDeviceId: existingActive.id } : undefined,
       ipAddress: req.ip,
     });
 

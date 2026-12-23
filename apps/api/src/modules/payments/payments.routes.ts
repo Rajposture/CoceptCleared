@@ -2,9 +2,10 @@ import { Router } from 'express';
 import { requireAuth } from '../../middleware/auth';
 import { paymentSubmitRateLimiter } from '../../middleware/rateLimit';
 import { validateBody } from '../../middleware/validate';
-import { createPaymentOrderSchema } from '../../validators/payments.schema';
+import { createPaymentOrderSchema, nativeUpiConfirmSchema } from '../../validators/payments.schema';
 import {
   checkOrderUnlockStatus,
+  confirmNativeAndroidUpiPayment,
   createManualUpiOrder,
   processIndependentBankAlert,
 } from '../../services/payment.service';
@@ -120,6 +121,37 @@ paymentsRouter.post('/orders/:id/verify', requireAuth, async (req, res, next) =>
     return next(err);
   }
 });
+
+// Native Android APK UPI Intent callback confirmation (invoked automatically when GPay/PhonePe/Paytm returns Status=SUCCESS)
+paymentsRouter.post(
+  '/orders/:id/native-upi-confirm',
+  requireAuth,
+  validateBody(nativeUpiConfirmSchema),
+  async (req, res, next) => {
+    try {
+      const orderId = assertValidUuid(req.params.id, 'order ID');
+      const result = await confirmNativeAndroidUpiPayment({
+        orderId,
+        userId: req.user!.id,
+        status: req.body.status,
+        responseCode: req.body.responseCode,
+        txnId: req.body.txnId,
+        approvalRefNo: req.body.approvalRefNo,
+        txnRef: req.body.txnRef,
+        rawResponse: req.body.rawResponse,
+      });
+      return sendSuccess(
+        res,
+        result,
+        result.verified
+          ? 'Payment confirmed! Redirecting to your unlocked library.'
+          : result.reason || 'Payment was not confirmed.'
+      );
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
 
 // Manual student UTR / UPI ID submission is permanently removed
 paymentsRouter.post('/orders/:id/submit', requireAuth, (_req, _res, next) =>

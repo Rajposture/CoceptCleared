@@ -5,6 +5,15 @@ export const createPaymentOrderSchema = z.object({
   couponCode: z.string().trim().toUpperCase().max(40).optional(),
 });
 
+export const nativeUpiConfirmSchema = z.object({
+  status: z.string().trim().min(2).max(40),
+  responseCode: z.string().trim().max(20).optional(),
+  txnId: z.string().trim().max(80).optional(),
+  approvalRefNo: z.string().trim().max(80).optional(),
+  txnRef: z.string().trim().max(60).optional(),
+  rawResponse: z.string().max(1000).optional(),
+});
+
 export const customSettlementWebhookSchema = z.object({
   eventId: z.string().uuid(),
   event: z.literal('payment.settled'),

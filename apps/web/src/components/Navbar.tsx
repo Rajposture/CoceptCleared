@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { BrandLogo } from '@/components/BrandLogo';
+import { AndroidAppDownloadButton } from '@/components/AndroidAppDownloadButton';
 
 export function Navbar() {
   const pathname = usePathname();
@@ -144,6 +145,7 @@ export function Navbar() {
         )}
 
         <div className="flex items-center gap-1.5 sm:gap-2">
+          {!isAdminRoute && <AndroidAppDownloadButton variant="navbar" />}
           {profile?.role === 'ADMIN' && isAdminRoute && (
             <Link
               href="/"

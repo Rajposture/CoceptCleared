@@ -148,60 +148,6 @@ export function timingSafeSecretMatch(received: string, expected: string): boole
 }
 
 /**
- * Allocates a collision-free micro-paise amount so every active pending checkout has a
- * mathematically unique rupee.paise signature (e.g., ₹499 → ₹498.83, ₹9 → ₹8.47).
- *
- * - For prices >= ₹2: subtracts ₹0.01–₹0.99 (student gets a tiny instant UPI discount, never pays extra!).
- * - For prices between ₹1 and ₹1.99: adds ₹0.01–₹0.99 so UPI payable amount stays >= ₹1.01.
- */
-export async function allocateUniqueMicroPaiseAmount(
-  discountedAmountInr: number
-): Promise<{ finalAmountInr: number; microDiscountInr: number }> {
-  const nowIso = new Date().toISOString();
-  const { data: activeOrders } = await supabaseAdmin
-    .from('payment_orders')
-    .select('final_amount_inr')
-    .eq('status', 'PENDING_PAYMENT')
-    .gt('expires_at', nowIso);
-
-  const usedAmounts = new Set<string>(
-    (activeOrders ?? []).map((row) => Number(row.final_amount_inr).toFixed(2))
-  );
-
-  // Build 99 shuffled paise offsets (1..99)
-  const offsets: number[] = [];
-  for (let p = 1; p <= 99; p += 1) {
-    offsets.push(p);
-  }
-  for (let i = offsets.length - 1; i > 0; i -= 1) {
-    const j = crypto.randomInt(0, i + 1);
-    const tmp = offsets[i];
-    offsets[i] = offsets[j];
-    offsets[j] = tmp;
-  }
-
-  const subtractPaise = discountedAmountInr >= 2;
-  const basePaise = Math.round(discountedAmountInr * 100);
-
-  for (const offset of offsets) {
-    const candidatePaise = subtractPaise ? basePaise - offset : basePaise + offset;
-    if (candidatePaise < 100) continue; // Keep payable >= ₹1.00
-    const candidateInr = Number((candidatePaise / 100).toFixed(2));
-    const key = candidateInr.toFixed(2);
-    if (!usedAmounts.has(key)) {
-      return {
-        finalAmountInr: candidateInr,
-        microDiscountInr: subtractPaise ? Number((offset / 100).toFixed(2)) : 0,
-      };
-    }
-  }
-
-  throw Errors.serviceUnavailable(
-    'Checkout is currently experiencing very high traffic for this exact price. Please try again in 1 minute.'
-  );
-}
-
-/**
  * Formats an extracted bank reference / synthetic settlement reference so it always satisfies
  * the database `activate_upi_payment` RPC constraint (`^[A-Z0-9]{12,30}$`, >= 8 digits).
  */

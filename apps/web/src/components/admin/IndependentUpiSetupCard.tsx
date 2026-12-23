@@ -113,7 +113,7 @@ export function IndependentUpiSetupCard({
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
   const [sampleAlert, setSampleAlert] = useState(
-    'Dear Customer, your A/C X1234 is credited by Rs. 498.83 on 23-12-26 by UPI Ref No 435612987654. Avl Bal Rs. 25,400.00'
+    'Dear Customer, your A/C X1234 is credited by Rs. 499.00 on 23-12-26 by UPI Ref No 435612987654. Avl Bal Rs. 25,400.00'
   );
   const [testingAlert, setTestingAlert] = useState(false);
   const [testResult, setTestResult] = useState<TestAlertResult | null>(null);
@@ -232,8 +232,9 @@ export function IndependentUpiSetupCard({
       </div>
 
       <p className="mt-1.5 text-[11px] leading-relaxed text-slate-700 dark:text-slate-300">
-        Zero external payment gateways, zero platform fees. Every checkout generates a unique micro-paise amount
-        (e.g. ₹498.83) to your own UPI ID and unlocks automatically the moment your private bank-credit alert arrives.
+        Zero external payment gateways, zero platform fees, and 100% full course price (no automatic discounts). Android
+        APK payments confirm immediately when GPay / PhonePe / Paytm completes, and the optional Gmail/Android bank
+        bridge handles web QR unlocks automatically.
       </p>
 
       {feedback && (

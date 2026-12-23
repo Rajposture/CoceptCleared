@@ -71,7 +71,7 @@ interface StoreTestSeries {
 
 export default function StorePage() {
   const router = useRouter();
-  const { profile, activeDevice, registerDevice } = useAuth();
+  const { profile, ensureDeviceRegistered } = useAuth();
   const [tab, setTab] = useState<StoreTab>('courses');
   const [search, setSearch] = useState('');
   const [courses, setCourses] = useState<StoreCourse[]>([]);
@@ -81,6 +81,10 @@ export default function StorePage() {
   const [loading, setLoading] = useState(true);
   const [startingTestId, setStartingTestId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [unlockedBanner, setUnlockedBanner] = useState<{
+    tab: StoreTab;
+    id: string;
+  } | null>(null);
   const [checkoutTarget, setCheckoutTarget] = useState<{
     productId: string;
     title: string;
@@ -89,9 +93,16 @@ export default function StorePage() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const requested = new URLSearchParams(window.location.search).get('tab');
+    const qs = new URLSearchParams(window.location.search);
+    const requested = qs.get('tab');
+    const resolvedTab: StoreTab =
+      requested === 'courses' || requested === 'notes' || requested === 'tests' ? requested : 'courses';
     if (requested === 'courses' || requested === 'notes' || requested === 'tests') {
-      setTab(requested);
+      setTab(resolvedTab);
+    }
+    const unlockedParam = qs.get('unlocked');
+    if (unlockedParam) {
+      setUnlockedBanner({ tab: resolvedTab, id: unlockedParam });
     }
   }, []);
 
@@ -138,8 +149,9 @@ export default function StorePage() {
     }
     cachedApiRequest<PurchaseEntitlementRow[]>('/purchases/entitlements', {
       auth: true,
-      ttlMs: 10_000,
+      ttlMs: 5_000,
       forceRefresh: true,
+      staleWhileRevalidate: false,
       onRevalidate: (fresh) => setEntitlements((fresh.data as PurchaseEntitlementRow[]) ?? []),
     })
       .then((res) => setEntitlements(res.data ?? []))
@@ -216,16 +228,35 @@ export default function StorePage() {
       return;
     }
     setError(null);
-    try {
-      if (!note.is_free && !activeDevice && profile.role === 'STUDENT') {
-        await registerDevice('Primary Study Device');
-      }
+    const fetchAndOpen = async () => {
       const blob = await fetchAuthenticatedBlob(`/notes/${note.id}/access`, {
         method: 'POST',
         includeDeviceToken: true,
       });
       openPdfBlobCrossPlatform(blob, note.title || 'ConceptCleared_Notes');
+    };
+
+    try {
+      if (!note.is_free && profile.role === 'STUDENT') {
+        await ensureDeviceRegistered(false);
+      }
+      await fetchAndOpen();
     } catch (err) {
+      if (
+        profile.role === 'STUDENT' &&
+        err instanceof ApiClientError &&
+        err.status === 403 &&
+        /device/i.test(err.message)
+      ) {
+        try {
+          await ensureDeviceRegistered(true);
+          await fetchAndOpen();
+          return;
+        } catch (retryErr) {
+          setError(retryErr instanceof ApiClientError ? retryErr.message : 'Unable to open PDF');
+          return;
+        }
+      }
       setError(err instanceof ApiClientError ? err.message : 'Unable to open PDF');
     }
   };
@@ -255,6 +286,56 @@ export default function StorePage() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-4 sm:space-y-5">
+      {unlockedBanner && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/90 p-3.5 text-emerald-900 shadow-xs dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-100">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <div className="min-w-0">
+              <p className="text-xs font-extrabold sm:text-sm">
+                Payment Confirmed! Your{' '}
+                {unlockedBanner.tab === 'courses'
+                  ? 'Course & Course PDFs are'
+                  : unlockedBanner.tab === 'notes'
+                    ? 'Study PDF is'
+                    : 'CBT Test Series is'}{' '}
+                now unlocked.
+              </p>
+              <p className="text-[11px] text-emerald-700 dark:text-emerald-300">
+                Tap below to start studying immediately.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {unlockedBanner.tab === 'courses' && unlockedBanner.id !== '1' && (
+              <Link
+                href={`/courses/${unlockedBanner.id}?tab=content`}
+                className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-700"
+              >
+                Open Course Content
+                <ChevronRight className="h-3.5 w-3.5" />
+              </Link>
+            )}
+            {unlockedBanner.tab === 'notes' && unlockedBanner.id !== '1' && (
+              <Link
+                href={`/viewer/${unlockedBanner.id}`}
+                className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-700"
+              >
+                Open Unlocked PDF
+                <ChevronRight className="h-3.5 w-3.5" />
+              </Link>
+            )}
+            <button
+              type="button"
+              onClick={() => setUnlockedBanner(null)}
+              aria-label="Dismiss unlocked banner"
+              className="rounded-lg p-1.5 text-emerald-700 hover:bg-emerald-100 dark:text-emerald-300 dark:hover:bg-emerald-900/60"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Compact Store Header + Search */}
       <div className="space-y-3">
         <div className="flex items-center justify-between gap-2">

@@ -54,6 +54,7 @@ for (const activityPath of mainActivities) {
     const pkgLine = pkgMatch ? pkgMatch[0] : 'package com.conceptcleared.lms;';
     const patched = `${pkgLine}
 
+import android.app.Activity;
 import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
 import android.content.ContentResolver;
@@ -73,24 +74,37 @@ import android.webkit.URLUtil;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
 import android.widget.Toast;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebViewClient;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
+import java.net.URLDecoder;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
     private static final String ALLOWED_AUTH_BRIDGE_PREFIX = "https://conceptcleared.vercel.app/";
+    private static final Set<String> UPI_APP_SCHEMES = new HashSet<>(
+        Arrays.asList("upi", "tez", "gpay", "phonepe", "paytmmp", "bhim", "credpay")
+    );
     private static final Set<String> EXTERNAL_APP_SCHEMES = new HashSet<>(
         Arrays.asList("upi", "tez", "gpay", "phonepe", "paytmmp", "bhim", "credpay", "whatsapp", "mailto", "tel")
     );
 
+    private ActivityResultLauncher<Intent> upiPaymentLauncher;
     private String pendingAuthCode = null;
+    private String pendingUpiOrderNumber = "";
+    private long pendingUpiLaunchedAtMs = 0L;
+    private String pendingUpiResultJson = null;
     private boolean bridgeConfigured = false;
 
     public class NativeAuthBridge {
@@ -115,7 +129,16 @@ public class MainActivity extends BridgeActivity {
             if (url == null || url.trim().isEmpty()) {
                 return;
             }
-            runOnUiThread(() -> launchExternalOrUpiUrl(url.trim()));
+            runOnUiThread(() -> launchUpiPaymentForResult(url.trim(), ""));
+        }
+
+        @JavascriptInterface
+        public void openUpiPayment(final String url, final String orderNumber) {
+            if (url == null || url.trim().isEmpty()) {
+                return;
+            }
+            final String safeOrder = orderNumber != null ? orderNumber.trim() : "";
+            runOnUiThread(() -> launchUpiPaymentForResult(url.trim(), safeOrder));
         }
 
         @JavascriptInterface
@@ -253,6 +276,137 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private void launchUpiPaymentForResult(String urlStr, String orderNumber) {
+        if (urlStr == null || urlStr.isEmpty()) return;
+        Uri uri = Uri.parse(urlStr);
+        String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.US) : "";
+
+        if (!UPI_APP_SCHEMES.contains(scheme)) {
+            launchExternalOrUpiUrl(urlStr);
+            return;
+        }
+
+        pendingUpiOrderNumber = orderNumber != null ? orderNumber : "";
+        pendingUpiLaunchedAtMs = System.currentTimeMillis();
+        pendingUpiResultJson = null;
+
+        // CRITICAL: Never set FLAG_ACTIVITY_NEW_TASK on startActivityForResult UPI intents,
+        // otherwise Android cancels the result immediately before the UPI app completes.
+        Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+        try {
+            if ("upi".equals(scheme)) {
+                upiPaymentLauncher.launch(Intent.createChooser(intent, "Pay with UPI App"));
+            } else {
+                upiPaymentLauncher.launch(intent);
+            }
+        } catch (ActivityNotFoundException e) {
+            String encodedQuery = uri.getEncodedQuery();
+            if (!"upi".equals(scheme) && encodedQuery != null && encodedQuery.contains("pa=")) {
+                try {
+                    Intent fallbackUpi = new Intent(Intent.ACTION_VIEW, Uri.parse("upi://pay?" + encodedQuery));
+                    upiPaymentLauncher.launch(Intent.createChooser(fallbackUpi, "Pay with UPI App"));
+                    return;
+                } catch (ActivityNotFoundException ignored) {
+                    // Fall through to toast below
+                }
+            }
+            Toast.makeText(
+                MainActivity.this,
+                "No UPI app found on this device. Please install GPay, PhonePe, or Paytm.",
+                Toast.LENGTH_LONG
+            ).show();
+        }
+    }
+
+    private void handleUpiActivityResult(int resultCode, Intent data) {
+        try {
+            long elapsedMs = pendingUpiLaunchedAtMs > 0 ? (System.currentTimeMillis() - pendingUpiLaunchedAtMs) : 0L;
+            String rawResponse = data != null ? data.getStringExtra("response") : null;
+
+            Map<String, String> kv = new HashMap<>();
+            if (rawResponse != null && !rawResponse.trim().isEmpty()) {
+                for (String pair : rawResponse.split("&")) {
+                    int eq = pair.indexOf('=');
+                    if (eq > 0) {
+                        String k = pair.substring(0, eq).trim().toLowerCase(Locale.US);
+                        String v = pair.substring(eq + 1).trim();
+                        try {
+                            v = URLDecoder.decode(v, "UTF-8");
+                        } catch (Exception ignored) {
+                            // Keep raw value
+                        }
+                        kv.put(k, v);
+                    }
+                }
+            }
+
+            String status = firstNonEmpty(
+                kv.get("status"),
+                data != null ? data.getStringExtra("Status") : null,
+                data != null ? data.getStringExtra("status") : null
+            );
+            if (status.isEmpty()) {
+                status = (resultCode == Activity.RESULT_CANCELED) ? "CANCELLED" : "UNKNOWN";
+            }
+
+            String responseCode = firstNonEmpty(
+                kv.get("responsecode"),
+                data != null ? data.getStringExtra("responseCode") : null
+            );
+            String txnId = firstNonEmpty(
+                kv.get("txnid"),
+                data != null ? data.getStringExtra("txnId") : null
+            );
+            String approvalRefNo = firstNonEmpty(
+                kv.get("approvalrefno"),
+                data != null ? data.getStringExtra("ApprovalRefNo") : null,
+                kv.get("refid")
+            );
+            String txnRef = firstNonEmpty(
+                kv.get("txnref"),
+                kv.get("tr"),
+                data != null ? data.getStringExtra("txnRef") : null,
+                pendingUpiOrderNumber
+            );
+
+            JSONObject payload = new JSONObject();
+            payload.put("orderNumber", pendingUpiOrderNumber);
+            payload.put("resultCode", resultCode);
+            payload.put("status", status.toUpperCase(Locale.US));
+            payload.put("responseCode", responseCode);
+            payload.put("txnId", txnId);
+            payload.put("approvalRefNo", approvalRefNo);
+            payload.put("txnRef", txnRef);
+            payload.put("rawResponse", rawResponse != null ? rawResponse : "");
+            payload.put("elapsedMs", elapsedMs);
+
+            pendingUpiResultJson = payload.toString();
+            deliverPendingUpiResult();
+        } catch (Exception ignored) {
+            // Ignore malformed intent data
+        }
+    }
+
+    private String firstNonEmpty(String... values) {
+        if (values == null) return "";
+        for (String v : values) {
+            if (v != null && !v.trim().isEmpty()) {
+                return v.trim();
+            }
+        }
+        return "";
+    }
+
+    private void deliverPendingUpiResult() {
+        if (pendingUpiResultJson == null || getBridge() == null || getBridge().getWebView() == null) {
+            return;
+        }
+        final String json = pendingUpiResultJson;
+        pendingUpiResultJson = null;
+        final String js = "window.__conceptClearedPendingUpiResult = " + json + "; if (typeof window.__onConceptClearedUpiResult === 'function') { window.__onConceptClearedUpiResult(" + json + "); }";
+        getBridge().getWebView().post(() -> getBridge().getWebView().evaluateJavascript(js, null));
+    }
+
     private boolean launchExternalOrUpiUrl(String urlStr) {
         if (urlStr == null || urlStr.isEmpty()) return false;
         Uri uri = Uri.parse(urlStr);
@@ -263,6 +417,14 @@ public class MainActivity extends BridgeActivity {
             try {
                 Intent intent = Intent.parseUri(urlStr, Intent.URI_INTENT_SCHEME);
                 if (intent != null) {
+                    if ("upi".equalsIgnoreCase(intent.getScheme()) && upiPaymentLauncher != null) {
+                        try {
+                            upiPaymentLauncher.launch(intent);
+                            return true;
+                        } catch (ActivityNotFoundException ignored) {
+                            // Fall through to generic chooser below
+                        }
+                    }
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     try {
                         startActivity(intent);
@@ -273,12 +435,15 @@ public class MainActivity extends BridgeActivity {
                             getBridge().getWebView().loadUrl(fallbackUrl);
                             return true;
                         }
-                        // Try generic UPI chooser if the specific requested UPI package is not installed
                         if ("upi".equalsIgnoreCase(intent.getScheme()) && intent.getData() != null) {
                             Intent genericUpi = new Intent(Intent.ACTION_VIEW, intent.getData());
-                            genericUpi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                             try {
-                                startActivity(Intent.createChooser(genericUpi, "Pay with UPI App"));
+                                if (upiPaymentLauncher != null) {
+                                    upiPaymentLauncher.launch(Intent.createChooser(genericUpi, "Pay with UPI App"));
+                                } else {
+                                    genericUpi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                    startActivity(Intent.createChooser(genericUpi, "Pay with UPI App"));
+                                }
                                 return true;
                             } catch (ActivityNotFoundException ignored) {
                                 // Fall through to toast below
@@ -297,34 +462,20 @@ public class MainActivity extends BridgeActivity {
             }
         }
 
-        // 2. Direct UPI & external app schemes (upi://, tez://, gpay://, phonepe://, paytmmp://, bhim://, credpay://)
+        // 2. Direct UPI schemes capture payment result via ActivityResultLauncher
+        if (UPI_APP_SCHEMES.contains(scheme)) {
+            launchUpiPaymentForResult(urlStr, pendingUpiOrderNumber);
+            return true;
+        }
+
+        // 3. Other external app schemes (whatsapp://, mailto:, tel:)
         if (EXTERNAL_APP_SCHEMES.contains(scheme)) {
             try {
                 Intent intent = new Intent(Intent.ACTION_VIEW, uri);
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                if ("upi".equals(scheme)) {
-                    startActivity(Intent.createChooser(intent, "Pay with UPI App"));
-                } else {
-                    startActivity(intent);
-                }
+                startActivity(intent);
             } catch (ActivityNotFoundException e) {
-                // If a specific UPI app (e.g. PhonePe/Paytm/GPay) is not installed, fall back to generic UPI chooser
-                String encodedQuery = uri.getEncodedQuery();
-                if (!"upi".equals(scheme) && encodedQuery != null && encodedQuery.contains("pa=")) {
-                    try {
-                        Intent fallbackUpi = new Intent(Intent.ACTION_VIEW, Uri.parse("upi://pay?" + encodedQuery));
-                        fallbackUpi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                        startActivity(Intent.createChooser(fallbackUpi, "Pay with UPI App"));
-                        return true;
-                    } catch (ActivityNotFoundException ignored) {
-                        // Fall through to toast below
-                    }
-                }
-                Toast.makeText(
-                    MainActivity.this,
-                    "No UPI app found on this device. Please install GPay, PhonePe, or Paytm.",
-                    Toast.LENGTH_LONG
-                ).show();
+                Toast.makeText(MainActivity.this, "No compatible app found on this device.", Toast.LENGTH_SHORT).show();
             }
             return true;
         }
@@ -430,6 +581,10 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         enforceScreenProtection();
         super.onCreate(savedInstanceState);
+        upiPaymentLauncher = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(),
+            result -> handleUpiActivityResult(result.getResultCode(), result.getData())
+        );
         enforceScreenProtection();
         configureWebViewBridge();
         captureAuthDeepLink(getIntent());
@@ -455,6 +610,7 @@ public class MainActivity extends BridgeActivity {
         enforceScreenProtection();
         configureWebViewBridge();
         deliverPendingAuthCode();
+        deliverPendingUpiResult();
     }
 
     @Override
@@ -463,6 +619,7 @@ public class MainActivity extends BridgeActivity {
         enforceScreenProtection();
         configureWebViewBridge();
         deliverPendingAuthCode();
+        deliverPendingUpiResult();
     }
 
     @Override

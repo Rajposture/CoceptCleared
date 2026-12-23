@@ -111,7 +111,7 @@ export const ADMIN_GUIDE_STEPS: GuideStep[] = [
     targetTab: 'payments',
     badge: 'Automatic Payments',
     title: 'ConceptCleared Pay — 100% Independent UPI',
-    subtitle: 'Your own direct UPI ID + automatic micro-paise bank-credit unlock — zero external gateways.',
+    subtitle: 'Your own direct UPI ID + instant full-price unlock — zero external gateways and zero discounts.',
     bullets: [
       'Zero external payment gateways, zero student UTR entry, zero UPI ID entry, and zero admin approvals.',
       'Save your own Merchant UPI ID and paste the 1-click Free Gmail Script (or Android Bridge) inside Payments.',
