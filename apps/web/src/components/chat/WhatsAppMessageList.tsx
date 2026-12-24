@@ -214,6 +214,12 @@ export const WhatsAppMessageList = React.forwardRef<
           </div>
         ) : (
           <div className="mx-auto flex max-w-3xl flex-col pb-1">
+            <div className="mb-2 flex justify-center">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/90 px-3 py-1 text-[10.5px] font-medium text-slate-500 shadow-2xs ring-1 ring-slate-200/80 dark:bg-slate-800/90 dark:text-slate-400 dark:ring-slate-700/80">
+                <Clock className="h-3 w-3 text-baby-600 dark:text-baby-400" />
+                Messages &amp; photos automatically disappear after 7 days
+              </span>
+            </div>
             {messages.map((msg, idx) => {
               const isMine = msg.sender_role === viewerRole;
               const isPending = Boolean(msg.pending);

@@ -9,7 +9,15 @@ import { chatSendRateLimiter, chatTypingRateLimiter } from '../../middleware/rat
 import { sendSuccess } from '../../utils/response';
 import { Errors } from '../../utils/errors';
 import { createInAppNotification } from '../../services/notification.service';
-import { createSignedChatImageUrl, uploadPrivateChatImage } from '../../services/storage.service';
+import {
+  CHAT_RETENTION_DAYS,
+  createSignedChatImageUrl,
+  uploadPrivateChatImage,
+} from '../../services/storage.service';
+
+function getChatRetentionCutoffIso(): string {
+  return new Date(Date.now() - CHAT_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString();
+}
 import { emitChatEvent, subscribeChatEvents, type ChatMessagePayload } from './chatEvents';
 
 export const chatRouter = Router();
@@ -339,16 +347,18 @@ chatRouter.get('/my-thread', requireAuth, async (req, res, next) => {
       return next(Errors.badRequest('Invalid "after" timestamp parameter'));
     }
 
+    const cutoffIso = getChatRetentionCutoffIso();
     let query = supabaseAdmin
       .from('chat_messages')
       .select('id, thread_id, sender_id, sender_role, body, read_at, created_at')
       .eq('thread_id', thread.id);
 
     if (after) {
-      query = query.gt('created_at', after).order('created_at', { ascending: true }).limit(150);
+      const effectiveAfter = Date.parse(after) > Date.parse(cutoffIso) ? after : cutoffIso;
+      query = query.gt('created_at', effectiveAfter).order('created_at', { ascending: true }).limit(150);
     } else {
-      // Always fetch the MOST RECENT 150 messages so long threads never drop new messages on reload
-      query = query.order('created_at', { ascending: false }).limit(150);
+      // Only return messages within the 7-day rolling window (most recent 150)
+      query = query.gte('created_at', cutoffIso).order('created_at', { ascending: false }).limit(150);
     }
 
     const { data: rawMessages, error: msgErr } = await query;
@@ -637,16 +647,18 @@ chatRouter.get('/admin/threads/:threadId/messages', requireAuth, requireRole('AD
     if (tErr) throw tErr;
     if (!threadRow) return next(Errors.notFound('Chat thread not found'));
 
+    const cutoffIso = getChatRetentionCutoffIso();
     let msgQuery = supabaseAdmin
       .from('chat_messages')
       .select('id, thread_id, sender_id, sender_role, body, read_at, created_at')
       .eq('thread_id', threadId);
 
     if (after) {
-      msgQuery = msgQuery.gt('created_at', after).order('created_at', { ascending: true }).limit(200);
+      const effectiveAfter = Date.parse(after) > Date.parse(cutoffIso) ? after : cutoffIso;
+      msgQuery = msgQuery.gt('created_at', effectiveAfter).order('created_at', { ascending: true }).limit(200);
     } else {
-      // Always fetch the MOST RECENT 200 messages so active threads never hide new messages on reload
-      msgQuery = msgQuery.order('created_at', { ascending: false }).limit(200);
+      // Only return messages within the 7-day rolling window (most recent 200)
+      msgQuery = msgQuery.gte('created_at', cutoffIso).order('created_at', { ascending: false }).limit(200);
     }
 
     const { data: rawMessages, error: mErr } = await msgQuery;

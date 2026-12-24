@@ -8,17 +8,42 @@ const app = createApp();
 app.listen(env.PORT, () => {
   logger.info({ port: env.PORT, env: env.NODE_ENV }, 'ConceptCleared JEE LMS API server running');
 
-  // Automatic zero-cost background storage sweep every 30 minutes
+  // Automatic zero-cost background storage & DB hygiene sweeps (never blocks shutdown or tests)
   if (env.NODE_ENV !== 'test') {
-    const cleanupTimer = setInterval(() => {
-      void runSmartStorageCleanup({ forceAllGenerated: false, limit: 50 })
+    const runSweep = (deep: boolean) => {
+      void runSmartStorageCleanup({
+        forceAllGenerated: false,
+        purgeExpiredChat: true,
+        pruneLogs: deep,
+        pruneAbandonedOrders: deep,
+        purgeSupersededVersions: deep,
+        limit: deep ? 100 : 50,
+      })
         .then((res) => {
-          if (res.purgedGeneratedFiles > 0 || res.purgedTempFiles > 0) {
-            logger.info(res, 'Smart storage cleanup reclaimed Supabase Storage');
+          const totalCleaned =
+            res.purgedGeneratedFiles +
+            res.purgedTempFiles +
+            res.purgedChatMessages +
+            res.purgedChatImages +
+            res.prunedLogRows +
+            res.purgedAbandonedOrders +
+            res.purgedSupersededVersions;
+          if (totalCleaned > 0) {
+            logger.info({ deep, ...res }, 'Automated storage & database cleanup completed');
           }
         })
-        .catch((err) => logger.warn({ err }, 'Scheduled smart storage cleanup skipped'));
-    }, 30 * 60 * 1000);
-    cleanupTimer.unref();
+        .catch((err) => logger.warn({ err, deep }, 'Scheduled storage cleanup skipped'));
+    };
+
+    // Initial deep hygiene sweep 60s after boot, then every 6 hours
+    const bootTimer = setTimeout(() => runSweep(true), 60 * 1000);
+    bootTimer.unref();
+
+    const deepTimer = setInterval(() => runSweep(true), 6 * 60 * 60 * 1000);
+    deepTimer.unref();
+
+    // Fast expired PDF cache + 7-day chat sweep every 30 minutes
+    const fastTimer = setInterval(() => runSweep(false), 30 * 60 * 1000);
+    fastTimer.unref();
   }
 });

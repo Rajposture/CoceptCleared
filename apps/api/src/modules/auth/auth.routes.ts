@@ -213,15 +213,7 @@ authRouter.post('/login', authRateLimiter, validateBody(loginSchema), async (req
       profile.email_verified = true;
     }
 
-    await recordAuditLog({
-      actorId: profile.id,
-      actorRole: profile.role,
-      action: 'LOGIN_SUCCESS',
-      entityType: 'PROFILE',
-      entityId: profile.id,
-      ipAddress: req.ip,
-    });
-
+    // Routine logins stay lightweight (session & tokens live client-side; security events still track lockouts/failures)
     if (profile.email) {
       void sendLoginAlertEmail({
         userId: profile.id,
@@ -399,15 +391,17 @@ async function authenticateFirebaseUser(params: {
 
   clearLoginAttempts(verified.email);
 
-  await recordAuditLog({
-    actorId: profile.id,
-    actorRole: profile.role,
-    action: isNewUser ? 'FIREBASE_GOOGLE_REGISTERED' : 'FIREBASE_GOOGLE_LOGIN',
-    entityType: 'PROFILE',
-    entityId: profile.id,
-    metadata: { provider: verified.signInProvider, firebaseUid: verified.uid },
-    ipAddress: params.ipAddress,
-  });
+  if (isNewUser) {
+    await recordAuditLog({
+      actorId: profile.id,
+      actorRole: profile.role,
+      action: 'FIREBASE_GOOGLE_REGISTERED',
+      entityType: 'PROFILE',
+      entityId: profile.id,
+      metadata: { provider: verified.signInProvider, firebaseUid: verified.uid },
+      ipAddress: params.ipAddress,
+    });
+  }
 
   if (profile.email) {
     if (isNewUser) {

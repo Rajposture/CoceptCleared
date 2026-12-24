@@ -48,6 +48,7 @@ import {
   getStorageUsageStats,
   optimizeMasterPdfViaProcessor,
   parseManagedThumbnailUrl,
+  purgeSupersededNoteVersions,
   runSmartStorageCleanup,
   uploadPrivateMasterPdf,
   uploadPublicThumbnail,
@@ -1466,6 +1467,9 @@ adminRouter.post('/notes/:id/versions', upload.single('pdfFile'), async (req, re
         .eq('id', note.id),
     ]);
 
+    // Auto-free previous superseded PDF version(s) so replacing a PDF never doubles Master storage
+    void purgeSupersededNoteVersions({ noteId: note.id, limit: 10 }).catch(() => undefined);
+
     await recordAuditLog({
       actorId: req.user!.id,
       actorRole: 'ADMIN',
@@ -2148,23 +2152,57 @@ adminRouter.get('/storage/stats', async (_req, res, next) => {
 
 adminRouter.post('/storage/cleanup', async (req, res, next) => {
   try {
-    const forceAllGenerated = Boolean(req.body?.forceAllGenerated);
-    const result = await runSmartStorageCleanup({ forceAllGenerated, limit: 200 });
+    const body = (req.body ?? {}) as {
+      forceAllGenerated?: boolean;
+      purgeExpiredChat?: boolean;
+      forceAllChatMedia?: boolean;
+      pruneLogs?: boolean;
+      pruneAbandonedOrders?: boolean;
+      purgeSupersededVersions?: boolean;
+    };
+    const hasExplicitFlags =
+      body.purgeExpiredChat !== undefined ||
+      body.forceAllChatMedia !== undefined ||
+      body.pruneLogs !== undefined ||
+      body.pruneAbandonedOrders !== undefined ||
+      body.purgeSupersededVersions !== undefined;
+
+    const options = {
+      forceAllGenerated: Boolean(body.forceAllGenerated),
+      purgeExpiredChat: body.purgeExpiredChat ?? true,
+      forceAllChatMedia: Boolean(body.forceAllChatMedia),
+      pruneLogs: hasExplicitFlags ? Boolean(body.pruneLogs) : true,
+      pruneAbandonedOrders: hasExplicitFlags ? Boolean(body.pruneAbandonedOrders) : true,
+      purgeSupersededVersions: hasExplicitFlags ? Boolean(body.purgeSupersededVersions) : true,
+      limit: 250,
+    };
+
+    const result = await runSmartStorageCleanup(options);
 
     await recordAuditLog({
       actorId: req.user!.id,
       actorRole: 'ADMIN',
       action: 'SMART_STORAGE_CLEANUP_EXECUTED',
       entityType: 'STORAGE',
-      metadata: { forceAllGenerated, ...result },
+      metadata: { ...options, ...result },
     });
 
     const stats = await getStorageUsageStats();
-    return sendSuccess(
-      res,
-      { ...result, stats },
-      `Cleaned ${result.purgedGeneratedFiles} generated PDF(s) and ${result.purgedTempFiles} temp file(s).`
-    );
+    const parts: string[] = [];
+    if (result.purgedGeneratedFiles > 0) parts.push(`${result.purgedGeneratedFiles} PDF cache`);
+    if (result.purgedTempFiles > 0) parts.push(`${result.purgedTempFiles} temp`);
+    if (result.purgedChatMessages > 0) parts.push(`${result.purgedChatMessages} old chat msg`);
+    if (result.purgedChatImages > 0) parts.push(`${result.purgedChatImages} chat photo(s)`);
+    if (result.prunedLogRows > 0) parts.push(`${result.prunedLogRows} old log row(s)`);
+    if (result.purgedAbandonedOrders > 0) parts.push(`${result.purgedAbandonedOrders} unpaid expired order(s)`);
+    if (result.purgedSupersededVersions > 0) parts.push(`${result.purgedSupersededVersions} replaced PDF version(s)`);
+
+    const summaryText =
+      parts.length > 0
+        ? `Cleaned ${parts.join(', ')}.`
+        : 'Storage & database are already clean — nothing eligible to remove.';
+
+    return sendSuccess(res, { ...result, stats }, summaryText);
   } catch (err) {
     return next(err);
   }

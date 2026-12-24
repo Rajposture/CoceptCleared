@@ -112,10 +112,23 @@ interface StorageStats {
   reclaimableBytes: number;
   reclaimableFiles: number;
   generatedTtlHours: number;
+  chatRetentionDays?: number;
+  logRetentionDays?: number;
   buckets: {
     masters: { files: number; bytes: number };
     generated: { files: number; bytes: number };
     temp: { files: number; bytes: number };
+  };
+  tempBreakdown?: {
+    chatImages: { files: number; bytes: number };
+    thumbnails: { files: number; bytes: number };
+    other: { files: number; bytes: number };
+  };
+  reclaimableDb?: {
+    expiredChatMessages: number;
+    oldLogs: number;
+    abandonedOrders: number;
+    supersededVersions: number;
   };
 }
 
@@ -503,7 +516,23 @@ export default function AdminConsolePage() {
     }
   };
 
-  const handleSmartCleanup = async (forceAllGenerated: boolean) => {
+  const handleSmartCleanup = async (options: {
+    forceAllGenerated?: boolean;
+    purgeExpiredChat?: boolean;
+    forceAllChatMedia?: boolean;
+    pruneLogs?: boolean;
+    pruneAbandonedOrders?: boolean;
+    purgeSupersededVersions?: boolean;
+  }) => {
+    if (
+      options.forceAllChatMedia &&
+      typeof window !== 'undefined' &&
+      !window.confirm(
+        'Clear ALL chat photos & screenshots from storage right now? Text messages remain for 7 days, and courses/PDFs are untouched.'
+      )
+    ) {
+      return;
+    }
     setCleaningStorage(true);
     setError(null);
     setStatusMsg(null);
@@ -511,11 +540,16 @@ export default function AdminConsolePage() {
       const res = await apiRequest<{
         purgedGeneratedFiles: number;
         purgedTempFiles: number;
+        purgedChatMessages?: number;
+        purgedChatImages?: number;
+        prunedLogRows?: number;
+        purgedAbandonedOrders?: number;
+        purgedSupersededVersions?: number;
         stats: StorageStats;
       }>('/admin/storage/cleanup', {
         method: 'POST',
         auth: true,
-        body: { forceAllGenerated },
+        body: options,
       });
       setStorageStats(res.data.stats);
       setStatusMsg(res.message || 'Smart storage cleanup completed.');
@@ -1133,35 +1167,88 @@ export default function AdminConsolePage() {
 
           {storageStats && (
             <SpotlightCard className="p-4 sm:p-6">
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <div className="flex items-center gap-2 text-xs font-bold sm:text-sm">
                     <HardDrive className="h-4 w-4 text-baby-500" />
-                    Storage Health (Free 1 GB)
+                    Storage &amp; Auto-Cleanup (Courses &amp; PDFs Priority)
                   </div>
                   <p className="mt-0.5 text-[11px] text-slate-500 sm:text-xs">
                     <strong>{formatMb(storageStats.totalBytes)}</strong> / 1,024 MB ({storageStats.usagePercent}%) •
-                    Auto-purge every {storageStats.generatedTtlHours}h
+                    Auto-cleans PDF cache ({storageStats.generatedTtlHours}h), chat ({storageStats.chatRetentionDays ?? 7}d) &amp; logs ({storageStats.logRetentionDays ?? 14}d)
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-1.5 sm:gap-2">
                   <button
                     type="button"
                     disabled={cleaningStorage}
-                    onClick={() => void handleSmartCleanup(false)}
-                    className="inline-flex items-center gap-1 rounded-xl border border-baby-300 bg-baby-50 px-3 py-1.5 text-[11px] font-semibold text-baby-700 hover:bg-baby-100 disabled:opacity-50 dark:border-baby-700 dark:bg-baby-700/20 dark:text-baby-300 sm:px-3.5 sm:py-2 sm:text-xs"
+                    onClick={() =>
+                      void handleSmartCleanup({
+                        forceAllGenerated: false,
+                        purgeExpiredChat: true,
+                        pruneLogs: true,
+                        pruneAbandonedOrders: true,
+                        purgeSupersededVersions: true,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 rounded-xl bg-baby-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-baby-700 disabled:opacity-50 sm:px-3.5 sm:py-2 sm:text-xs"
                   >
                     <Sparkles className="h-3.5 w-3.5" />
-                    {cleaningStorage ? 'Cleaning...' : `Clean (${storageStats.reclaimableFiles})`}
+                    {cleaningStorage ? 'Cleaning...' : 'Auto Clean All'}
                   </button>
                   <button
                     type="button"
                     disabled={cleaningStorage || storageStats.buckets.generated.files === 0}
-                    onClick={() => void handleSmartCleanup(true)}
-                    className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-baby-600 sm:px-3.5 sm:py-2 sm:text-xs"
+                    onClick={() =>
+                      void handleSmartCleanup({
+                        forceAllGenerated: true,
+                        purgeExpiredChat: false,
+                        pruneLogs: false,
+                        pruneAbandonedOrders: false,
+                        purgeSupersededVersions: false,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 sm:px-3.5 sm:py-2 sm:text-xs"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                    Purge Cache ({storageStats.buckets.generated.files})
+                    Purge PDF Cache ({storageStats.buckets.generated.files})
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      cleaningStorage ||
+                      (storageStats.tempBreakdown?.chatImages.files ?? 0) === 0
+                    }
+                    onClick={() =>
+                      void handleSmartCleanup({
+                        forceAllGenerated: false,
+                        purgeExpiredChat: true,
+                        forceAllChatMedia: true,
+                        pruneLogs: false,
+                        pruneAbandonedOrders: false,
+                        purgeSupersededVersions: false,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-300 sm:px-3.5 sm:py-2 sm:text-xs"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Clear Chat Photos ({storageStats.tempBreakdown?.chatImages.files ?? 0})
+                  </button>
+                  <button
+                    type="button"
+                    disabled={cleaningStorage}
+                    onClick={() =>
+                      void handleSmartCleanup({
+                        forceAllGenerated: false,
+                        purgeExpiredChat: false,
+                        pruneLogs: true,
+                        pruneAbandonedOrders: true,
+                        purgeSupersededVersions: true,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 sm:px-3.5 sm:py-2 sm:text-xs"
+                  >
+                    Prune Logs &amp; Unpaid
                   </button>
                 </div>
               </div>
@@ -1173,32 +1260,58 @@ export default function AdminConsolePage() {
                       ? 'bg-red-500'
                       : storageStats.usagePercent > 55
                         ? 'bg-amber-500'
-                        : 'bg-gradient-to-r from-baby-400 to-baby-600'
+                        : 'bg-baby-600'
                   }`}
                   style={{ width: `${Math.max(1, Math.min(100, storageStats.usagePercent))}%` }}
                 />
               </div>
 
-              <div className="mt-3 grid grid-cols-3 gap-2 text-[11px] sm:gap-3 sm:text-xs">
-                <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-950/60 sm:p-3">
-                  <div className="truncate text-slate-500">Masters</div>
+              <div className="mt-3 grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4 sm:gap-3 sm:text-xs">
+                <div className="rounded-xl border border-emerald-200/70 bg-emerald-50/40 p-2.5 dark:border-emerald-900/40 dark:bg-emerald-950/20 sm:p-3">
+                  <div className="truncate font-medium text-emerald-700 dark:text-emerald-300">Master PDFs (Protected)</div>
                   <div className="mt-0.5 font-semibold tabular-nums">
                     {storageStats.buckets.masters.files} • {formatMb(storageStats.buckets.masters.bytes)}
                   </div>
                 </div>
                 <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-950/60 sm:p-3">
-                  <div className="truncate text-slate-500">Cached</div>
+                  <div className="truncate text-slate-500">PDF Cache (Regenerable)</div>
                   <div className="mt-0.5 font-semibold tabular-nums">
                     {storageStats.buckets.generated.files} • {formatMb(storageStats.buckets.generated.bytes)}
                   </div>
                 </div>
                 <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-950/60 sm:p-3">
-                  <div className="truncate text-slate-500">Chat / Temp</div>
+                  <div className="truncate text-slate-500">Chat Photos (7d auto)</div>
                   <div className="mt-0.5 font-semibold tabular-nums">
-                    {storageStats.buckets.temp.files} • {formatMb(storageStats.buckets.temp.bytes)}
+                    {storageStats.tempBreakdown?.chatImages.files ?? storageStats.buckets.temp.files} •{' '}
+                    {formatMb(storageStats.tempBreakdown?.chatImages.bytes ?? storageStats.buckets.temp.bytes)}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-950/60 sm:p-3">
+                  <div className="truncate text-slate-500">Thumbnails (Protected)</div>
+                  <div className="mt-0.5 font-semibold tabular-nums">
+                    {storageStats.tempBreakdown?.thumbnails.files ?? 0} •{' '}
+                    {formatMb(storageStats.tempBreakdown?.thumbnails.bytes ?? 0)}
                   </div>
                 </div>
               </div>
+
+              {storageStats.reclaimableDb && (
+                <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2.5 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">DB Cleanable:</span>
+                  <span className="rounded-md bg-slate-100 px-2 py-0.5 tabular-nums dark:bg-slate-800">
+                    Chat &gt;7d: {storageStats.reclaimableDb.expiredChatMessages}
+                  </span>
+                  <span className="rounded-md bg-slate-100 px-2 py-0.5 tabular-nums dark:bg-slate-800">
+                    Logs &gt;14d: {storageStats.reclaimableDb.oldLogs}
+                  </span>
+                  <span className="rounded-md bg-slate-100 px-2 py-0.5 tabular-nums dark:bg-slate-800">
+                    Unpaid expired: {storageStats.reclaimableDb.abandonedOrders}
+                  </span>
+                  <span className="rounded-md bg-slate-100 px-2 py-0.5 tabular-nums dark:bg-slate-800">
+                    Old PDF versions: {storageStats.reclaimableDb.supersededVersions}
+                  </span>
+                </div>
+              )}
             </SpotlightCard>
           )}
         </div>

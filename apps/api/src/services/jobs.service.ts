@@ -1,6 +1,13 @@
 import { supabaseAdmin } from '../config/supabase';
 import { ensureIndividualizedPdf } from './pdf.service';
-import { deleteSupabaseGeneratedFile, purgeExpiredTempFiles } from './storage.service';
+import {
+  deleteSupabaseGeneratedFile,
+  purgeAbandonedOrders,
+  purgeExpiredChatData,
+  purgeExpiredTempFiles,
+  purgeOldSystemLogs,
+  purgeSupersededNoteVersions,
+} from './storage.service';
 import { logger } from '../middleware/requestLogger';
 
 export async function processPendingBackgroundJobs(limit = 25) {
@@ -34,6 +41,14 @@ export async function processPendingBackgroundJobs(limit = 25) {
   } catch (err) {
     logger.warn({ err }, 'Temporary storage cleanup failed; will retry');
   }
+
+  // 2c. Auto-expire 7-day chat messages & photos, >14-day logs, abandoned orders, and old PDF versions
+  const [chatCleanup, logCleanup, purgedAbandonedOrders, purgedSupersededVersions] = await Promise.all([
+    purgeExpiredChatData({ limit: 250 }).catch(() => ({ purgedChatMessages: 0, purgedChatImages: 0 })),
+    purgeOldSystemLogs().catch(() => ({ prunedLogRows: 0 })),
+    purgeAbandonedOrders().catch(() => 0),
+    purgeSupersededNoteVersions({ limit: 25 }).catch(() => 0),
+  ]);
 
   // 3. Process queued jobs from PostgreSQL background_jobs table
   const { data: jobs } = await supabaseAdmin
@@ -86,6 +101,11 @@ export async function processPendingBackgroundJobs(limit = 25) {
     maintenanceSummary,
     purgedFiles,
     purgedTempFiles,
+    purgedChatMessages: chatCleanup.purgedChatMessages,
+    purgedChatImages: chatCleanup.purgedChatImages,
+    prunedLogRows: logCleanup.prunedLogRows,
+    purgedAbandonedOrders,
+    purgedSupersededVersions,
     processedJobs: processedCount,
   };
 }
