@@ -106,6 +106,7 @@ interface OptionItem {
 }
 
 interface StorageStats {
+  storageBackend?: 'CLOUDFLARE_R2' | 'SUPABASE_STORAGE';
   quotaLimitBytes: number;
   totalBytes: number;
   usagePercent: number;
@@ -833,7 +834,11 @@ export default function AdminConsolePage() {
                 />
               </div>
               <p className="mt-1.5 text-[10px] text-slate-400 tabular-nums">
-                {formatMb(storageStats.totalBytes)} / 1,024 MB used
+                {formatMb(storageStats.totalBytes)} /{' '}
+                {storageStats.quotaLimitBytes >= 1024 * 1024 * 1024
+                  ? `${Math.round(storageStats.quotaLimitBytes / (1024 * 1024 * 1024))} GB`
+                  : '1,024 MB'}{' '}
+                used
               </p>
             </div>
           )}
@@ -1169,12 +1174,21 @@ export default function AdminConsolePage() {
             <SpotlightCard className="p-4 sm:p-6">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <div className="flex items-center gap-2 text-xs font-bold sm:text-sm">
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-bold sm:text-sm">
                     <HardDrive className="h-4 w-4 text-baby-500" />
                     Storage &amp; Auto-Cleanup (Courses &amp; PDFs Priority)
+                    {storageStats.storageBackend === 'CLOUDFLARE_R2' && (
+                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">
+                        10 GB External Storage Active
+                      </span>
+                    )}
                   </div>
                   <p className="mt-0.5 text-[11px] text-slate-500 sm:text-xs">
-                    <strong>{formatMb(storageStats.totalBytes)}</strong> / 1,024 MB ({storageStats.usagePercent}%) •
+                    <strong>{formatMb(storageStats.totalBytes)}</strong> /{' '}
+                    {storageStats.quotaLimitBytes >= 1024 * 1024 * 1024
+                      ? `${Math.round(storageStats.quotaLimitBytes / (1024 * 1024 * 1024))} GB`
+                      : '1,024 MB'}{' '}
+                    ({storageStats.usagePercent}%) •
                     Auto-cleans PDF cache ({storageStats.generatedTtlHours}h), chat ({storageStats.chatRetentionDays ?? 7}d) &amp; logs ({storageStats.logRetentionDays ?? 14}d)
                   </p>
                 </div>
