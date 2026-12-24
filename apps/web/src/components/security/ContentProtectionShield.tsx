@@ -29,7 +29,10 @@ function isAuthOnlyRoute(pathname: string): boolean {
     pathname.startsWith('/auth/') ||
     pathname.startsWith('/forgot-password') ||
     pathname.startsWith('/reset-password') ||
-    pathname.startsWith('/verify-email')
+    pathname.startsWith('/verify-email') ||
+    pathname.startsWith('/privacy') ||
+    pathname.startsWith('/terms') ||
+    pathname.startsWith('/delete-account')
   );
 }
 

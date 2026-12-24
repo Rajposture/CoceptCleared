@@ -10,9 +10,36 @@ import { AppPageTransition } from '@/components/AppPageTransition';
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://conceptcleared.site'),
-  title: 'ConceptCleared — MHT-CET LMS (PCM & PCB)',
-  description: 'MHT-CET structured courses, protected chapter notes, and CET-pattern CBT mock test series.',
+  title: {
+    default: 'ConceptCleared — MHT-CET LMS (PCM & PCB)',
+    template: '%s | ConceptCleared',
+  },
+  description:
+    'MHT-CET structured batches, protected chapter PDFs, formula books, and CET-pattern CBT mock test series.',
   applicationName: 'ConceptCleared',
+  openGraph: {
+    type: 'website',
+    siteName: 'ConceptCleared',
+    url: 'https://conceptcleared.site',
+    title: 'ConceptCleared — MHT-CET Batches, Study PDFs & CBT Mocks',
+    description:
+      'Structured PCM & PCB batches, protected chapter notes, and timed MHT-CET CBT mock tests with instant access.',
+    images: [
+      {
+        url: '/icon-512.png',
+        width: 512,
+        height: 512,
+        alt: 'ConceptCleared — MHT-CET Preparation',
+      },
+    ],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'ConceptCleared — MHT-CET Batches, Study PDFs & CBT Mocks',
+    description:
+      'Structured PCM & PCB batches, protected chapter notes, and timed MHT-CET CBT mock tests.',
+    images: ['/icon-512.png'],
+  },
   icons: {
     icon: [
       { url: '/favicon.ico', sizes: 'any' },

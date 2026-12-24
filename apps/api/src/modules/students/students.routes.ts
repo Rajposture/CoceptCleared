@@ -1,10 +1,13 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { requireAuth } from '../../middleware/auth';
+import { authRateLimiter } from '../../middleware/rateLimit';
 import { validateBody } from '../../middleware/validate';
 import { updateProfileSchema } from '../../validators/auth.schema';
 import { supabaseAdmin } from '../../config/supabase';
 import { sendSuccess } from '../../utils/response';
+import { recordAuditLog } from '../../utils/audit';
+import { sendAccountDeletionRequestEmail } from '../../services/email.service';
 
 export const studentsRouter = Router();
 
@@ -272,3 +275,55 @@ studentsRouter.get('/progress', requireAuth, async (req, res, next) => {
     return next(err);
   }
 });
+
+const accountDeletionRequestSchema = z.object({
+  reason: z.string().trim().max(500).optional(),
+});
+
+// Google Play Policy: in-app & web account/data deletion request endpoint
+studentsRouter.post(
+  '/account-deletion-request',
+  authRateLimiter,
+  requireAuth,
+  validateBody(accountDeletionRequestSchema),
+  async (req, res, next) => {
+    try {
+      const userId = req.user!.id;
+      const { reason } = req.body as z.infer<typeof accountDeletionRequestSchema>;
+
+      const { data: profile } = await supabaseAdmin
+        .from('profiles')
+        .select('id, email, full_name, role')
+        .eq('id', userId)
+        .maybeSingle();
+
+      await recordAuditLog({
+        actorId: userId,
+        actorRole: profile?.role ?? 'STUDENT',
+        action: 'ACCOUNT_DELETION_REQUESTED',
+        entityType: 'PROFILE',
+        entityId: userId,
+        metadata: { email: profile?.email ?? null, reason: reason || null },
+        ipAddress: req.ip,
+      });
+
+      if (profile?.email) {
+        void sendAccountDeletionRequestEmail({
+          userId: profile.id,
+          to: profile.email,
+          studentName: profile.full_name,
+          reason: reason || null,
+        }).catch(() => undefined);
+      }
+
+      return sendSuccess(
+        res,
+        { requested: true, estimatedDays: 7 },
+        'Your account deletion request has been logged and will be completed within 7 business days.',
+        201
+      );
+    } catch (err) {
+      return next(err);
+    }
+  }
+);

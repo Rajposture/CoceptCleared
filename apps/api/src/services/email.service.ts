@@ -256,7 +256,9 @@ function renderEmailLayout(params: {
                 &nbsp;&bull;&nbsp;
                 <a href="${escapeHtml(baseUrl)}/dashboard" style="color: ${BRAND_BLUE_DARK}; text-decoration: none; font-weight: 500;">Dashboard</a>
                 &nbsp;&bull;&nbsp;
-                <a href="${escapeHtml(baseUrl)}/chat" style="color: ${BRAND_BLUE_DARK}; text-decoration: none; font-weight: 500;">Mentor Support</a>
+                <a href="${escapeHtml(baseUrl)}/privacy" style="color: ${BRAND_BLUE_DARK}; text-decoration: none; font-weight: 500;">Privacy</a>
+                &nbsp;&bull;&nbsp;
+                <a href="mailto:support@conceptcleared.site" style="color: ${BRAND_BLUE_DARK}; text-decoration: none; font-weight: 500;">support@conceptcleared.site</a>
               </p>
               <p style="margin: 0; font-size: 11px; color: #94a3b8; line-height: 1.5;">
                 This is an automated message from ConceptCleared. Please do not share passwords or unlock codes with anyone.<br />
@@ -778,6 +780,62 @@ export async function sendPdfPasswordEmail(params: {
       badgeBg: '#e0f2fe',
       badgeColor: BRAND_BLUE_DARK,
       heading: 'Your study PDF is ready',
+      bodyHtml,
+    }),
+    text,
+  });
+}
+
+export async function sendAccountDeletionRequestEmail(params: {
+  userId: string;
+  to: string;
+  studentName?: string | null;
+  reason?: string | null;
+}): Promise<void> {
+  const firstName = firstNameOf(params.studentName);
+  const baseUrl = getEmailFrontendBaseUrl();
+
+  const bodyHtml = `
+    <p style="margin: 0 0 12px 0; font-size: 14px; color: ${BODY}; line-height: 1.6;">
+      Hi ${escapeHtml(firstName)},
+    </p>
+    <p style="margin: 0 0 14px 0; font-size: 14px; color: ${BODY}; line-height: 1.6;">
+      We received your request to delete your ConceptCleared account and associated personal data. Our team will process deletion within <strong>7 business days</strong>.
+    </p>
+    ${renderDetailTable([
+      { label: 'Account', value: params.to },
+      { label: 'Requested On', value: formatIstTimestamp() },
+      ...(params.reason ? [{ label: 'Note', value: params.reason }] : []),
+    ])}
+    <p style="margin: 12px 0 0 0; font-size: 13px; color: ${MUTED}; line-height: 1.6;">
+      If you did not submit this request or want to cancel it, reply to <strong>support@conceptcleared.site</strong> or message us in Mentor Support right away.
+    </p>
+    ${renderPrimaryButton('Open Support Chat', `${baseUrl}/chat`)}
+  `;
+
+  const text = [
+    `Hi ${firstName},`,
+    '',
+    'We received your ConceptCleared account deletion request and will complete it within 7 business days.',
+    `Account: ${params.to}`,
+    params.reason ? `Note: ${params.reason}` : '',
+    '',
+    'To cancel this request, email support@conceptcleared.site immediately.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  await sendTransactionalEmail({
+    userId: params.userId,
+    to: params.to,
+    templateName: 'ACCOUNT_DELETION_REQUEST',
+    subject: 'Account Deletion Request Received — ConceptCleared',
+    html: renderEmailLayout({
+      preheader: 'We received your ConceptCleared account deletion request.',
+      badgeText: 'Account',
+      badgeBg: '#fee2e2',
+      badgeColor: '#991b1b',
+      heading: 'Account deletion request received',
       bodyHtml,
     }),
     text,

@@ -5,6 +5,7 @@ import { supabaseAdmin } from '../src/config/supabase';
 import {
   describeDeviceFromUserAgent,
   resolveEmailFrom,
+  sendAccountDeletionRequestEmail,
   sendLoginAlertEmail,
   sendPaymentReceiptEmail,
   sendPaymentRefundEmail,
@@ -192,5 +193,21 @@ describe('Branded Transactional Email Service (Resend)', () => {
     expect(String(mail.html)).toContain('&lt;b&gt;payment&lt;/b&gt;');
     expect(String(mail.html)).not.toContain('<b>payment</b>');
     expect(insertedLogs[0]).toMatchObject({ template_name: 'PAYMENT_REFUND', status: 'SENT' });
+  });
+
+  it('sends branded account deletion confirmation email with escaped reason', async () => {
+    await sendAccountDeletionRequestEmail({
+      userId: 'u-1',
+      to: 'student@example.com',
+      studentName: 'Riya Deshmukh',
+      reason: 'Finished MHT-CET <script>x</script>',
+    });
+
+    expect(sentPayloads).toHaveLength(1);
+    const mail = sentPayloads[0];
+    expect(mail.subject).toContain('Account Deletion Request');
+    expect(String(mail.html)).toContain('support@conceptcleared.site');
+    expect(String(mail.html)).not.toContain('<script>');
+    expect(insertedLogs[0]).toMatchObject({ template_name: 'ACCOUNT_DELETION_REQUEST', status: 'SENT' });
   });
 });

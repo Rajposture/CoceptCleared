@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Download, Smartphone } from 'lucide-react';
 import { isCapacitorNativeApp } from '@/lib/api';
 
+const CONFIGURED_PLAY_STORE_URL = (process.env.NEXT_PUBLIC_PLAY_STORE_URL || '').trim();
 const CONFIGURED_APK_URL = (process.env.NEXT_PUBLIC_APK_DOWNLOAD_URL || '').trim();
 const DEFAULT_LOCAL_APK_PATH = '/downloads/ConceptCleared.apk';
 const LEGACY_DOWNLOADED_STORAGE_KEY = 'cc_android_app_downloaded';
@@ -29,7 +30,7 @@ export function AndroidAppDownloadButton({
 
     const ua = window.navigator.userAgent || '';
     // Do NOT check generic "; wv)" here because WhatsApp/Instagram/Telegram in-app Android
-    // browsers include "; wv)" and students opening links from there still need the APK download.
+    // browsers include "; wv)" and students opening links from there still need the app install link.
     const isInstalledAndroidApk =
       isCapacitorNativeApp() ||
       ua.includes('ConceptClearedSecure') ||
@@ -51,13 +52,17 @@ export function AndroidAppDownloadButton({
 
   if (hidden) return null;
 
-  const downloadHref = CONFIGURED_APK_URL.startsWith('http')
-    ? CONFIGURED_APK_URL
-    : CONFIGURED_APK_URL || DEFAULT_LOCAL_APK_PATH;
+  const isPlayStore = CONFIGURED_PLAY_STORE_URL.startsWith('https://');
+  const downloadHref = isPlayStore
+    ? CONFIGURED_PLAY_STORE_URL
+    : CONFIGURED_APK_URL.startsWith('http')
+      ? CONFIGURED_APK_URL
+      : CONFIGURED_APK_URL || DEFAULT_LOCAL_APK_PATH;
   const isExternal = downloadHref.startsWith('http');
-  const downloadAttr = isExternal ? undefined : 'ConceptCleared.apk';
+  const downloadAttr = isPlayStore || isExternal ? undefined : 'ConceptCleared.apk';
 
   const handleDownloadClick = () => {
+    if (isPlayStore) return;
     setDownloading(true);
     if (resetTimerRef.current !== null) {
       window.clearTimeout(resetTimerRef.current);
@@ -91,7 +96,9 @@ export function AndroidAppDownloadButton({
           className="inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-xl bg-baby-600 px-4 py-2.5 text-xs font-bold text-white transition active:scale-[0.98] hover:bg-baby-700 sm:w-auto"
         >
           <Download className="h-3.5 w-3.5" />
-          <span>{downloading ? 'Starting Download...' : 'Download APK'}</span>
+          <span>
+            {isPlayStore ? 'Get on Google Play' : downloading ? 'Starting Download...' : 'Download APK'}
+          </span>
         </a>
       </div>
     );
@@ -105,7 +112,7 @@ export function AndroidAppDownloadButton({
         target={isExternal ? '_blank' : undefined}
         rel={isExternal ? 'noopener noreferrer' : undefined}
         onClick={handleDownloadClick}
-        title="Download ConceptCleared Android App (APK)"
+        title={isPlayStore ? 'Get ConceptCleared on Google Play' : 'Download ConceptCleared Android App (APK)'}
         className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-baby-200 bg-baby-50 px-2.5 text-xs font-semibold text-baby-700 transition active:scale-95 hover:bg-baby-100 dark:border-baby-500/30 dark:bg-baby-500/15 dark:text-baby-300 sm:px-3"
       >
         <Download className="h-3.5 w-3.5 shrink-0" />
@@ -129,7 +136,9 @@ export function AndroidAppDownloadButton({
       className={buttonClasses}
     >
       <Smartphone className="h-4 w-4 shrink-0 text-baby-600 dark:text-baby-400" />
-      <span className="truncate">{downloading ? 'Downloading APK...' : 'Download Android App'}</span>
+      <span className="truncate">
+        {isPlayStore ? 'Get on Google Play' : downloading ? 'Downloading APK...' : 'Download Android App'}
+      </span>
       <Download className="h-3.5 w-3.5 shrink-0 text-slate-400" />
     </a>
   );

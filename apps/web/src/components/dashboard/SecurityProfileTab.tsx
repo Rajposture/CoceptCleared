@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Camera, Laptop, LogOut, ShieldCheck, UserCheck } from 'lucide-react';
 import { apiRequest, ApiClientError } from '@/lib/api';
@@ -280,6 +281,20 @@ export function SecurityProfileTab({
               </div>
             ))
           )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3 text-[11px] font-semibold dark:border-slate-800">
+          <Link href="/privacy" className="text-slate-500 hover:text-baby-600 dark:text-slate-400">
+            Privacy Policy
+          </Link>
+          <span className="text-slate-300 dark:text-slate-700">&bull;</span>
+          <Link href="/terms" className="text-slate-500 hover:text-baby-600 dark:text-slate-400">
+            Terms &amp; Refunds
+          </Link>
+          <span className="text-slate-300 dark:text-slate-700">&bull;</span>
+          <Link href="/delete-account" className="text-rose-600 hover:underline dark:text-rose-400">
+            Delete Account
+          </Link>
         </div>
       </div>
     </div>

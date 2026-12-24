@@ -28,6 +28,19 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="conceptcleared" android:host="auth-callback" />
             </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="conceptcleared.site" android:pathPrefix="/courses" />
+                <data android:scheme="https" android:host="conceptcleared.site" android:pathPrefix="/store" />
+                <data android:scheme="https" android:host="conceptcleared.site" android:pathPrefix="/notes" />
+                <data android:scheme="https" android:host="conceptcleared.site" android:pathPrefix="/tests" />
+                <data android:scheme="https" android:host="conceptcleared.site" android:pathPrefix="/chat" />
+                <data android:scheme="https" android:host="conceptcleared.site" android:pathPrefix="/dashboard" />
+                <data android:scheme="https" android:host="www.conceptcleared.site" android:pathPrefix="/courses" />
+                <data android:scheme="https" android:host="www.conceptcleared.site" android:pathPrefix="/store" />
+            </intent-filter>
 
         </activity>
 

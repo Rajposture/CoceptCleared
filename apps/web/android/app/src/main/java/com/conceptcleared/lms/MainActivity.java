@@ -53,6 +53,7 @@ public class MainActivity extends BridgeActivity {
 
     private ActivityResultLauncher<Intent> upiPaymentLauncher;
     private String pendingAuthCode = null;
+    private String pendingAppLinkUrl = null;
     private String pendingUpiOrderNumber = "";
     private long pendingUpiLaunchedAtMs = 0L;
     private String pendingUpiResultJson = null;
@@ -515,7 +516,23 @@ public class MainActivity extends BridgeActivity {
                 setIntent(new Intent());
                 deliverPendingAuthCode();
             }
+            return;
         }
+        String urlStr = data.toString();
+        if (isAllowedAuthBridgeUrl(urlStr)) {
+            pendingAppLinkUrl = urlStr;
+            setIntent(new Intent());
+            deliverPendingAppLink();
+        }
+    }
+
+    private void deliverPendingAppLink() {
+        if (pendingAppLinkUrl == null || getBridge() == null || getBridge().getWebView() == null) {
+            return;
+        }
+        final String targetUrl = pendingAppLinkUrl;
+        pendingAppLinkUrl = null;
+        getBridge().getWebView().post(() -> getBridge().getWebView().loadUrl(targetUrl));
     }
 
     private boolean isAllowedAuthBridgeUrl(String url) {
@@ -585,6 +602,7 @@ public class MainActivity extends BridgeActivity {
         enforceScreenProtection();
         configureWebViewBridge();
         deliverPendingAuthCode();
+        deliverPendingAppLink();
         deliverPendingUpiResult();
     }
 
@@ -594,6 +612,7 @@ public class MainActivity extends BridgeActivity {
         enforceScreenProtection();
         configureWebViewBridge();
         deliverPendingAuthCode();
+        deliverPendingAppLink();
         deliverPendingUpiResult();
     }
 
