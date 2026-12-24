@@ -340,20 +340,20 @@ export default function StorePage() {
       <div className="space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h1 className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
-              ConceptCleared Store
+            <h1 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white sm:text-xl">
+              Store
             </h1>
-            <p className="text-[11px] text-slate-500 sm:text-xs">
-              MHT-CET Courses, Watermarked Study PDFs &amp; CBT Mock Test Series
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 sm:text-xs">
+              Batches, protected chapter PDFs &amp; CBT mock tests
             </p>
           </div>
           {tab === 'notes' && (
             <Link
               href="/notes"
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-700 transition active:scale-95 hover:bg-sky-100 dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-300"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-baby-200 bg-baby-50 px-3 py-1.5 text-xs font-semibold text-baby-700 transition active:scale-95 hover:bg-baby-100 dark:border-baby-500/30 dark:bg-baby-500/15 dark:text-baby-300"
             >
               <FolderOpen className="h-3.5 w-3.5" />
-              Folder View
+              Folders
             </Link>
           )}
         </div>
@@ -367,12 +367,12 @@ export default function StorePage() {
             onChange={(e) => setSearch(e.target.value)}
             placeholder={
               tab === 'courses'
-                ? 'Search MHT-CET batches & courses...'
+                ? 'Search MHT-CET batches...'
                 : tab === 'notes'
                   ? 'Search chapter PDFs, subjects, formula sheets...'
                   : 'Search CBT mock test series...'
             }
-            className="w-full rounded-2xl border border-slate-200/90 bg-white py-2.5 pl-10 pr-9 text-sm shadow-2xs outline-none focus:border-sky-400 dark:border-slate-800 dark:bg-slate-900"
+            className="w-full rounded-xl border border-slate-200/90 bg-white py-2.5 pl-10 pr-9 text-sm shadow-[0_1px_2px_rgba(15,23,42,0.04)] outline-none focus:border-baby-500 dark:border-slate-800 dark:bg-slate-900"
           />
           {search && (
             <button
@@ -386,8 +386,12 @@ export default function StorePage() {
           )}
         </div>
 
-        {/* Native 3-Segment Store Switcher: Courses | Study Notes | CBT Tests */}
-        <div className="grid grid-cols-3 gap-1 rounded-2xl border border-slate-200/80 bg-white p-1 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+        {/* Material-3 Style Clean Underline Tab Bar */}
+        <div
+          role="tablist"
+          aria-label="Store categories"
+          className="grid grid-cols-3 border-b border-slate-200 dark:border-slate-800"
+        >
           {(
             [
               { id: 'courses', label: 'Courses', count: courses.length, icon: GraduationCap },
@@ -400,23 +404,30 @@ export default function StorePage() {
             return (
               <button
                 key={seg.id}
+                role="tab"
+                aria-selected={active}
                 type="button"
                 onClick={() => setTab(seg.id)}
-                className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition ${
+                className={`relative flex items-center justify-center gap-1.5 py-2.5 text-xs font-semibold transition sm:text-[13px] ${
                   active
-                    ? 'bg-sky-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800'
+                    ? 'text-baby-600 dark:text-baby-400'
+                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={active ? 2.2 : 1.8} />
                 <span className="truncate">{seg.label}</span>
                 <span
-                  className={`hidden rounded-full px-1.5 py-0.5 text-[10px] font-bold sm:inline-block ${
-                    active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                  className={`hidden rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums sm:inline-block ${
+                    active
+                      ? 'bg-baby-50 text-baby-700 dark:bg-baby-500/15 dark:text-baby-300'
+                      : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
                   }`}
                 >
                   {seg.count}
                 </span>
+                {active && (
+                  <span className="absolute inset-x-3 bottom-0 h-[2.5px] rounded-t-full bg-baby-600 dark:bg-baby-400" />
+                )}
               </button>
             );
           })}
@@ -438,13 +449,16 @@ export default function StorePage() {
       {tab === 'courses' && (
         <div className="space-y-3">
           {loading ? (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
               {[0, 1, 2].map((i) => (
-                <div key={i} className="h-60 animate-pulse rounded-2xl bg-slate-200/70 dark:bg-slate-800/70" />
+                <div
+                  key={i}
+                  className="h-64 animate-pulse rounded-2xl border border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-900"
+                />
               ))}
             </div>
           ) : filteredCourses.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-300 bg-white/70 p-8 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900/50">
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900/50">
               No matching courses found.
             </div>
           ) : (
@@ -455,39 +469,40 @@ export default function StorePage() {
                   <Link
                     key={course.id}
                     href={`/courses/${course.id}`}
-                    className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200/85 bg-white shadow-2xs transition active:scale-[0.99] hover:border-sky-300 hover:shadow-md dark:border-slate-800 dark:bg-slate-900"
+                    className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition active:scale-[0.99] hover:border-baby-300 dark:border-slate-800 dark:bg-slate-900"
                   >
                     <div className="relative aspect-video w-full overflow-hidden bg-slate-900">
                       <MediaThumbnail
                         src={course.thumbnail_url}
                         alt={course.title}
-                        className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                        className="h-full w-full object-cover"
                         fallback={
-                          <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-slate-950 via-sky-950 to-blue-900 p-4 text-center text-white">
-                            <GraduationCap className="h-8 w-8 text-sky-300" />
-                            <span className="mt-1.5 text-[10px] font-extrabold uppercase tracking-widest text-sky-200">
-                              {course.academic_programmes?.name || 'MHT-CET BATCH'}
+                          <div className="flex h-full w-full flex-col items-center justify-center bg-slate-900 p-4 text-center text-white">
+                            <GraduationCap className="h-8 w-8 text-baby-400" />
+                            <span className="mt-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-300">
+                              {course.academic_programmes?.class_level || 'MHT-CET BATCH'}
                             </span>
                           </div>
                         }
                       />
                       <span
-                        className={`absolute right-2.5 top-2.5 rounded-full px-2.5 py-0.5 text-xs font-bold backdrop-blur-sm ${
+                        className={`absolute left-2.5 top-2.5 rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
                           owned
                             ? 'bg-emerald-600 text-white'
-                            : 'bg-slate-950/80 text-white'
+                            : course.is_free
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-slate-950/75 text-white backdrop-blur-sm'
                         }`}
                       >
-                        {owned ? 'Enrolled ✓' : course.is_free ? 'Free' : `₹${course.products?.price_inr ?? 0}`}
+                        {owned ? 'Enrolled' : course.is_free ? 'Free' : 'MHT-CET'}
                       </span>
                     </div>
                     <div className="flex flex-1 flex-col justify-between p-4">
                       <div>
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-600 dark:text-sky-400">
-                          <GraduationCap className="h-3.5 w-3.5" />
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-baby-600 dark:text-baby-400">
                           {course.academic_programmes?.name || 'MHT-CET Batch'}
                         </span>
-                        <h2 className="mt-1.5 line-clamp-2 text-base font-bold text-slate-900 dark:text-white">
+                        <h2 className="mt-1 line-clamp-2 text-[15px] font-bold leading-snug text-slate-900 dark:text-white">
                           {course.title}
                         </h2>
                         {course.subtitle && (
@@ -496,9 +511,22 @@ export default function StorePage() {
                           </p>
                         )}
                       </div>
-                      <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5 text-xs font-bold text-sky-600 dark:border-slate-800 dark:text-sky-400">
-                        <span>{owned ? 'Continue Learning' : 'View Content & Syllabus'}</span>
-                        <ChevronRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+                      <div className="mt-3.5 flex items-center justify-between border-t border-slate-100 pt-3 dark:border-slate-800">
+                        <span className="text-[15px] font-extrabold tabular-nums text-slate-900 dark:text-white">
+                          {owned ? (
+                            <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                              Unlocked
+                            </span>
+                          ) : course.is_free ? (
+                            <span className="text-emerald-600 dark:text-emerald-400">Free</span>
+                          ) : (
+                            `₹${course.products?.price_inr ?? 0}`
+                          )}
+                        </span>
+                        <span className="inline-flex items-center gap-1 rounded-lg bg-baby-600 px-3.5 py-1.5 text-xs font-bold text-white transition group-hover:bg-baby-700">
+                          {owned ? 'Study' : 'Explore'}
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        </span>
                       </div>
                     </div>
                   </Link>
@@ -514,26 +542,26 @@ export default function StorePage() {
          ===================================================================== */}
       {tab === 'notes' && (
         <div className="space-y-3">
-          <div className="flex items-center justify-between rounded-2xl border border-sky-200/70 bg-sky-50/70 px-3.5 py-2.5 text-xs dark:border-sky-800/50 dark:bg-sky-950/30">
-            <span className="font-semibold text-sky-900 dark:text-sky-200">
+          <div className="flex items-center justify-between rounded-xl border border-baby-200/80 bg-baby-50/70 px-3.5 py-2.5 text-xs dark:border-baby-500/30 dark:bg-baby-500/10">
+            <span className="font-semibold text-baby-900 dark:text-baby-200">
               Browse chapter-wise folders (Subject &rarr; Class &rarr; Chapter)
             </span>
             <Link
               href="/notes"
-              className="inline-flex shrink-0 items-center gap-1 font-bold text-sky-700 hover:underline dark:text-sky-300"
+              className="inline-flex shrink-0 items-center gap-0.5 font-bold text-baby-700 hover:underline dark:text-baby-300"
             >
               Open Folders <ChevronRight className="h-3.5 w-3.5" />
             </Link>
           </div>
 
           {loading ? (
-            <div className="space-y-2.5">
-              {[0, 1, 2].map((i) => (
-                <div key={i} className="h-20 animate-pulse rounded-2xl bg-slate-200/70 dark:bg-slate-800/70" />
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="h-[74px] animate-pulse rounded-2xl border border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-900" />
               ))}
             </div>
           ) : filteredNotes.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-300 bg-white/70 p-8 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900/50">
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900/50">
               No study notes found.
             </div>
           ) : (
@@ -543,25 +571,25 @@ export default function StorePage() {
                 return (
                   <div
                     key={note.id}
-                    className="flex min-w-0 items-center justify-between gap-3 overflow-hidden rounded-2xl border border-slate-200/85 bg-white p-3 shadow-2xs dark:border-slate-800 dark:bg-slate-900"
+                    className="flex min-w-0 items-center justify-between gap-3 overflow-hidden rounded-2xl border border-slate-200/90 bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:border-slate-800 dark:bg-slate-900"
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <div className="h-12 w-14 shrink-0 overflow-hidden rounded-xl">
+                      <div className="h-12 w-14 shrink-0 overflow-hidden rounded-xl border border-slate-100 dark:border-slate-800">
                         <MediaThumbnail
                           src={note.thumbnail_url}
                           alt={note.title}
                           className="h-full w-full object-cover"
                           fallback={
-                            <div className="flex h-full w-full flex-col items-center justify-center bg-rose-50 text-rose-600 ring-1 ring-inset ring-rose-200/80 dark:bg-rose-500/15 dark:text-rose-300 dark:ring-rose-500/25">
+                            <div className="flex h-full w-full flex-col items-center justify-center bg-baby-50 text-baby-700 dark:bg-baby-500/15 dark:text-baby-300">
                               <FileText className="h-5 w-5" />
-                              <span className="mt-0.5 text-[8px] font-extrabold uppercase leading-none">PDF</span>
+                              <span className="mt-0.5 text-[8px] font-bold uppercase leading-none">PDF</span>
                             </div>
                           }
                         />
                       </div>
                       <div className="min-w-0">
                         <p className="truncate text-sm font-bold text-slate-900 dark:text-white">{note.title}</p>
-                        <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                        <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
                           {note.subjects?.name || 'MHT-CET'}
                           {note.chapters?.name ? ` • ${note.chapters.name}` : ''} • {note.page_count}p
                         </p>
@@ -573,7 +601,7 @@ export default function StorePage() {
                         <button
                           type="button"
                           onClick={() => void openFreeNote(note)}
-                          className="inline-flex items-center gap-1 rounded-xl bg-sky-600 px-3 py-2 text-xs font-bold text-white active:scale-95 hover:bg-sky-500"
+                          className="inline-flex items-center gap-1 rounded-lg bg-baby-600 px-3 py-1.5 text-xs font-bold text-white active:scale-95 hover:bg-baby-700"
                         >
                           <Eye className="h-3.5 w-3.5" /> Open
                         </button>
@@ -581,7 +609,7 @@ export default function StorePage() {
                         <button
                           type="button"
                           onClick={() => router.push(`/viewer/${purchaseId}`)}
-                          className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white active:scale-95 hover:bg-emerald-500"
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white active:scale-95 hover:bg-emerald-700"
                         >
                           <Eye className="h-3.5 w-3.5" /> View
                         </button>
@@ -599,9 +627,9 @@ export default function StorePage() {
                                 : setError('Pricing not configured yet for this note.')
                               : router.push('/login')
                           }
-                          className="inline-flex items-center gap-1 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-bold text-sky-700 active:scale-95 dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-300"
+                          className="inline-flex items-center gap-1 rounded-lg border border-baby-200 bg-baby-50 px-3 py-1.5 text-xs font-bold tabular-nums text-baby-700 active:scale-95 dark:border-baby-500/30 dark:bg-baby-500/15 dark:text-baby-300"
                         >
-                          <Lock className="h-3.5 w-3.5" /> ₹{note.products?.price_inr ?? 0}
+                          <Lock className="h-3 w-3" /> ₹{note.products?.price_inr ?? 0}
                         </button>
                       )}
                     </div>
@@ -621,11 +649,11 @@ export default function StorePage() {
           {loading ? (
             <div className="space-y-3">
               {[0, 1].map((i) => (
-                <div key={i} className="h-40 animate-pulse rounded-2xl bg-slate-200/70 dark:bg-slate-800/70" />
+                <div key={i} className="h-40 animate-pulse rounded-2xl border border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-900" />
               ))}
             </div>
           ) : filteredSeries.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-300 bg-white/70 p-8 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900/50">
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900/50">
               No published CBT test series available yet.
             </div>
           ) : (
@@ -634,21 +662,25 @@ export default function StorePage() {
               return (
                 <div
                   key={ts.id}
-                  className="rounded-2xl border border-slate-200/85 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900 sm:p-5"
+                  className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:border-slate-800 dark:bg-slate-900 sm:p-5"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-baby-600 dark:text-baby-400">
                         <Trophy className="h-3.5 w-3.5" />
                         CBT Test Series
                       </span>
                       <h2 className="mt-1 text-base font-bold text-slate-900 dark:text-white sm:text-lg">
                         {ts.title}
                       </h2>
-                      {ts.description && <p className="mt-0.5 text-xs text-slate-500">{ts.description}</p>}
+                      {ts.description && (
+                        <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                          {ts.description}
+                        </p>
+                      )}
                     </div>
                     {unlocked ? (
-                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         {ts.is_free ? 'Free' : 'Unlocked'}
                       </span>
@@ -664,7 +696,7 @@ export default function StorePage() {
                               })
                             : router.push('/login')
                         }
-                        className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-bold text-white active:scale-95 hover:bg-sky-500"
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-baby-600 px-3.5 py-2 text-xs font-bold text-white active:scale-95 hover:bg-baby-700"
                       >
                         <Lock className="h-3.5 w-3.5" />
                         Unlock • ₹{ts.products.price_inr}
@@ -678,7 +710,7 @@ export default function StorePage() {
                       return (
                         <div
                           key={t.id}
-                          className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/50"
+                          className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/50"
                         >
                           <div className="min-w-0">
                             <div className="truncate text-xs font-bold text-slate-900 dark:text-white sm:text-sm">
@@ -696,7 +728,7 @@ export default function StorePage() {
                               type="button"
                               disabled={startingTestId === t.id}
                               onClick={() => void handleStartExam(t.id)}
-                              className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-bold text-white active:scale-95 hover:bg-sky-500 disabled:opacity-60"
+                              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-baby-600 px-3 py-1.5 text-xs font-bold text-white active:scale-95 hover:bg-baby-700 disabled:opacity-60"
                             >
                               <Play className="h-3.5 w-3.5" />
                               {startingTestId === t.id ? 'Starting...' : 'Start'}
@@ -713,7 +745,7 @@ export default function StorePage() {
                                     })
                                   : router.push('/login')
                               }
-                              className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-700 active:scale-95 dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-300"
+                              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-baby-200 bg-baby-50 px-3 py-1.5 text-xs font-bold text-baby-700 active:scale-95 dark:border-baby-500/30 dark:bg-baby-500/15 dark:text-baby-300"
                             >
                               <Lock className="h-3 w-3" /> Unlock
                             </button>

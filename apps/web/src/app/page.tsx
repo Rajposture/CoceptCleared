@@ -3,14 +3,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
+  AlertTriangle,
   ArrowRight,
+  Bookmark,
   BookOpen,
   ChevronRight,
+  ClipboardList,
   FileText,
   GraduationCap,
   MessageSquare,
   PlayCircle,
-  Sparkles,
+  TrendingUp,
   Trophy,
 } from 'lucide-react';
 import { cachedApiRequest } from '@/lib/api';
@@ -57,71 +60,91 @@ interface EntitlementItem {
 
 const PROMO_BANNERS = [
   {
-    id: 'help-chat',
-    badge: 'CONCEPTCLEARED SUPPORT',
-    title: 'Instant Mentor & Doubt Chat',
-    subtitle: 'Send chapter doubts, payment queries, or question screenshots right inside the app.',
-    cta: 'Open Chats',
-    href: '/chat',
-    gradient: 'from-slate-950 via-slate-900 to-sky-950',
-    accent: 'text-amber-300',
-    pillBg: 'bg-emerald-500/20 text-emerald-300',
-    icon: MessageSquare,
-  },
-  {
     id: 'cet-batches',
     badge: 'MHT-CET 2027 • PCM & PCB',
-    title: 'Structured Courses & Chapter PDFs',
-    subtitle: 'Recorded video lectures, subject folders, and instant UPI unlock with zero waiting.',
-    cta: 'Explore Store',
+    title: 'Structured Batches & Chapter PDFs',
+    subtitle: 'Organized lectures, chapter folders, and instant UPI unlock inside one app.',
+    cta: 'Explore Batches',
     href: '/store?tab=courses',
-    gradient: 'from-sky-600 via-blue-600 to-indigo-700',
-    accent: 'text-sky-100',
-    pillBg: 'bg-white/20 text-white',
+    surface: 'bg-baby-600 dark:bg-baby-700',
+    badgeStyle: 'bg-white/15 text-white',
+    ctaStyle: 'bg-white text-baby-700 hover:bg-baby-50',
     icon: GraduationCap,
   },
   {
     id: 'cbt-engine',
-    badge: 'REAL CET EXAM INTERFACE',
-    title: 'CBT Mock Tests & Analytics',
-    subtitle: 'Practice timed chapter & full-length MHT-CET mock papers with zero negative marking.',
+    badge: 'REAL EXAM INTERFACE',
+    title: 'CBT Mock Tests & Solutions',
+    subtitle: 'Timed chapter and full-length MHT-CET papers with instant accuracy review.',
     cta: 'Practice Tests',
     href: '/store?tab=tests',
-    gradient: 'from-emerald-600 via-teal-600 to-cyan-700',
-    accent: 'text-emerald-100',
-    pillBg: 'bg-white/20 text-white',
+    surface: 'bg-slate-900 dark:bg-slate-800',
+    badgeStyle: 'bg-white/15 text-slate-100',
+    ctaStyle: 'bg-baby-500 text-white hover:bg-baby-600',
     icon: Trophy,
+  },
+  {
+    id: 'help-chat',
+    badge: 'MENTOR SUPPORT',
+    title: 'Direct Doubt & Mentor Chat',
+    subtitle: 'Share chapter doubts or question screenshots right inside the app.',
+    cta: 'Open Chats',
+    href: '/chat',
+    surface: 'bg-baby-700 dark:bg-[#0B2A4A]',
+    badgeStyle: 'bg-white/15 text-sky-100',
+    ctaStyle: 'bg-white text-baby-700 hover:bg-sky-50',
+    icon: MessageSquare,
   },
 ];
 
-const STUDY_CATEGORIES = [
+const STUDY_TOOLS = [
   {
-    title: 'Courses',
-    subtitle: 'MHT-CET PCM & PCB Batches',
+    title: 'Batches',
     href: '/store?tab=courses',
     icon: GraduationCap,
-    gradient: 'from-sky-500 to-blue-600',
+    iconWrap: 'bg-baby-50 text-baby-600 dark:bg-baby-500/15 dark:text-baby-300',
   },
   {
-    title: 'Study Notes',
-    subtitle: 'Protected Chapter PDFs',
+    title: 'Study PDFs',
     href: '/store?tab=notes',
     icon: BookOpen,
-    gradient: 'from-teal-500 to-cyan-600',
+    iconWrap: 'bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300',
   },
   {
     title: 'CBT Tests',
-    subtitle: 'Timed Mock Exam Series',
     href: '/store?tab=tests',
     icon: Trophy,
-    gradient: 'from-indigo-500 to-violet-600',
+    iconWrap: 'bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300',
   },
   {
     title: 'Mentor Chat',
-    subtitle: 'Ask Doubts & Share Photos',
     href: '/chat',
     icon: MessageSquare,
-    gradient: 'from-emerald-500 to-teal-600',
+    iconWrap: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300',
+  },
+  {
+    title: 'Mistakes',
+    href: '/dashboard?tab=mistakes',
+    icon: AlertTriangle,
+    iconWrap: 'bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-300',
+  },
+  {
+    title: 'Saved',
+    href: '/dashboard?tab=saved',
+    icon: Bookmark,
+    iconWrap: 'bg-baby-50 text-baby-700 dark:bg-baby-500/15 dark:text-baby-300',
+  },
+  {
+    title: 'Tasks',
+    href: '/dashboard?tab=assignments',
+    icon: ClipboardList,
+    iconWrap: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
+  },
+  {
+    title: 'Progress',
+    href: '/dashboard?tab=overview',
+    icon: TrendingUp,
+    iconWrap: 'bg-cyan-50 text-cyan-700 dark:bg-cyan-500/15 dark:text-cyan-300',
   },
 ];
 
@@ -216,19 +239,19 @@ export default function AppHomePage() {
   };
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5 pb-4 sm:space-y-6">
-      {/* 0. Bold Top Android APK Download Banner (auto-hides inside installed Capacitor APK / PWA) */}
+    <div className="mx-auto max-w-5xl space-y-5 pb-6 sm:space-y-6">
+      {/* 0. Clean APK Install Strip (website only; auto-hides inside APK/PWA) */}
       <AndroidAppDownloadButton variant="banner" />
 
-      {/* 0.5 PW-Style Story Circles (Live Announcements & Study Highlights) */}
+      {/* 1. Story Circles (Announcements & Prep Highlights) */}
       <StoryCirclesBar />
 
-      {/* 1. Horizontal Swipeable App Promo Banner Carousel (Screenshot 1 Top Anatomy) */}
-      <section aria-label="Featured highlights" className="space-y-2.5">
+      {/* 2. Hero Spotlight Banner Carousel */}
+      <section aria-label="Featured highlights" className="space-y-2">
         <div
           ref={bannerRef}
           onScroll={handleBannerScroll}
-          className="no-scrollbar flex snap-x snap-mandatory gap-3 overflow-x-auto pb-1 md:grid md:grid-cols-3 md:overflow-visible"
+          className="no-scrollbar flex snap-x snap-mandatory gap-3 overflow-x-auto pb-0.5 md:grid md:grid-cols-3 md:overflow-visible"
         >
           {PROMO_BANNERS.map((banner) => {
             const Icon = banner.icon;
@@ -236,46 +259,51 @@ export default function AppHomePage() {
               <Link
                 key={banner.id}
                 href={banner.href}
-                className={`relative flex min-h-[168px] w-[88%] shrink-0 snap-start flex-col justify-between overflow-hidden rounded-2xl bg-gradient-to-br ${banner.gradient} p-4 text-white shadow-md transition active:scale-[0.99] sm:p-5 md:w-auto`}
+                className={`relative flex min-h-[158px] w-[89%] shrink-0 snap-start flex-col justify-between overflow-hidden rounded-2xl ${banner.surface} p-4 text-white shadow-[0_1px_3px_rgba(15,23,42,0.12)] transition active:scale-[0.99] sm:p-5 md:w-auto`}
               >
-                <div className="pointer-events-none absolute -right-8 -top-8 h-32 w-32 rounded-full bg-white/10 blur-2xl" />
+                <div className="pointer-events-none absolute -right-6 -top-6 h-24 w-24 rounded-full border-[16px] border-white/[0.07]" />
                 <div className="relative space-y-2">
                   <span
-                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${banner.pillBg}`}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${banner.badgeStyle}`}
                   >
                     <Icon className="h-3 w-3" />
                     {banner.badge}
                   </span>
-                  <h2 className="text-lg font-extrabold leading-snug tracking-tight sm:text-xl">
+                  <h2 className="text-[17px] font-bold leading-snug tracking-tight sm:text-lg">
                     {banner.title}
                   </h2>
-                  <p className={`line-clamp-2 text-xs leading-relaxed ${banner.accent}`}>
+                  <p className="line-clamp-2 text-xs leading-relaxed text-white/80">
                     {banner.subtitle}
                   </p>
                 </div>
-                <div className="relative mt-3 inline-flex items-center gap-1 text-xs font-bold text-white">
-                  <span>{banner.cta}</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
+                <div className="relative mt-3.5">
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-bold transition ${banner.ctaStyle}`}
+                  >
+                    {banner.cta}
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </span>
                 </div>
               </Link>
             );
           })}
         </div>
 
-        {/* Mobile Banner Dots */}
         <div className="flex items-center justify-center gap-1.5 md:hidden">
           {PROMO_BANNERS.map((b, i) => (
             <span
               key={b.id}
               className={`h-1.5 rounded-full transition-all ${
-                i === activeBannerIdx ? 'w-5 bg-baby-600 dark:bg-baby-400' : 'w-1.5 bg-slate-300 dark:bg-slate-700'
+                i === activeBannerIdx
+                  ? 'w-5 bg-baby-600 dark:bg-baby-400'
+                  : 'w-1.5 bg-slate-300 dark:bg-slate-700'
               }`}
             />
           ))}
         </div>
       </section>
 
-      {/* Motivating Live Target Exam Countdown for Students */}
+      {/* 3. Calm, Authoritative MHT-CET Countdown */}
       {profile?.role !== 'ADMIN' && (
         <TargetCountdownCard
           userId={profile?.id}
@@ -285,61 +313,63 @@ export default function AppHomePage() {
         />
       )}
 
-      {/* Continue Watching Resume Card (only when signed-in student has lesson history) */}
+      {/* 4. Continue Watching Resume Card (signed-in students with history) */}
       {profile?.role === 'STUDENT' && lastWatched && (
         <ContinueWatchingCard item={lastWatched} />
       )}
 
-      {/* 2. Purchased Courses & Study Library (Screenshot 1 Middle Anatomy) */}
+      {/* 5. My Library — Purchased Courses & Notes */}
       <section className="space-y-3">
         <div className="flex items-center justify-between">
-          <h2 className="text-base font-bold tracking-tight text-slate-900 dark:text-white sm:text-lg">
-            Purchased Courses &amp; Notes
+          <h2 className="text-[15px] font-bold tracking-tight text-slate-900 dark:text-white sm:text-base">
+            My Batches &amp; Notes
           </h2>
           <Link
             href={profile ? '/dashboard?tab=library' : '/store'}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-sky-600 hover:text-sky-700 dark:text-sky-400"
+            className="inline-flex items-center gap-0.5 text-xs font-semibold text-baby-600 hover:text-baby-700 dark:text-baby-400"
           >
             See All
-            <ArrowRight className="h-3.5 w-3.5" />
+            <ChevronRight className="h-3.5 w-3.5" />
           </Link>
         </div>
 
         {entitlements.length > 0 ? (
-          <div className="space-y-2.5">
+          <div className="space-y-2">
             <div
               ref={purchaseRef}
               onScroll={handlePurchaseScroll}
-              className="no-scrollbar flex snap-x snap-mandatory gap-3 overflow-x-auto pb-1 sm:grid sm:grid-cols-2 sm:overflow-visible"
+              className="no-scrollbar flex snap-x snap-mandatory gap-3 overflow-x-auto pb-0.5 sm:grid sm:grid-cols-2 sm:overflow-visible"
             >
               {entitlements.map((item) => {
                 const pType = item.products?.product_type || item.product_type;
-                const title = item.products?.title || (pType === 'COURSE' ? 'MHT-CET Course' : 'Protected Study PDF');
+                const title =
+                  item.products?.title ||
+                  (pType === 'COURSE' ? 'MHT-CET Course' : 'Protected Study PDF');
                 return (
                   <div
                     key={item.id}
-                    className="flex w-[92%] shrink-0 snap-start items-center gap-3.5 rounded-2xl border border-slate-200/85 bg-white p-3 shadow-xs dark:border-slate-800 dark:bg-slate-900 sm:w-auto sm:p-3.5"
+                    className="flex w-[90%] shrink-0 snap-start items-center gap-3.5 rounded-2xl border border-slate-200/90 bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:border-slate-800 dark:bg-slate-900 sm:w-auto sm:p-3.5"
                   >
-                    <div className="h-20 w-24 shrink-0 overflow-hidden rounded-xl shadow-inner">
+                    <div className="h-[72px] w-24 shrink-0 overflow-hidden rounded-xl border border-slate-100 bg-slate-100 dark:border-slate-800 dark:bg-slate-800">
                       <MediaThumbnail
                         src={item.thumbnail_url}
                         alt={title}
                         className="h-full w-full object-cover"
                         fallback={
                           <div
-                            className={`flex h-full w-full flex-col items-center justify-center p-2 text-center text-white ${
+                            className={`flex h-full w-full flex-col items-center justify-center p-2 text-center ${
                               pType === 'COURSE'
-                                ? 'bg-gradient-to-br from-slate-900 via-sky-900 to-sky-700'
-                                : 'bg-gradient-to-br from-rose-600 to-orange-500'
+                                ? 'bg-slate-900 text-white'
+                                : 'bg-baby-50 text-baby-700 dark:bg-baby-500/15 dark:text-baby-300'
                             }`}
                           >
                             {pType === 'COURSE' ? (
-                              <GraduationCap className="h-6 w-6 text-amber-300" />
+                              <GraduationCap className="h-5 w-5 text-baby-300" />
                             ) : (
-                              <FileText className="h-6 w-6 text-white" />
+                              <FileText className="h-5 w-5" />
                             )}
-                            <span className="mt-1 text-[9px] font-extrabold uppercase tracking-wider text-white/90">
-                              {pType === 'COURSE' ? 'MHT-CET' : 'PDF NOTE'}
+                            <span className="mt-1 text-[9px] font-bold uppercase tracking-wider opacity-85">
+                              {pType === 'COURSE' ? 'BATCH' : 'PDF'}
                             </span>
                           </div>
                         }
@@ -348,7 +378,7 @@ export default function AppHomePage() {
 
                     <div className="flex min-w-0 flex-1 flex-col justify-between gap-2">
                       <div>
-                        <p className="line-clamp-2 text-sm font-bold leading-snug text-slate-900 dark:text-white">
+                        <p className="line-clamp-1 text-sm font-bold text-slate-900 dark:text-white">
                           {title}
                         </p>
                         <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
@@ -357,10 +387,10 @@ export default function AppHomePage() {
                       </div>
                       <Link
                         href={getEntitlementHref(item)}
-                        className="inline-flex w-fit items-center gap-1.5 rounded-lg bg-sky-500 px-3.5 py-1.5 text-xs font-semibold text-white shadow-2xs transition active:scale-95 hover:bg-sky-600"
+                        className="inline-flex w-fit items-center gap-1.5 rounded-lg bg-baby-600 px-3 py-1.5 text-xs font-semibold text-white transition active:scale-95 hover:bg-baby-700"
                       >
                         <PlayCircle className="h-3.5 w-3.5" />
-                        Start Learning
+                        Resume
                       </Link>
                     </div>
                   </div>
@@ -375,7 +405,7 @@ export default function AppHomePage() {
                     key={e.id}
                     className={`h-1.5 rounded-full transition-all ${
                       i === activePurchaseIdx
-                        ? 'w-4 bg-sky-600 dark:bg-sky-400'
+                        ? 'w-4 bg-baby-600 dark:bg-baby-400'
                         : 'w-1.5 bg-slate-300 dark:bg-slate-700'
                     }`}
                   />
@@ -384,121 +414,143 @@ export default function AppHomePage() {
             )}
           </div>
         ) : (
-          <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200/85 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:border-slate-800 dark:bg-slate-900 sm:p-4">
             <div className="flex min-w-0 items-center gap-3">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600 dark:bg-sky-950/60 dark:text-sky-300">
-                <Sparkles className="h-6 w-6" />
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-baby-50 text-baby-600 dark:bg-baby-500/15 dark:text-baby-300">
+                <GraduationCap className="h-5 w-5" />
               </div>
               <div className="min-w-0">
                 <p className="text-sm font-bold text-slate-900 dark:text-white">
-                  {profile ? 'Start your MHT-CET batch today' : 'Sign in to access your courses'}
+                  {profile ? 'No active batches yet' : 'Sign in to access your library'}
                 </p>
                 <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
                   {profile
-                    ? 'Unlock courses & watermarked PDFs instantly via UPI.'
-                    : 'View your enrolled courses, PDFs & CBT results.'}
+                    ? 'Unlock MHT-CET batches & chapter PDFs in seconds.'
+                    : 'Your courses, PDFs & mock analytics sync across devices.'}
                 </p>
               </div>
             </div>
             <Link
               href={profile ? '/store' : '/login'}
-              className="shrink-0 rounded-xl bg-sky-500 px-3.5 py-2 text-xs font-semibold text-white shadow-2xs transition active:scale-95 hover:bg-sky-600"
+              className="shrink-0 rounded-lg bg-baby-600 px-3.5 py-2 text-xs font-semibold text-white transition active:scale-95 hover:bg-baby-700"
             >
-              {profile ? 'Open Store' : 'Sign in'}
+              {profile ? 'Explore' : 'Sign in'}
             </Link>
           </div>
         )}
       </section>
 
-      {/* 3. "What do you want to study?" 2x2 Native App Study Grid (Screenshot 1 Bottom Anatomy) */}
+      {/* 6. PW-Style Clean 4x2 "Study Tools" Icon Grid */}
       <section className="space-y-3">
-        <h2 className="text-base font-bold tracking-tight text-slate-900 dark:text-white sm:text-lg">
-          What do you want to study?
+        <h2 className="text-[15px] font-bold tracking-tight text-slate-900 dark:text-white sm:text-base">
+          Study Tools
         </h2>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {STUDY_CATEGORIES.map((cat) => {
-            const Icon = cat.icon;
-            return (
-              <Link
-                key={cat.title}
-                href={cat.href}
-                className={`group relative overflow-hidden rounded-2xl bg-gradient-to-br ${cat.gradient} p-4 text-white shadow-sm transition active:scale-[0.98] hover:shadow-md`}
-              >
-                <div className="pointer-events-none absolute -bottom-4 -right-4 h-16 w-16 rounded-full bg-white/15 blur-lg" />
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/20 backdrop-blur-sm">
-                  <Icon className="h-5 w-5 text-white" />
-                </div>
-                <div className="mt-3">
-                  <p className="text-sm font-bold leading-tight">{cat.title}</p>
-                  <p className="mt-0.5 text-[11px] text-white/85">{cat.subtitle}</p>
-                </div>
-              </Link>
-            );
-          })}
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:border-slate-800 dark:bg-slate-900 sm:p-4">
+          <div className="grid grid-cols-4 gap-x-2 gap-y-4 sm:gap-x-4 sm:gap-y-5">
+            {STUDY_TOOLS.map((tool) => {
+              const Icon = tool.icon;
+              return (
+                <Link
+                  key={tool.title}
+                  href={tool.href}
+                  className="group flex flex-col items-center gap-1.5 text-center transition active:scale-95"
+                >
+                  <span
+                    className={`flex h-11 w-11 items-center justify-center rounded-xl transition group-hover:brightness-95 dark:group-hover:brightness-110 sm:h-12 sm:w-12 ${tool.iconWrap}`}
+                  >
+                    <Icon className="h-5 w-5 sm:h-[22px] sm:w-[22px]" strokeWidth={1.9} />
+                  </span>
+                  <span className="line-clamp-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 sm:text-xs">
+                    {tool.title}
+                  </span>
+                </Link>
+              );
+            })}
+          </div>
         </div>
       </section>
 
-      {/* 4. Popular Courses Feed (Direct 1-Tap Access to Course Overview & Content) */}
+      {/* 7. Popular Batches — Play Store Vertical Batch Cards */}
       <section className="space-y-3">
         <div className="flex items-center justify-between">
-          <h2 className="text-base font-bold tracking-tight text-slate-900 dark:text-white sm:text-lg">
-            Popular MHT-CET Courses
+          <h2 className="text-[15px] font-bold tracking-tight text-slate-900 dark:text-white sm:text-base">
+            Popular Batches
           </h2>
           <Link
             href="/store?tab=courses"
-            className="inline-flex items-center gap-1 text-xs font-semibold text-sky-600 hover:text-sky-700 dark:text-sky-400"
+            className="inline-flex items-center gap-0.5 text-xs font-semibold text-baby-600 hover:text-baby-700 dark:text-baby-400"
           >
-            Browse Store
+            View All
             <ChevronRight className="h-3.5 w-3.5" />
           </Link>
         </div>
 
         {loading ? (
-          <div className="grid gap-3 sm:grid-cols-2">
-            {[0, 1].map((i) => (
-              <div key={i} className="h-24 animate-pulse rounded-2xl bg-slate-200/70 dark:bg-slate-800/70" />
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {[0, 1, 2, 3].map((i) => (
+              <div
+                key={i}
+                className="h-60 animate-pulse rounded-2xl border border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-900"
+              />
             ))}
           </div>
         ) : courses.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-slate-300 bg-white/70 p-6 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900/50">
-            New MHT-CET batches coming soon. Explore Study Notes &amp; CBT Tests meanwhile!
+          <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900/60">
+            New MHT-CET batches coming soon. Explore Study PDFs &amp; CBT Tests meanwhile!
           </div>
         ) : (
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="no-scrollbar flex snap-x snap-mandatory gap-3 overflow-x-auto pb-1 sm:grid sm:grid-cols-2 sm:overflow-visible lg:grid-cols-4">
             {courses.slice(0, 4).map((course) => (
               <Link
                 key={course.id}
                 href={`/courses/${course.id}`}
-                className="flex items-center gap-3.5 rounded-2xl border border-slate-200/85 bg-white p-3.5 shadow-2xs transition active:scale-[0.99] hover:border-sky-300 dark:border-slate-800 dark:bg-slate-900"
+                className="group flex w-[76%] shrink-0 snap-start flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition active:scale-[0.99] hover:border-baby-300 dark:border-slate-800 dark:bg-slate-900 sm:w-auto"
               >
-                <div className="h-16 w-24 shrink-0 overflow-hidden rounded-xl bg-slate-900">
+                <div className="relative aspect-video w-full overflow-hidden bg-slate-900">
                   <MediaThumbnail
                     src={course.thumbnail_url}
                     alt={course.title}
                     className="h-full w-full object-cover"
                     fallback={
-                      <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-slate-900 to-sky-800 text-white">
-                        <GraduationCap className="h-5 w-5 text-sky-300" />
-                        <span className="mt-0.5 text-[9px] font-bold uppercase tracking-wider text-sky-200">
-                          BATCH
+                      <div className="flex h-full w-full flex-col items-center justify-center bg-slate-900 text-white">
+                        <GraduationCap className="h-7 w-7 text-baby-400" />
+                        <span className="mt-1 text-[10px] font-bold uppercase tracking-widest text-slate-300">
+                          {course.academic_programmes?.class_level || 'MHT-CET'}
                         </span>
                       </div>
                     }
                   />
+                  <span
+                    className={`absolute left-2.5 top-2.5 rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                      course.is_free
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-slate-950/75 text-white backdrop-blur-sm'
+                    }`}
+                  >
+                    {course.is_free ? 'Free' : 'MHT-CET'}
+                  </span>
                 </div>
-                <div className="min-w-0 flex-1">
-                  <p className="line-clamp-1 text-sm font-bold text-slate-900 dark:text-white">
-                    {course.title}
-                  </p>
-                  <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
-                    {course.academic_programmes?.name || 'MHT-CET • Videos & PDFs'}
-                  </p>
-                  <div className="mt-1.5 flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-bold text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
-                      {course.is_free ? 'Free' : `₹${course.products?.price_inr ?? 0}`}
+
+                <div className="flex flex-1 flex-col justify-between p-3.5">
+                  <div>
+                    <h3 className="line-clamp-2 text-[14px] font-bold leading-snug text-slate-900 dark:text-white">
+                      {course.title}
+                    </h3>
+                    <p className="mt-1 truncate text-[11px] text-slate-500 dark:text-slate-400">
+                      {course.academic_programmes?.name || 'Lectures & Chapter PDFs'}
+                    </p>
+                  </div>
+
+                  <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5 dark:border-slate-800">
+                    <span className="text-sm font-extrabold tabular-nums text-slate-900 dark:text-white">
+                      {course.is_free ? (
+                        <span className="text-emerald-600 dark:text-emerald-400">Free</span>
+                      ) : (
+                        `₹${course.products?.price_inr ?? 0}`
+                      )}
                     </span>
-                    <span className="text-[11px] font-semibold text-sky-600 dark:text-sky-400">
-                      View Content →
+                    <span className="rounded-lg bg-baby-600 px-3 py-1.5 text-[11px] font-bold text-white transition group-hover:bg-baby-700">
+                      Explore
                     </span>
                   </div>
                 </div>
@@ -508,27 +560,27 @@ export default function AppHomePage() {
         )}
       </section>
 
-      {/* 5. Compact Quick Link to Store Notes & CBT Tests */}
+      {/* 8. Study PDFs Vault Quick Row */}
       {notes.length > 0 && (
         <Link
           href="/store?tab=notes"
-          className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200/85 bg-white px-4 py-3.5 shadow-2xs transition active:scale-[0.99] hover:border-sky-300 dark:border-slate-800 dark:bg-slate-900"
+          className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white px-4 py-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition active:scale-[0.99] hover:border-baby-300 dark:border-slate-800 dark:bg-slate-900"
         >
           <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-baby-50 text-baby-600 dark:bg-baby-500/15 dark:text-baby-300">
               <FileText className="h-5 w-5" />
             </div>
             <div className="min-w-0">
               <p className="text-sm font-bold text-slate-900 dark:text-white">
-                Protected Study PDFs &amp; Chapter Notes
+                Study PDFs &amp; Formula Sheets
               </p>
-              <p className="truncate text-[11px] text-slate-500">
-                {notes.length}+ notes &amp; formula sheets available inside Store
+              <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                {notes.length}+ protected chapter notes inside Store
               </p>
             </div>
           </div>
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
-            Store <ChevronRight className="h-3.5 w-3.5" />
+          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-baby-200 bg-baby-50 px-3 py-1.5 text-xs font-bold text-baby-700 dark:border-baby-500/30 dark:bg-baby-500/15 dark:text-baby-300">
+            Open <ChevronRight className="h-3.5 w-3.5" />
           </span>
         </Link>
       )}

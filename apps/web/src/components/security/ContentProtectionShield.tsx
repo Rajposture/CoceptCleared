@@ -293,7 +293,7 @@ export function ContentProtectionShield() {
         <div
           aria-live="assertive"
           onClick={() => setCurtainVisible(false)}
-          className="fixed inset-0 z-[9999] flex flex-col items-center justify-center bg-slate-950/98 px-6 text-center text-white backdrop-blur-2xl"
+          className="fixed inset-0 z-[9999] flex flex-col items-center justify-center bg-slate-950/[0.98] px-6 text-center text-white backdrop-blur-2xl"
         >
           <div className="flex h-16 w-16 items-center justify-center rounded-3xl bg-rose-500/15 text-rose-400 ring-1 ring-rose-500/30">
             <EyeOff className="h-8 w-8" />

@@ -2,17 +2,14 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   ArrowRight,
   CalendarClock,
-  Flame,
   Pencil,
   RotateCcw,
   Target,
   Trophy,
   X,
-  Zap,
 } from 'lucide-react';
 import { cachedApiRequest } from '@/lib/api';
 
@@ -35,14 +32,6 @@ interface TargetCountdownCardProps {
   targetYear?: number | null;
   variant?: 'full' | 'compact';
 }
-
-const URGENCY_LINES = [
-  'Every second you scroll, 1,000+ MHT-CET aspirants are solving PYQs.',
-  'COEP, VJTI & SPIT seats are won in these exact ticking seconds.',
-  'Time never pauses — finish 1 chapter PDF or 1 CBT mock right now.',
-  '99+ percentile is not luck. It is built while others waste today.',
-  'Close distractions. Every 10 minutes saved today boosts your rank.',
-];
 
 function formatCetStreamSuffix(targetExam?: string | null): string {
   if (targetExam === 'MHT_CET_PCB') return 'PCB';
@@ -84,138 +73,53 @@ function computeRemaining(targetMs: number, nowMs: number) {
   return { diff, days, hours, minutes, seconds };
 }
 
-function getPhaseBadge(days: number): { label: string; tip: string } {
+function getPhaseLabel(days: number): { label: string; tip: string } {
   if (days <= 0) {
-    return { label: 'EXAM DAY', tip: 'Stay calm, trust your hard work, and dominate the CBT paper!' };
+    return { label: 'Exam Day', tip: 'Stay calm and trust your preparation.' };
   }
   if (days <= 30) {
-    return { label: 'CRITICAL SPRINT', tip: 'Final 30 days — full-length CBT mocks + formula sheets daily!' };
+    return { label: 'Final Sprint', tip: 'Daily full-length CBT mocks & formula revision.' };
   }
   if (days <= 90) {
-    return { label: 'HIGH ALERT', tip: 'Under 90 days left — crush high-weightage chapters & PYQs!' };
+    return { label: '90-Day Push', tip: 'Prioritize high-weightage chapters & PYQs.' };
   }
-  return { label: 'CLOCK TICKING', tip: 'Every hour counts — finish 1 lecture, 1 PDF & 20 MCQs today.' };
+  return { label: 'On Track', tip: 'Aim for 1 lecture, 1 chapter PDF & 20 MCQs daily.' };
 }
 
-/** Mechanical rolling counter tile inspired by ReactBits Counter + Framer Motion */
-function RollingDigitTile({
+function DigitCell({
   value,
   label,
-  tone = 'neutral',
+  highlight = false,
   compact = false,
-  reducedMotion = false,
 }: {
   value: string;
   label: string;
-  tone?: 'gold' | 'urgent' | 'neutral';
+  highlight?: boolean;
   compact?: boolean;
-  reducedMotion?: boolean;
 }) {
-  const boxStyles =
-    tone === 'gold'
-      ? 'border-amber-400/45 bg-gradient-to-b from-amber-400/20 to-amber-500/5 shadow-[0_0_20px_-6px_rgba(251,191,36,0.45)]'
-      : tone === 'urgent'
-        ? 'border-rose-500/50 bg-gradient-to-b from-rose-500/25 to-rose-950/30 shadow-[0_0_22px_-6px_rgba(244,63,94,0.55)]'
-        : 'border-white/12 bg-white/[0.06]';
-
-  const digitStyles =
-    tone === 'gold'
-      ? 'text-amber-300'
-      : tone === 'urgent'
-        ? 'text-rose-300'
-        : 'text-white';
-
-  const labelStyles =
-    tone === 'gold'
-      ? 'text-amber-200/85'
-      : tone === 'urgent'
-        ? 'text-rose-200/90'
-        : 'text-slate-400';
-
   return (
     <div
-      className={`relative overflow-hidden rounded-2xl border text-center backdrop-blur-md ${boxStyles} ${
-        compact ? 'px-1.5 py-2.5' : 'px-2 py-3 sm:py-4'
-      }`}
+      className={`rounded-xl border text-center ${
+        highlight
+          ? 'border-baby-200 bg-baby-50/80 dark:border-baby-500/30 dark:bg-baby-500/15'
+          : 'border-slate-200/80 bg-slate-50/80 dark:border-slate-800 dark:bg-slate-800/50'
+      } ${compact ? 'px-1.5 py-2' : 'px-2 py-3'}`}
     >
-      {/* Subtle mechanical split-flap center crease */}
-      <div className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-black/25" />
       <div
-        className={`relative flex items-center justify-center overflow-hidden ${
-          compact ? 'h-6 sm:h-7' : 'h-7 sm:h-10'
-        }`}
+        className={`font-bold leading-none tracking-tight tabular-nums ${
+          highlight ? 'text-baby-700 dark:text-baby-300' : 'text-slate-900 dark:text-white'
+        } ${compact ? 'text-lg sm:text-xl' : 'text-2xl sm:text-3xl'}`}
       >
-        {reducedMotion ? (
-          <span
-            className={`font-black leading-none tracking-tight tabular-nums ${digitStyles} ${
-              compact ? 'text-lg sm:text-xl' : 'text-xl sm:text-3xl'
-            }`}
-          >
-            {value}
-          </span>
-        ) : (
-          <AnimatePresence mode="popLayout" initial={false}>
-            <motion.span
-              key={value}
-              initial={{ y: -14, opacity: 0, filter: 'blur(3px)' }}
-              animate={{ y: 0, opacity: 1, filter: 'blur(0px)' }}
-              exit={{ y: 14, opacity: 0, filter: 'blur(3px)' }}
-              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-              className={`inline-block font-black leading-none tracking-tight tabular-nums ${digitStyles} ${
-                compact ? 'text-lg sm:text-xl' : 'text-xl sm:text-3xl'
-              }`}
-            >
-              {value}
-            </motion.span>
-          </AnimatePresence>
-        )}
+        {value}
       </div>
       <div
-        className={`mt-1 font-extrabold uppercase tracking-widest ${labelStyles} ${
-          compact ? 'text-[8px] sm:text-[9px]' : 'text-[9px] sm:text-[10px]'
-        }`}
+        className={`mt-1 font-semibold uppercase tracking-wider ${
+          highlight ? 'text-baby-600/80 dark:text-baby-400' : 'text-slate-500 dark:text-slate-400'
+        } ${compact ? 'text-[9px]' : 'text-[10px]'}`}
       >
         {label}
       </div>
     </div>
-  );
-}
-
-/** ReactBits-style ambient sweeping light border + subtle urgency glow */
-function UrgencyMotionBackdrop({ reducedMotion }: { reducedMotion: boolean }) {
-  return (
-    <>
-      {/* Moving crimson-amber top beam (ReactBits StarBorder effect) */}
-      {!reducedMotion && (
-        <motion.div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-transparent via-rose-500 via-50% to-transparent opacity-90"
-          animate={{ x: ['-100%', '100%'] }}
-          transition={{ duration: 3.2, repeat: Infinity, ease: 'linear' }}
-        />
-      )}
-      {!reducedMotion && (
-        <motion.div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-gradient-to-r from-transparent via-amber-400 via-50% to-transparent opacity-80"
-          animate={{ x: ['100%', '-100%'] }}
-          transition={{ duration: 4.1, repeat: Infinity, ease: 'linear' }}
-        />
-      )}
-      {/* Pulsing ambient danger-amber radial orbs */}
-      <motion.div
-        aria-hidden="true"
-        className="pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full bg-rose-600/25 blur-3xl"
-        animate={reducedMotion ? undefined : { scale: [1, 1.18, 1], opacity: [0.22, 0.38, 0.22] }}
-        transition={{ duration: 3.6, repeat: Infinity, ease: 'easeInOut' }}
-      />
-      <motion.div
-        aria-hidden="true"
-        className="pointer-events-none absolute -bottom-12 -left-8 h-36 w-36 rounded-full bg-amber-500/20 blur-3xl"
-        animate={reducedMotion ? undefined : { scale: [1.1, 0.95, 1.1], opacity: [0.18, 0.3, 0.18] }}
-        transition={{ duration: 4.5, repeat: Infinity, ease: 'easeInOut' }}
-      />
-    </>
   );
 }
 
@@ -225,10 +129,8 @@ export function TargetCountdownCard({
   targetYear,
   variant = 'full',
 }: TargetCountdownCardProps) {
-  const prefersReducedMotion = Boolean(useReducedMotion());
   const [mounted, setMounted] = useState(false);
   const [nowMs, setNowMs] = useState<number>(0);
-  const [quoteIndex, setQuoteIndex] = useState(0);
   const [officialSchedule, setOfficialSchedule] = useState<ExamSchedulePayload | null>(null);
   const [custom, setCustom] = useState<CustomCountdownOverride | null>(null);
   const [editing, setEditing] = useState(false);
@@ -238,7 +140,6 @@ export function TargetCountdownCard({
 
   const storageKey = userId ? `cc_target_countdown_${userId}` : 'cc_target_countdown_guest';
 
-  // Client-only hydration mount, live 1-second timer, and rotating wake-up lines
   useEffect(() => {
     setMounted(true);
     setNowMs(Date.now());
@@ -259,14 +160,7 @@ export function TargetCountdownCard({
       setNowMs(Date.now());
     }, 1000);
 
-    const quoteId = window.setInterval(() => {
-      setQuoteIndex((i) => (i + 1) % URGENCY_LINES.length);
-    }, 6500);
-
-    return () => {
-      window.clearInterval(secId);
-      window.clearInterval(quoteId);
-    };
+    return () => window.clearInterval(secId);
   }, [storageKey]);
 
   useEffect(() => {
@@ -286,7 +180,6 @@ export function TargetCountdownCard({
       };
     }
 
-    // Always use Admin's official MHT-CET countdown schedule when configured and upcoming
     if (officialSchedule?.targetDate) {
       const officialMs = new Date(officialSchedule.targetDate).getTime();
       if (!Number.isNaN(officialMs) && (!mounted || officialMs > nowMs)) {
@@ -316,12 +209,9 @@ export function TargetCountdownCard({
       ? computeRemaining(targetMs, nowMs)
       : { diff: 0, days: 0, hours: 0, minutes: 0, seconds: 0 };
 
-  const phase = getPhaseBadge(remaining.days);
-  const activeQuote = URGENCY_LINES[quoteIndex];
-
-  // Visual urgency progress across a 365-day prep cycle (shows % of prep year ALREADY GONE!)
+  const phase = getPhaseLabel(remaining.days);
   const cycleProgressPercent = mounted
-    ? Math.max(8, Math.min(100, Math.round(((365 - Math.min(365, remaining.days)) / 365) * 100)))
+    ? Math.max(4, Math.min(100, Math.round(((365 - Math.min(365, remaining.days)) / 365) * 100)))
     : 25;
 
   const openEditor = () => {
@@ -364,157 +254,82 @@ export function TargetCountdownCard({
   const secStr = mounted ? String(remaining.seconds).padStart(2, '0') : '--';
 
   /* =========================================================================
-     COMPACT VARIANT (App Home — High-Urgency Live Flip-Clock With Seconds)
+     COMPACT VARIANT (Home Screen — Clean Elevated Exam Tracker Strip)
      ========================================================================= */
   if (variant === 'compact') {
     return (
       <Link
         href="/dashboard"
-        className="group relative block overflow-hidden rounded-3xl border border-rose-500/30 bg-gradient-to-br from-[#070B14] via-[#111526] to-[#1D0F1D] p-4 text-white shadow-[0_14px_34px_-12px_rgba(15,23,42,0.75)] transition active:scale-[0.99]"
+        className="group block rounded-2xl border border-slate-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition active:scale-[0.99] hover:border-baby-300 dark:border-slate-800 dark:bg-slate-900"
       >
-        <UrgencyMotionBackdrop reducedMotion={prefersReducedMotion} />
-
-        {/* Header Row: Pulsing Flame + Shiny Exam Title + Live Ticking Pill */}
-        <div className="relative flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2.5">
-            <motion.span
-              animate={prefersReducedMotion ? undefined : { scale: [1, 1.08, 1] }}
-              transition={{ duration: 1.8, repeat: Infinity, ease: 'easeInOut' }}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-rose-500/30 to-amber-500/20 text-amber-300 ring-1 ring-amber-400/40"
-            >
-              <Flame className="h-5 w-5" />
-            </motion.span>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-baby-50 text-baby-600 ring-1 ring-baby-100 dark:bg-baby-500/15 dark:text-baby-300 dark:ring-baby-500/20">
+              <CalendarClock className="h-4.5 w-4.5" />
+            </span>
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="cc-shiny-text truncate bg-gradient-to-r from-white via-amber-200 to-rose-300 bg-clip-text text-sm font-black tracking-tight text-transparent sm:text-base">
-                  {effective.examTitle}
-                </span>
-              </div>
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-rose-300/90">
-                Goal: {effective.targetGoal} • Don&apos;t waste today
+              <p className="truncate text-sm font-bold text-slate-900 dark:text-white">
+                {effective.examTitle}
+              </p>
+              <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                Target: {effective.targetGoal}
               </p>
             </div>
           </div>
 
-          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-[9px] font-black uppercase tracking-wider text-rose-200">
-            <span className="relative flex h-2 w-2">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-400 opacity-85" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-rose-500" />
-            </span>
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+            <span className="h-1.5 w-1.5 rounded-full bg-baby-600 dark:bg-baby-400" />
             {phase.label}
           </span>
         </div>
 
-        {/* 4-Column Mechanical Live Countdown (DAYS | HRS | MIN | SEC) */}
-        <div className="relative mt-3.5 grid grid-cols-4 gap-2 sm:gap-2.5">
-          <RollingDigitTile
-            value={daysStr}
-            label="Days"
-            tone="gold"
-            compact
-            reducedMotion={prefersReducedMotion}
-          />
-          <RollingDigitTile
-            value={hrsStr}
-            label="Hours"
-            tone="neutral"
-            compact
-            reducedMotion={prefersReducedMotion}
-          />
-          <RollingDigitTile
-            value={minStr}
-            label="Mins"
-            tone="neutral"
-            compact
-            reducedMotion={prefersReducedMotion}
-          />
-          <RollingDigitTile
-            value={secStr}
-            label="Secs"
-            tone="urgent"
-            compact
-            reducedMotion={prefersReducedMotion}
-          />
+        <div className="mt-3 grid grid-cols-4 gap-2">
+          <DigitCell value={daysStr} label="Days" highlight compact />
+          <DigitCell value={hrsStr} label="Hrs" compact />
+          <DigitCell value={minStr} label="Min" compact />
+          <DigitCell value={secStr} label="Sec" compact />
         </div>
 
-        {/* Rotating High-Urgency Wake-Up Quote + Time Gone Meter */}
-        <div className="relative mt-3.5 space-y-2">
-          <div className="min-h-[28px] overflow-hidden">
-            {prefersReducedMotion ? (
-              <p className="flex items-center gap-1.5 text-[11px] font-medium leading-snug text-slate-200">
-                <Zap className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-                <span>{activeQuote}</span>
-              </p>
-            ) : (
-              <AnimatePresence mode="wait">
-                <motion.p
-                  key={quoteIndex}
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.3 }}
-                  className="flex items-center gap-1.5 text-[11px] font-medium leading-snug text-slate-200"
-                >
-                  <Zap className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-                  <span>{activeQuote}</span>
-                </motion.p>
-              </AnimatePresence>
-            )}
+        <div className="mt-3 flex items-center justify-between gap-3">
+          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+            <div
+              className="h-full rounded-full bg-baby-600 transition-all duration-300 dark:bg-baby-500"
+              style={{ width: `${cycleProgressPercent}%` }}
+            />
           </div>
-
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-[10px] font-bold">
-              <span className="uppercase tracking-wider text-rose-300/90">
-                {cycleProgressPercent}% of prep year already gone
-              </span>
-              <span className="inline-flex items-center gap-1 text-amber-300 group-hover:translate-x-0.5 transition-transform">
-                Dashboard <ArrowRight className="h-3 w-3" />
-              </span>
-            </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-              <motion.div
-                initial={{ width: 0 }}
-                animate={{ width: `${cycleProgressPercent}%` }}
-                transition={{ duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
-                className="h-full rounded-full bg-gradient-to-r from-amber-400 via-orange-500 to-rose-500 shadow-[0_0_12px_rgba(244,63,94,0.8)]"
-              />
-            </div>
-          </div>
+          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-baby-600 group-hover:underline dark:text-baby-400">
+            Track Progress <ArrowRight className="h-3 w-3" />
+          </span>
         </div>
       </Link>
     );
   }
 
   /* =========================================================================
-     FULL VARIANT (Student Dashboard — Command-Center Motivation Clock)
+     FULL VARIANT (Student Dashboard — Clean Target Planner Card)
      ========================================================================= */
   return (
-    <section className="relative overflow-hidden rounded-3xl border border-rose-500/30 bg-gradient-to-br from-[#070B14] via-[#111526] to-[#1D0F1D] p-4 text-white shadow-[0_18px_42px_-16px_rgba(15,23,42,0.85)] sm:p-6">
-      <UrgencyMotionBackdrop reducedMotion={prefersReducedMotion} />
-
-      <div className="relative flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 space-y-1.5">
+    <section className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:border-slate-800 dark:bg-slate-900 sm:p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/40 bg-rose-500/15 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-rose-200">
-              <span className="relative flex h-2 w-2">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-400 opacity-85" />
-                <span className="relative inline-flex h-2 w-2 rounded-full bg-rose-500" />
-              </span>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-baby-50 px-2.5 py-0.5 text-[10.5px] font-bold text-baby-700 ring-1 ring-baby-100 dark:bg-baby-500/15 dark:text-baby-300 dark:ring-baby-500/20">
+              <span className="h-1.5 w-1.5 rounded-full bg-baby-600 dark:bg-baby-400" />
               {phase.label}
             </span>
-            <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/15 px-2.5 py-0.5 text-[10px] font-bold text-amber-200 ring-1 ring-amber-400/30">
+            <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[10.5px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
               <Target className="h-3 w-3" />
-              Goal: {effective.targetGoal}
+              {effective.targetGoal}
             </span>
           </div>
-          <h2 className="cc-shiny-text bg-gradient-to-r from-white via-amber-200 to-rose-300 bg-clip-text text-xl font-black tracking-tight text-transparent sm:text-2xl">
-            {effective.examTitle} Countdown
+          <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white sm:text-xl">
+            {effective.examTitle}
           </h2>
-          <p className="flex items-center gap-1.5 text-xs text-slate-300">
-            <CalendarClock className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+          <p className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+            <CalendarClock className="h-3.5 w-3.5 shrink-0" />
             <span>
-              Exam Day:{' '}
-              <strong className="text-white">
+              Exam date:{' '}
+              <strong className="font-semibold text-slate-700 dark:text-slate-200">
                 {mounted && !Number.isNaN(targetMs)
                   ? new Date(targetMs).toLocaleDateString('en-IN', {
                       day: 'numeric',
@@ -530,106 +345,54 @@ export function TargetCountdownCard({
         <button
           type="button"
           onClick={() => (editing ? setEditing(false) : openEditor())}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-sm transition hover:bg-white/20"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
         >
           {editing ? <X className="h-3.5 w-3.5" /> : <Pencil className="h-3.5 w-3.5" />}
-          {editing ? 'Close' : 'Edit Target'}
+          {editing ? 'Close' : 'Edit'}
         </button>
       </div>
 
-      {/* Live 4-Unit Mechanical Flip Countdown Grid */}
-      <div className="relative mt-4 grid grid-cols-4 gap-2 sm:gap-3">
-        <RollingDigitTile
-          value={daysStr}
-          label="Days"
-          tone="gold"
-          reducedMotion={prefersReducedMotion}
-        />
-        <RollingDigitTile
-          value={hrsStr}
-          label="Hours"
-          tone="neutral"
-          reducedMotion={prefersReducedMotion}
-        />
-        <RollingDigitTile
-          value={minStr}
-          label="Mins"
-          tone="neutral"
-          reducedMotion={prefersReducedMotion}
-        />
-        <RollingDigitTile
-          value={secStr}
-          label="Secs"
-          tone="urgent"
-          reducedMotion={prefersReducedMotion}
-        />
+      <div className="mt-4 grid grid-cols-4 gap-2.5">
+        <DigitCell value={daysStr} label="Days" highlight />
+        <DigitCell value={hrsStr} label="Hours" />
+        <DigitCell value={minStr} label="Mins" />
+        <DigitCell value={secStr} label="Secs" />
       </div>
 
-      {/* Rotating Reality-Check Quote + Urgency Progress + Instant Action */}
-      <div className="relative mt-4 space-y-3">
-        <div className="min-h-[22px] overflow-hidden">
-          {prefersReducedMotion ? (
-            <p className="flex items-center gap-1.5 text-xs font-semibold text-amber-100">
-              <Zap className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-              <span>{activeQuote}</span>
-            </p>
-          ) : (
-            <AnimatePresence mode="wait">
-              <motion.p
-                key={quoteIndex}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.3 }}
-                className="flex items-center gap-1.5 text-xs font-semibold text-amber-100"
-              >
-                <Zap className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-                <span>{activeQuote}</span>
-              </motion.p>
-            </AnimatePresence>
-          )}
+      <div className="mt-4 space-y-2.5 border-t border-slate-100 pt-3.5 dark:border-slate-800">
+        <div className="flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400">
+          <span>{cycleProgressPercent}% of prep year completed</span>
+          <span className="font-bold tabular-nums text-slate-700 dark:text-slate-200">
+            {mounted ? `${remaining.days} days left` : 'Syncing...'}
+          </span>
         </div>
-
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-[11px] font-bold">
-            <span className="uppercase tracking-wider text-rose-300">
-              {cycleProgressPercent}% of prep cycle elapsed
-            </span>
-            <span className="tabular-nums text-amber-300">
-              {mounted ? `${remaining.days} days left` : 'Syncing...'}
-            </span>
-          </div>
-          <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
-            <motion.div
-              initial={{ width: 0 }}
-              animate={{ width: `${cycleProgressPercent}%` }}
-              transition={{ duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
-              className="h-full rounded-full bg-gradient-to-r from-amber-400 via-orange-500 to-rose-500 shadow-[0_0_14px_rgba(244,63,94,0.8)]"
-            />
-          </div>
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+          <div
+            className="h-full rounded-full bg-baby-600 transition-all duration-300 dark:bg-baby-500"
+            style={{ width: `${cycleProgressPercent}%` }}
+          />
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <span className="text-[11px] text-slate-400">{phase.tip}</span>
+          <span className="text-xs text-slate-500 dark:text-slate-400">{phase.tip}</span>
           <Link
-            href="/tests"
-            className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 px-4 py-2 text-xs font-black text-slate-950 shadow-md transition active:scale-95 hover:from-amber-300 hover:to-orange-400"
+            href="/store?tab=tests"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-baby-600 px-3.5 py-2 text-xs font-bold text-white transition active:scale-95 hover:bg-baby-700"
           >
             <Trophy className="h-3.5 w-3.5" />
-            Take CBT Mock Now
+            Take CBT Mock
           </Link>
         </div>
       </div>
 
-      {/* Inline Personal Target Editor */}
       {editing && (
         <form
           onSubmit={handleSaveCustom}
-          className="relative mt-4 space-y-3 rounded-2xl border border-white/15 bg-slate-950/85 p-3.5 backdrop-blur-md"
+          className="mt-4 space-y-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 dark:border-slate-700 dark:bg-slate-950/60"
         >
           <div className="grid gap-2.5 sm:grid-cols-3">
             <div>
-              <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                 Exam Title
               </label>
               <input
@@ -639,11 +402,11 @@ export function TargetCountdownCard({
                 value={draftTitle}
                 onChange={(e) => setDraftTitle(e.target.value)}
                 placeholder="MHT-CET 2027 (PCM)"
-                className="mt-1 w-full rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-400 outline-none focus:border-amber-400"
+                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-baby-500 dark:border-slate-700 dark:bg-slate-900"
               />
             </div>
             <div>
-              <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                 Exam Date
               </label>
               <input
@@ -651,11 +414,11 @@ export function TargetCountdownCard({
                 required
                 value={draftDate}
                 onChange={(e) => setDraftDate(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-xs text-white outline-none focus:border-amber-400"
+                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-baby-500 dark:border-slate-700 dark:bg-slate-900"
               />
             </div>
             <div>
-              <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                 Score / Percentile Goal
               </label>
               <input
@@ -664,7 +427,7 @@ export function TargetCountdownCard({
                 value={draftGoal}
                 onChange={(e) => setDraftGoal(e.target.value)}
                 placeholder="99.5+ Percentile"
-                className="mt-1 w-full rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-400 outline-none focus:border-amber-400"
+                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-baby-500 dark:border-slate-700 dark:bg-slate-900"
               />
             </div>
           </div>
@@ -673,17 +436,17 @@ export function TargetCountdownCard({
               <button
                 type="button"
                 onClick={handleResetCustom}
-                className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-300 hover:text-white"
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900 dark:text-slate-300"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 Reset to Official Date
               </button>
             ) : (
-              <span className="text-[11px] text-slate-400">Saved privately on your device</span>
+              <span className="text-[11px] text-slate-500">Saved locally on this device</span>
             )}
             <button
               type="submit"
-              className="rounded-xl bg-amber-400 px-4 py-1.5 text-xs font-extrabold text-slate-950 transition hover:bg-amber-300"
+              className="rounded-lg bg-baby-600 px-4 py-1.5 text-xs font-bold text-white transition hover:bg-baby-700"
             >
               Save Target
             </button>

@@ -49,7 +49,7 @@ const FALLBACK_STORIES: StoryItem[] = [
     ctaLabel: 'Open CBT Tests',
     ctaHref: '/store?tab=tests',
     isPinned: true,
-    gradient: 'from-baby-600 via-blue-600 to-indigo-700',
+    gradient: 'from-baby-700 to-baby-500',
     icon: Flame,
   },
   {
@@ -60,7 +60,7 @@ const FALLBACK_STORIES: StoryItem[] = [
     ctaLabel: 'Browse Courses',
     ctaHref: '/store?tab=courses',
     isPinned: false,
-    gradient: 'from-sky-500 via-blue-500 to-cyan-600',
+    gradient: 'from-slate-900 to-baby-700',
     icon: GraduationCap,
   },
   {
@@ -71,7 +71,7 @@ const FALLBACK_STORIES: StoryItem[] = [
     ctaLabel: 'Explore PDFs',
     ctaHref: '/store?tab=notes',
     isPinned: false,
-    gradient: 'from-indigo-600 via-blue-600 to-sky-600',
+    gradient: 'from-baby-700 to-slate-900',
     icon: BookOpen,
   },
   {
@@ -82,7 +82,7 @@ const FALLBACK_STORIES: StoryItem[] = [
     ctaLabel: 'View Mistakes',
     ctaHref: '/dashboard?tab=mistakes',
     isPinned: false,
-    gradient: 'from-teal-600 via-cyan-600 to-baby-600',
+    gradient: 'from-baby-600 to-baby-700',
     icon: Trophy,
   },
   {
@@ -93,16 +93,15 @@ const FALLBACK_STORIES: StoryItem[] = [
     ctaLabel: 'Open Mentor Chat',
     ctaHref: '/chat',
     isPinned: false,
-    gradient: 'from-blue-600 via-baby-600 to-sky-500',
+    gradient: 'from-slate-800 to-baby-600',
     icon: MessageSquare,
   },
 ];
 
 const STORY_GRADIENTS = [
-  'from-baby-600 via-blue-600 to-indigo-700',
-  'from-sky-600 via-baby-500 to-cyan-600',
-  'from-indigo-600 via-violet-600 to-blue-700',
-  'from-cyan-600 via-teal-600 to-baby-600',
+  'from-baby-700 to-baby-500',
+  'from-slate-900 to-baby-700',
+  'from-baby-600 to-baby-700',
 ];
 
 function shortLabel(title: string): string {
@@ -257,24 +256,28 @@ export function StoryCirclesBar() {
               className="group flex shrink-0 flex-col items-center gap-1.5 text-center transition active:scale-95"
             >
               <span
-                className={`relative flex h-16 w-16 items-center justify-center rounded-full p-[2.5px] ${
+                className={`relative flex h-14 w-14 items-center justify-center rounded-full p-[2px] ${
                   isSeen
-                    ? 'bg-slate-200 dark:bg-slate-700'
-                    : 'bg-gradient-to-tr from-baby-600 via-sky-400 to-indigo-500 shadow-sm'
+                    ? 'bg-slate-200 dark:bg-slate-800'
+                    : 'bg-baby-500'
                 }`}
               >
                 <span
-                  className={`flex h-full w-full items-center justify-center rounded-full border-2 border-white bg-gradient-to-br ${story.gradient} text-white dark:border-slate-950`}
+                  className={`flex h-full w-full items-center justify-center rounded-full border-2 border-[#F4F6FA] dark:border-[#090E1A] ${
+                    isSeen
+                      ? 'bg-white text-slate-500 dark:bg-slate-900 dark:text-slate-400'
+                      : 'bg-white text-baby-600 dark:bg-slate-900 dark:text-baby-300'
+                  }`}
                 >
-                  <Icon className="h-6 w-6 transition-transform duration-200 group-hover:scale-110" />
+                  <Icon className="h-5 w-5 transition-transform duration-150 group-hover:scale-110" />
                 </span>
                 {story.isPinned && (
-                  <span className="absolute -bottom-0.5 rounded-full bg-amber-400 px-1.5 py-[1px] text-[8px] font-black uppercase tracking-wider text-slate-950 ring-2 ring-white dark:ring-slate-950">
+                  <span className="absolute -bottom-0.5 rounded-full bg-baby-600 px-1.5 py-[1px] text-[8px] font-bold uppercase tracking-wider text-white ring-2 ring-[#F4F6FA] dark:ring-[#090E1A]">
                     NEW
                   </span>
                 )}
               </span>
-              <span className="max-w-[68px] truncate text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+              <span className="max-w-[66px] truncate text-[11px] font-medium text-slate-700 dark:text-slate-300">
                 {story.label}
               </span>
             </button>

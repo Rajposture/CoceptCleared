@@ -19,7 +19,17 @@ const config: Config = {
           500: '#0ea5e9',
           600: '#0284c7',
           700: '#0369a1',
+          800: '#075985',
+          900: '#0c4a6e',
+          950: '#082f49',
         },
+      },
+      spacing: {
+        4.5: '1.125rem',
+      },
+      boxShadow: {
+        '2xs': '0 1px 1px 0 rgb(15 23 42 / 0.04)',
+        xs: '0 1px 2px 0 rgb(15 23 42 / 0.06)',
       },
       fontFamily: {
         sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'SF Pro Display', 'Segoe UI', 'sans-serif'],
