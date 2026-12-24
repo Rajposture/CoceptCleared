@@ -131,7 +131,11 @@ studentsRouter.get('/progress', requireAuth, async (req, res, next) => {
           .eq('user_id', req.user!.id)
           .eq('status', 'ACTIVE')
           .or(`expires_at.is.null,expires_at.gt.${nowIso}`),
-        supabaseAdmin.from('lesson_progress').select('*').eq('user_id', req.user!.id),
+        supabaseAdmin
+          .from('lesson_progress')
+          .select('*')
+          .eq('user_id', req.user!.id)
+          .order('updated_at', { ascending: false }),
         supabaseAdmin
           .from('test_results')
           .select('*, tests(title, exam_type)')
@@ -147,11 +151,122 @@ studentsRouter.get('/progress', requireAuth, async (req, res, next) => {
           .limit(5),
       ]);
 
+    const lpRows = lessonProgress ?? [];
+    const enrollmentRows = enrollments ?? [];
+
+    // Compute per-course syllabus completion % for every enrolled course
+    const enrolledCourseIds = Array.from(
+      new Set(enrollmentRows.map((e) => e.course_id as string).filter(Boolean))
+    );
+    const completedLessonIds = new Set(
+      lpRows.filter((p) => Boolean(p.is_completed)).map((p) => p.lesson_id as string)
+    );
+
+    const courseProgress: Array<{
+      courseId: string;
+      completedLessons: number;
+      totalLessons: number;
+      percentComplete: number;
+    }> = [];
+
+    if (enrolledCourseIds.length > 0) {
+      const { data: moduleRows } = await supabaseAdmin
+        .from('course_modules')
+        .select('id, course_id, lessons(id, status)')
+        .in('course_id', enrolledCourseIds);
+
+      const totalsByCourse = new Map<string, { total: number; completed: number }>();
+      for (const cid of enrolledCourseIds) {
+        totalsByCourse.set(cid, { total: 0, completed: 0 });
+      }
+      for (const mod of moduleRows ?? []) {
+        const entry = totalsByCourse.get(mod.course_id as string);
+        if (!entry) continue;
+        const lessons = Array.isArray(mod.lessons) ? (mod.lessons as Array<{ id: string; status?: string }>) : [];
+        for (const l of lessons) {
+          if (l.status && l.status !== 'PUBLISHED') continue;
+          entry.total += 1;
+          if (completedLessonIds.has(l.id)) {
+            entry.completed += 1;
+          }
+        }
+      }
+
+      for (const [courseId, stats] of totalsByCourse.entries()) {
+        const percentComplete =
+          stats.total > 0 ? Math.min(100, Math.round((stats.completed / stats.total) * 100)) : 0;
+        courseProgress.push({
+          courseId,
+          completedLessons: stats.completed,
+          totalLessons: stats.total,
+          percentComplete,
+        });
+      }
+    }
+
+    // Resolve Continue Watching card strictly from the student's active, PUBLISHED enrolled courses
+    let lastWatchedLesson: {
+      lessonId: string;
+      lessonTitle: string;
+      courseId: string;
+      courseTitle: string;
+      courseThumbnailUrl: string | null;
+      completionPercent: number;
+      isCompleted: boolean;
+      lastPositionSeconds: number;
+      updatedAt: string;
+    } | null = null;
+
+    if (lpRows.length > 0 && enrolledCourseIds.length > 0) {
+      const enrolledSet = new Set(enrolledCourseIds);
+      const recentLessonIds = lpRows.slice(0, 15).map((r) => r.lesson_id as string).filter(Boolean);
+      const { data: lessonMetaRows } = await supabaseAdmin
+        .from('lessons')
+        .select('id, title, status, course_modules(course_id, courses(id, title, thumbnail_url, status))')
+        .in('id', recentLessonIds)
+        .eq('status', 'PUBLISHED');
+
+      const metaByLessonId = new Map(
+        (lessonMetaRows ?? []).map((lm) => [lm.id as string, lm])
+      );
+
+      for (const lp of lpRows.slice(0, 15)) {
+        const lessonMeta = metaByLessonId.get(lp.lesson_id as string);
+        if (!lessonMeta) continue;
+        const mod = Array.isArray(lessonMeta.course_modules)
+          ? lessonMeta.course_modules[0]
+          : lessonMeta.course_modules;
+        const modObj = mod as {
+          course_id?: string;
+          courses?: { id?: string; title?: string; thumbnail_url?: string | null; status?: string } | Array<{ id?: string; title?: string; thumbnail_url?: string | null; status?: string }>;
+        } | null;
+        const courseObj = Array.isArray(modObj?.courses) ? modObj?.courses[0] : modObj?.courses;
+        const cid = courseObj?.id || modObj?.course_id;
+        if (!cid || !enrolledSet.has(cid)) continue;
+        if (courseObj?.status && courseObj.status !== 'PUBLISHED') continue;
+
+        lastWatchedLesson = {
+          lessonId: lessonMeta.id as string,
+          lessonTitle: String(lessonMeta.title || 'Continue Lesson'),
+          courseId: cid,
+          courseTitle: String(courseObj?.title || 'Enrolled Course'),
+          courseThumbnailUrl: courseObj?.thumbnail_url ?? null,
+          completionPercent: Math.min(100, Math.round(Number(lp.completion_percent || 0))),
+          isCompleted: Boolean(lp.is_completed),
+          lastPositionSeconds: Math.max(0, Math.round(Number(lp.last_position_seconds || 0))),
+          updatedAt: String(lp.updated_at || new Date().toISOString()),
+        };
+        break;
+      }
+    }
+
     return sendSuccess(res, {
-      enrollments: enrollments ?? [],
-      lessonProgress: lessonProgress ?? [],
+      enrollments: enrollmentRows,
+      lessonProgress: lpRows,
       recentResults: recentResults ?? [],
       upcomingAssignments: upcomingAssignments ?? [],
+      courseProgress,
+      lastWatchedLesson,
     });
   } catch (err) {
     return next(err);

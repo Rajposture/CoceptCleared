@@ -3,8 +3,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { ArrowLeft, CheckCircle2, Clock, Flag, Loader2, Send } from 'lucide-react';
+import { ArrowLeft, BookOpen, CheckCircle2, Clock, Flag, Loader2, Send, XCircle } from 'lucide-react';
 import { apiRequest, ApiClientError } from '@/lib/api';
+import { BookmarkButton } from '@/components/BookmarkButton';
 
 interface NormalizedOption {
   key: string;
@@ -33,14 +34,40 @@ interface AttemptState {
   questions: AttemptQuestion[];
 }
 
+interface SubjectBreakdownRow {
+  subjectId: string;
+  subjectName: string;
+  score: number;
+  maxScore: number;
+  accuracyPercent: number;
+}
+
+interface ResultSummary {
+  total_score: number;
+  max_score: number;
+  accuracy_percent: number;
+  correct_count?: number;
+  incorrect_count?: number;
+  unattempted_count?: number;
+  subject_breakdown?: SubjectBreakdownRow[];
+}
+
 interface ReviewItem {
   question_id: string;
   display_order: number;
   question_snapshot: QuestionSnapshot;
+  answer_key_snapshot?: {
+    correctOptionKeys?: string[];
+    numericalAnswer?: number | null;
+    numericalTolerance?: number;
+    explanationText?: string;
+    solutionImageUrl?: string | null;
+  };
   selected_options: string[];
   numerical_response: number | null;
   is_correct: boolean | null;
   marks_awarded: number;
+  time_spent_seconds?: number;
 }
 
 function normalizeQuestionRow(raw: Record<string, unknown>): AttemptQuestion {
@@ -86,8 +113,10 @@ export default function ExamSimulatorPage() {
   const [activeIdx, setActiveIdx] = useState(0);
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [reviewFilter, setReviewFilter] = useState<'ALL' | 'CORRECT' | 'INCORRECT' | 'UNATTEMPTED'>('ALL');
+  const [bookmarkedQIds, setBookmarkedQIds] = useState<Set<string>>(() => new Set());
   const [submittedResult, setSubmittedResult] = useState<{
-    result: { total_score: number; max_score: number; accuracy_percent: number };
+    result: ResultSummary;
     answerReview: ReviewItem[];
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -135,12 +164,27 @@ export default function ExamSimulatorPage() {
 
     apiRequest<{
       attempt: AttemptState['attempt'];
-      result: { total_score: number; max_score: number; accuracy_percent: number };
+      result: ResultSummary;
       answerReview: ReviewItem[];
     }>(`/results/attempts/${params.attemptId}/result`, { auth: true })
       .then((res) => setSubmittedResult({ result: res.data.result, answerReview: res.data.answerReview }))
       .catch(() => setError('Exam session expired from browser memory. Start or resume from Test Series.'));
   }, [params.attemptId]);
+
+  // Fetch saved question bookmarks once results are displayed
+  useEffect(() => {
+    if (!submittedResult) return;
+    apiRequest<Array<{ bookmark_type: string; reference_id: string }>>('/notifications/bookmarks', {
+      auth: true,
+    })
+      .then((res) => {
+        const ids = new Set(
+          (res.data ?? []).filter((b) => b.bookmark_type === 'QUESTION').map((b) => b.reference_id)
+        );
+        setBookmarkedQIds(ids);
+      })
+      .catch(() => undefined);
+  }, [submittedResult]);
 
   const handleSubmitExam = useCallback(async () => {
     if (submittingRef.current) return;
@@ -154,7 +198,7 @@ export default function ExamSimulatorPage() {
       });
       window.sessionStorage.removeItem(`exam_attempt_${params.attemptId}`);
       const reviewRes = await apiRequest<{
-        result: { total_score: number; max_score: number; accuracy_percent: number };
+        result: ResultSummary;
         answerReview: ReviewItem[];
       }>(`/results/attempts/${params.attemptId}/result`, { auth: true });
       setSubmittedResult(reviewRes.data);
@@ -257,15 +301,42 @@ export default function ExamSimulatorPage() {
   };
 
   if (submittedResult) {
+    const res = submittedResult.result;
+    const allItems = submittedResult.answerReview ?? [];
+    const correctTotal =
+      res.correct_count ?? allItems.filter((i) => i.is_correct === true || Number(i.marks_awarded) > 0).length;
+    const incorrectTotal =
+      res.incorrect_count ?? allItems.filter((i) => i.is_correct === false && Number(i.marks_awarded) <= 0).length;
+    const unattemptedTotal =
+      res.unattempted_count ?? allItems.filter((i) => i.is_correct === null && Number(i.marks_awarded) === 0).length;
+
+    const filteredReview = allItems.filter((item) => {
+      if (reviewFilter === 'CORRECT') return item.is_correct === true || Number(item.marks_awarded) > 0;
+      if (reviewFilter === 'INCORRECT') return item.is_correct === false && Number(item.marks_awarded) <= 0;
+      if (reviewFilter === 'UNATTEMPTED') return item.is_correct === null && Number(item.marks_awarded) === 0;
+      return true;
+    });
+
+    const subjectBars = Array.isArray(res.subject_breakdown) ? res.subject_breakdown : [];
+
     return (
-      <div className="space-y-6 pb-8">
+      <div className="mx-auto max-w-4xl space-y-5 pb-12">
         <div className="rounded-3xl border border-baby-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <CheckCircle2 className="h-6 w-6 text-emerald-500" />
-              <h1 className="text-xl font-bold sm:text-2xl">Examination Result</h1>
+              <h1 className="text-xl font-bold sm:text-2xl">Examination Analysis &amp; Solutions</h1>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              {incorrectTotal > 0 && (
+                <Link
+                  href="/dashboard?tab=mistakes"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300"
+                >
+                  <BookOpen className="h-3.5 w-3.5" />
+                  Mistake Notebook
+                </Link>
+              )}
               <Link
                 href="/store?tab=tests"
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
@@ -275,50 +346,237 @@ export default function ExamSimulatorPage() {
               </Link>
               <Link
                 href="/dashboard"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-baby-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-baby-600"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-baby-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-baby-700"
               >
                 Dashboard
               </Link>
             </div>
           </div>
 
-          <div className="mt-4 flex flex-wrap gap-6 text-sm">
-            <div>
-              <span className="text-slate-500">Score: </span>
-              <span className="font-bold text-baby-600">
-                {submittedResult.result.total_score} / {submittedResult.result.max_score}
-              </span>
+          {/* Score + Status Summary Cards */}
+          <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-5">
+            <div className="col-span-2 rounded-2xl bg-gradient-to-br from-baby-600 to-baby-500 p-4 text-white sm:col-span-1">
+              <div className="text-[11px] font-semibold text-sky-100">Total Score</div>
+              <div className="mt-1 text-xl font-extrabold tabular-nums">
+                {res.total_score}/{res.max_score}
+              </div>
             </div>
-            <div>
-              <span className="text-slate-500">Accuracy: </span>
-              <span className="font-bold">{submittedResult.result.accuracy_percent}%</span>
+            <div className="rounded-2xl border border-slate-100 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-950">
+              <div className="text-[11px] font-medium text-slate-500">Accuracy</div>
+              <div className="mt-1 text-lg font-bold tabular-nums text-baby-600 dark:text-baby-400">
+                {res.accuracy_percent}%
+              </div>
+            </div>
+            <div className="rounded-2xl border border-emerald-100 bg-emerald-50/70 p-3.5 dark:border-emerald-900/40 dark:bg-emerald-950/30">
+              <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">Correct</div>
+              <div className="mt-1 text-lg font-bold tabular-nums text-emerald-700 dark:text-emerald-300">
+                {correctTotal}
+              </div>
+            </div>
+            <div className="rounded-2xl border border-rose-100 bg-rose-50/70 p-3.5 dark:border-rose-900/40 dark:bg-rose-950/30">
+              <div className="text-[11px] font-medium text-rose-700 dark:text-rose-300">Incorrect</div>
+              <div className="mt-1 text-lg font-bold tabular-nums text-rose-700 dark:text-rose-300">
+                {incorrectTotal}
+              </div>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-950">
+              <div className="text-[11px] font-medium text-slate-500">Skipped</div>
+              <div className="mt-1 text-lg font-bold tabular-nums text-slate-700 dark:text-slate-300">
+                {unattemptedTotal}
+              </div>
             </div>
           </div>
+
+          {/* Subject-Wise Accuracy Breakdown */}
+          {subjectBars.length > 0 && (
+            <div className="mt-5 space-y-2.5 border-t border-slate-100 pt-4 dark:border-slate-800">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                Subject-Wise Breakdown
+              </h2>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {subjectBars.map((sb) => (
+                  <div
+                    key={sb.subjectId}
+                    className="space-y-1.5 rounded-xl border border-slate-100 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-950/50"
+                  >
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-slate-800 dark:text-slate-200">
+                        {sb.subjectName}
+                      </span>
+                      <span className="tabular-nums font-bold text-baby-700 dark:text-baby-400">
+                        {sb.score}/{sb.maxScore} ({sb.accuracyPercent}%)
+                      </span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200/80 dark:bg-slate-800">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-baby-500 to-baby-600"
+                        style={{ width: `${Math.max(4, Math.min(100, sb.accuracyPercent))}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
-        <div className="space-y-3">
-          {submittedResult.answerReview.map((item) => (
-            <div
-              key={item.question_id}
-              className="rounded-2xl border border-slate-200 bg-white p-5 text-sm dark:border-slate-800 dark:bg-slate-900"
+        {/* Filter Chips */}
+        <div className="no-scrollbar flex items-center gap-2 overflow-x-auto">
+          {(
+            [
+              { id: 'ALL', label: `All (${allItems.length})` },
+              { id: 'CORRECT', label: `Correct (${correctTotal})` },
+              { id: 'INCORRECT', label: `Incorrect (${incorrectTotal})` },
+              { id: 'UNATTEMPTED', label: `Skipped (${unattemptedTotal})` },
+            ] as const
+          ).map((chip) => (
+            <button
+              key={chip.id}
+              type="button"
+              onClick={() => setReviewFilter(chip.id)}
+              className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                reviewFilter === chip.id
+                  ? 'bg-baby-600 text-white shadow-sm'
+                  : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+              }`}
             >
-              <div className="flex items-center justify-between">
-                <span className="font-semibold">Q{item.display_order}</span>
-                <span
-                  className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                    item.is_correct
-                      ? 'bg-emerald-100 text-emerald-700'
-                      : item.is_correct === false
-                        ? 'bg-red-100 text-red-700'
-                        : 'bg-slate-100 text-slate-600'
-                  }`}
-                >
-                  {item.marks_awarded} marks
-                </span>
-              </div>
-              <p className="mt-2">{item.question_snapshot?.promptText}</p>
-            </div>
+              {chip.label}
+            </button>
           ))}
+        </div>
+
+        {/* Full Answer Review Cards with Solutions & Bookmark */}
+        <div className="space-y-3.5">
+          {filteredReview.map((item) => {
+            const snapRaw = item.question_snapshot;
+            const qType = snapRaw?.questionType || 'SINGLE_MCQ';
+            const rawOpts = Array.isArray(snapRaw?.options) ? snapRaw.options : [];
+            const opts = rawOpts.map((o) => {
+              const obj = o as unknown as { key?: string; text?: string; option_key?: string; option_text?: string };
+              return {
+                key: String(obj.key ?? obj.option_key ?? ''),
+                text: String(obj.text ?? obj.option_text ?? ''),
+              };
+            });
+            const ansKey = item.answer_key_snapshot;
+            const correctKeys = ansKey?.correctOptionKeys ?? [];
+            const selectedKeys = item.selected_options ?? [];
+
+            return (
+              <div
+                key={item.question_id}
+                className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 text-sm shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-slate-900 dark:text-white">
+                      Q{item.display_order}
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                        item.is_correct === true
+                          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : item.is_correct === false && Number(item.marks_awarded) > 0
+                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                            : item.is_correct === false
+                              ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                              : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                      }`}
+                    >
+                      {item.is_correct === true ? (
+                        <CheckCircle2 className="h-3 w-3" />
+                      ) : item.is_correct === false && Number(item.marks_awarded) <= 0 ? (
+                        <XCircle className="h-3 w-3" />
+                      ) : null}
+                      {item.is_correct === false && Number(item.marks_awarded) > 0 ? 'Partial · ' : ''}
+                      {item.marks_awarded > 0 ? `+${item.marks_awarded}` : item.marks_awarded} marks
+                    </span>
+                    {typeof item.time_spent_seconds === 'number' && item.time_spent_seconds > 0 && (
+                      <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+                        <Clock className="h-3 w-3" />
+                        {item.time_spent_seconds}s
+                      </span>
+                    )}
+                  </div>
+
+                  <BookmarkButton
+                    bookmarkType="QUESTION"
+                    referenceId={item.question_id}
+                    initialBookmarked={bookmarkedQIds.has(item.question_id)}
+                    onChange={(nextSaved) => {
+                      setBookmarkedQIds((prev) => {
+                        const next = new Set(prev);
+                        if (nextSaved) next.add(item.question_id);
+                        else next.delete(item.question_id);
+                        return next;
+                      });
+                    }}
+                  />
+                </div>
+
+                <p className="leading-relaxed text-slate-900 dark:text-slate-100">
+                  {snapRaw?.promptText}
+                </p>
+
+                {qType === 'NUMERICAL' ? (
+                  <div className="flex flex-wrap gap-3 text-xs">
+                    <span className="rounded-xl bg-slate-100 px-3 py-1.5 font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                      Your Answer: <strong>{item.numerical_response ?? 'Skipped'}</strong>
+                    </span>
+                    <span className="rounded-xl bg-emerald-50 px-3 py-1.5 font-medium text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
+                      Correct Answer: <strong>{ansKey?.numericalAnswer ?? '—'}</strong>
+                    </span>
+                  </div>
+                ) : (
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {opts.map((opt) => {
+                      const isCorrect = correctKeys.includes(opt.key);
+                      const isPicked = selectedKeys.includes(opt.key);
+                      let rowCls =
+                        'border-slate-200 bg-slate-50/50 text-slate-700 dark:border-slate-800 dark:bg-slate-950/40 dark:text-slate-300';
+                      if (isCorrect) {
+                        rowCls =
+                          'border-emerald-400 bg-emerald-50 text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-200';
+                      } else if (isPicked && !isCorrect) {
+                        rowCls =
+                          'border-rose-400 bg-rose-50 text-rose-900 dark:border-rose-700 dark:bg-rose-950/40 dark:text-rose-200';
+                      }
+
+                      return (
+                        <div
+                          key={opt.key}
+                          className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-xs ${rowCls}`}
+                        >
+                          <span className="font-bold">{opt.key}.</span>
+                          <span className="flex-1">{opt.text}</span>
+                          {isCorrect && (
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                          )}
+                          {isPicked && !isCorrect && (
+                            <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-600" />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {(ansKey?.explanationText || ansKey?.solutionImageUrl) && (
+                  <div className="rounded-xl border border-sky-200/80 bg-sky-50/70 p-3 text-xs leading-relaxed text-slate-700 dark:border-slate-700 dark:bg-slate-950/70 dark:text-slate-300">
+                    <div className="font-bold text-baby-700 dark:text-baby-300">Solution Explanation</div>
+                    {ansKey.explanationText && <p className="mt-1">{ansKey.explanationText}</p>}
+                    {ansKey.solutionImageUrl && (
+                      <img
+                        src={ansKey.solutionImageUrl}
+                        alt="Solution diagram"
+                        className="mt-2 max-h-60 rounded-lg border border-slate-200 object-contain"
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
     );

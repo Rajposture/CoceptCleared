@@ -26,6 +26,7 @@ import {
 import { useAuth } from '@/lib/auth-context';
 import { UpiPaymentModal } from '@/components/UpiPaymentModal';
 import { MediaThumbnail } from '@/components/MediaThumbnail';
+import { BookmarkButton } from '@/components/BookmarkButton';
 import {
   buildChapterFolders,
   buildClassFolders,
@@ -86,6 +87,8 @@ function FolderRow({
 function PdfFileRow({
   note,
   entitlementId,
+  bookmarked = false,
+  onBookmarkChange,
   onOpenFree,
   onOpenPurchased,
   onBuy,
@@ -93,6 +96,8 @@ function PdfFileRow({
 }: {
   note: NoteItem;
   entitlementId?: string;
+  bookmarked?: boolean;
+  onBookmarkChange?: (noteId: string, nextSaved: boolean) => void;
   onOpenFree: (noteId: string) => void;
   onOpenPurchased: (entitlementId: string) => void;
   onBuy: (note: NoteItem) => void;
@@ -142,7 +147,13 @@ function PdfFileRow({
         </div>
       </div>
 
-      <div className="shrink-0">
+      <div className="flex shrink-0 items-center gap-1.5">
+        <BookmarkButton
+          bookmarkType="NOTE"
+          referenceId={note.id}
+          initialBookmarked={bookmarked}
+          onChange={(nextSaved) => onBookmarkChange?.(note.id, nextSaved)}
+        />
         {note.is_free ? (
           <button
             type="button"
@@ -183,6 +194,7 @@ export default function NotesPage() {
 
   const [notes, setNotes] = useState<NoteItem[]>([]);
   const [entitlementsByNote, setEntitlementsByNote] = useState<Record<string, string>>({});
+  const [bookmarkedNoteIds, setBookmarkedNoteIds] = useState<Set<string>>(() => new Set());
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -211,8 +223,22 @@ export default function NotesPage() {
   useEffect(() => {
     if (!profile) {
       setEntitlementsByNote({});
+      setBookmarkedNoteIds(new Set());
       return;
     }
+    cachedApiRequest<Array<{ bookmark_type: string; reference_id: string }>>('/notifications/bookmarks', {
+      auth: true,
+      ttlMs: 30_000,
+    })
+      .then((res) => {
+        setBookmarkedNoteIds(
+          new Set(
+            (res.data ?? []).filter((b) => b.bookmark_type === 'NOTE').map((b) => b.reference_id)
+          )
+        );
+      })
+      .catch(() => setBookmarkedNoteIds(new Set()));
+
     cachedApiRequest<PurchaseEntitlementRow[]>('/purchases/entitlements', {
       auth: true,
       ttlMs: 10_000,
@@ -231,6 +257,15 @@ export default function NotesPage() {
 
   const getEntitlementId = (note: NoteItem) =>
     entitlementsByNote[note.id] || (note.product_id ? entitlementsByNote[`prod:${note.product_id}`] : undefined);
+
+  const handleBookmarkChange = (noteId: string, nextSaved: boolean) => {
+    setBookmarkedNoteIds((prev) => {
+      const next = new Set(prev);
+      if (nextSaved) next.add(noteId);
+      else next.delete(noteId);
+      return next;
+    });
+  };
 
   const openFreeNote = async (noteId: string) => {
     if (!profile) {
@@ -537,6 +572,8 @@ export default function NotesPage() {
                 key={note.id}
                 note={note}
                 entitlementId={getEntitlementId(note)}
+                bookmarked={bookmarkedNoteIds.has(note.id)}
+                onBookmarkChange={handleBookmarkChange}
                 onOpenFree={openFreeNote}
                 onOpenPurchased={(entId) => router.push(`/viewer/${entId}`)}
                 onBuy={handleBuy}
@@ -552,6 +589,8 @@ export default function NotesPage() {
               key={note.id}
               note={note}
               entitlementId={getEntitlementId(note)}
+              bookmarked={bookmarkedNoteIds.has(note.id)}
+              onBookmarkChange={handleBookmarkChange}
               onOpenFree={openFreeNote}
               onOpenPurchased={(entId) => router.push(`/viewer/${entId}`)}
               onBuy={handleBuy}
@@ -583,6 +622,8 @@ export default function NotesPage() {
                         key={note.id}
                         note={note}
                         entitlementId={getEntitlementId(note)}
+                        bookmarked={bookmarkedNoteIds.has(note.id)}
+                        onBookmarkChange={handleBookmarkChange}
                         onOpenFree={openFreeNote}
                         onOpenPurchased={(entId) => router.push(`/viewer/${entId}`)}
                         onBuy={handleBuy}
@@ -655,6 +696,8 @@ export default function NotesPage() {
                     key={note.id}
                     note={note}
                     entitlementId={getEntitlementId(note)}
+                    bookmarked={bookmarkedNoteIds.has(note.id)}
+                    onBookmarkChange={handleBookmarkChange}
                     onOpenFree={openFreeNote}
                     onOpenPurchased={(entId) => router.push(`/viewer/${entId}`)}
                     onBuy={handleBuy}

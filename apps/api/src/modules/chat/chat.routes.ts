@@ -5,7 +5,7 @@ import { supabaseAdmin } from '../../config/supabase';
 import { requireAuth } from '../../middleware/auth';
 import { requireRole } from '../../middleware/rbac';
 import { validateBody } from '../../middleware/validate';
-import { chatSendRateLimiter } from '../../middleware/rateLimit';
+import { chatSendRateLimiter, chatTypingRateLimiter } from '../../middleware/rateLimit';
 import { sendSuccess } from '../../utils/response';
 import { Errors } from '../../utils/errors';
 import { createInAppNotification } from '../../services/notification.service';
@@ -505,7 +505,7 @@ chatRouter.post(
 );
 
 // Lightweight real-time typing indicator (Student -> Admin, zero DB writes)
-chatRouter.post('/my-thread/typing', requireAuth, validateBody(typingSchema), async (req, res, next) => {
+chatRouter.post('/my-thread/typing', requireAuth, chatTypingRateLimiter, validateBody(typingSchema), async (req, res, next) => {
   try {
     if (req.user!.role === 'ADMIN') {
       return sendSuccess(res, { ok: true });
@@ -835,6 +835,7 @@ chatRouter.post(
   '/admin/threads/:threadId/typing',
   requireAuth,
   requireRole('ADMIN'),
+  chatTypingRateLimiter,
   validateBody(typingSchema),
   async (req, res, next) => {
     try {

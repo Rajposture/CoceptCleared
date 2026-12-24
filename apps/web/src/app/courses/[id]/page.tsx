@@ -33,6 +33,7 @@ import {
 import { useAuth } from '@/lib/auth-context';
 import { UpiPaymentModal } from '@/components/UpiPaymentModal';
 import { MediaThumbnail } from '@/components/MediaThumbnail';
+import { BookmarkButton } from '@/components/BookmarkButton';
 import {
   buildEntitlementLookup,
   getBaseSubjectName,
@@ -173,6 +174,7 @@ export default function CourseDetailPage() {
   const [course, setCourse] = useState<CourseDetail | null>(null);
   const [announcements, setAnnouncements] = useState<AnnouncementRow[]>([]);
   const [notePurchaseMap, setNotePurchaseMap] = useState<Record<string, string>>({});
+  const [bookmarkedLessonIds, setBookmarkedLessonIds] = useState<Set<string>>(() => new Set());
   const [isCourseOwned, setIsCourseOwned] = useState(false);
   const [tab, setTab] = useState<CourseTab>('overview');
   const [level, setLevel] = useState<ContentLevel>({ kind: 'root' });
@@ -213,10 +215,23 @@ export default function CourseDetailPage() {
   useEffect(() => {
     if (!profile) {
       setNotePurchaseMap({});
+      setBookmarkedLessonIds(new Set());
       setIsCourseOwned(false);
       setAnnouncements([]);
       return;
     }
+    cachedApiRequest<Array<{ bookmark_type: string; reference_id: string }>>('/notifications/bookmarks', {
+      auth: true,
+      ttlMs: 30_000,
+    })
+      .then((res) => {
+        setBookmarkedLessonIds(
+          new Set(
+            (res.data ?? []).filter((b) => b.bookmark_type === 'LESSON').map((b) => b.reference_id)
+          )
+        );
+      })
+      .catch(() => setBookmarkedLessonIds(new Set()));
     const checkOwned = (entitlementRows: PurchaseEntitlementRow[]) => {
       const lookup = buildEntitlementLookup(entitlementRows);
       setNotePurchaseMap(lookup.notePurchaseByKey);
@@ -1009,20 +1024,36 @@ export default function CourseDetailPage() {
                   />
                 )}
               </div>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs text-slate-500">
                   {activeLesson.progress?.is_completed ? 'Completed ✓' : 'Mark lesson complete to track progress'}
                 </span>
-                {!activeLesson.progress?.is_completed && (
-                  <button
-                    type="button"
-                    onClick={() => void markComplete(activeLesson.lesson.id)}
-                    className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    Mark Complete
-                  </button>
-                )}
+                <div className="flex items-center gap-2">
+                  <BookmarkButton
+                    bookmarkType="LESSON"
+                    referenceId={activeLesson.lesson.id}
+                    initialBookmarked={bookmarkedLessonIds.has(activeLesson.lesson.id)}
+                    onChange={(nextSaved) => {
+                      setBookmarkedLessonIds((prev) => {
+                        const next = new Set(prev);
+                        if (nextSaved) next.add(activeLesson.lesson.id);
+                        else next.delete(activeLesson.lesson.id);
+                        return next;
+                      });
+                    }}
+                    label="Save"
+                  />
+                  {!activeLesson.progress?.is_completed && (
+                    <button
+                      type="button"
+                      onClick={() => void markComplete(activeLesson.lesson.id)}
+                      className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Mark Complete
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           )}

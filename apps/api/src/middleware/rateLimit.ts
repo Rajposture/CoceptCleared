@@ -66,6 +66,17 @@ export const chatSendRateLimiter = rateLimit({
   },
 });
 
+export const chatTypingRateLimiter = rateLimit({
+  windowMs: 10 * 1000,
+  max: 12,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: { code: 'RATE_LIMITED', message: 'Typing status updates are throttled.' },
+  },
+});
+
 export const pdfDownloadRateLimiter = rateLimit({
   windowMs: 10 * 60 * 1000,
   max: 12,

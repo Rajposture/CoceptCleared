@@ -94,7 +94,7 @@ describe('Examination Engine & Answer Key Protection Tests (Scenarios 9, 10, 11)
           select: () => ({
             eq: () => ({
               single: async () => ({
-                data: { id: 'att-1', user_id: 'stu-1', status: 'IN_PROGRESS' },
+                data: { id: '11111111-1111-4111-8111-111111111101', user_id: 'stu-1', status: 'IN_PROGRESS' },
               }),
             }),
           }),
@@ -104,7 +104,7 @@ describe('Examination Engine & Answer Key Protection Tests (Scenarios 9, 10, 11)
     });
 
     const res = await request(app)
-      .get('/api/v1/results/attempts/att-1/result')
+      .get('/api/v1/results/attempts/11111111-1111-4111-8111-111111111101/result')
       .set('Authorization', 'Bearer student-jwt');
 
     expect(res.status).toBe(403);

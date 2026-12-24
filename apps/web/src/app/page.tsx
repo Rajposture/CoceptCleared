@@ -18,6 +18,11 @@ import { useAuth } from '@/lib/auth-context';
 import { AndroidAppDownloadButton } from '@/components/AndroidAppDownloadButton';
 import { TargetCountdownCard } from '@/components/dashboard/TargetCountdownCard';
 import { MediaThumbnail } from '@/components/MediaThumbnail';
+import { StoryCirclesBar } from '@/components/home/StoryCirclesBar';
+import {
+  ContinueWatchingCard,
+  type LastWatchedLesson,
+} from '@/components/dashboard/ContinueWatchingCard';
 
 interface HomeCourse {
   id: string;
@@ -125,6 +130,7 @@ export default function AppHomePage() {
   const [courses, setCourses] = useState<HomeCourse[]>([]);
   const [notes, setNotes] = useState<HomeNote[]>([]);
   const [entitlements, setEntitlements] = useState<EntitlementItem[]>([]);
+  const [lastWatched, setLastWatched] = useState<LastWatchedLesson | null>(null);
   const [activeBannerIdx, setActiveBannerIdx] = useState(0);
   const [activePurchaseIdx, setActivePurchaseIdx] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -163,6 +169,7 @@ export default function AppHomePage() {
   useEffect(() => {
     if (!profile || profile.role !== 'STUDENT') {
       setEntitlements([]);
+      setLastWatched(null);
       return;
     }
     const filterActive = (rows: EntitlementItem[]) => {
@@ -176,6 +183,13 @@ export default function AppHomePage() {
     })
       .then((res) => setEntitlements(filterActive(res.data ?? [])))
       .catch(() => setEntitlements([]));
+
+    cachedApiRequest<{ lastWatchedLesson?: LastWatchedLesson | null }>('/students/progress', {
+      auth: true,
+      ttlMs: 30_000,
+    })
+      .then((res) => setLastWatched(res.data.lastWatchedLesson ?? null))
+      .catch(() => setLastWatched(null));
   }, [profile]);
 
   const handleBannerScroll = () => {
@@ -205,6 +219,9 @@ export default function AppHomePage() {
     <div className="mx-auto max-w-5xl space-y-5 pb-4 sm:space-y-6">
       {/* 0. Bold Top Android APK Download Banner (auto-hides inside installed Capacitor APK / PWA) */}
       <AndroidAppDownloadButton variant="banner" />
+
+      {/* 0.5 PW-Style Story Circles (Live Announcements & Study Highlights) */}
+      <StoryCirclesBar />
 
       {/* 1. Horizontal Swipeable App Promo Banner Carousel (Screenshot 1 Top Anatomy) */}
       <section aria-label="Featured highlights" className="space-y-2.5">
@@ -266,6 +283,11 @@ export default function AppHomePage() {
           targetYear={profile?.target_year}
           variant="compact"
         />
+      )}
+
+      {/* Continue Watching Resume Card (only when signed-in student has lesson history) */}
+      {profile?.role === 'STUDENT' && lastWatched && (
+        <ContinueWatchingCard item={lastWatched} />
       )}
 
       {/* 2. Purchased Courses & Study Library (Screenshot 1 Middle Anatomy) */}

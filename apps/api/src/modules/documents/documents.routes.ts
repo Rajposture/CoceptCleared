@@ -63,6 +63,7 @@ documentsRouter.get(
   requireAuth,
   requireVerifiedEmail,
   enforceSingleDevice,
+  pdfDownloadRateLimiter,
   async (req, res, next) => {
     try {
       const purchaseId = assertValidUuid(req.params.purchaseId, 'purchase ID');
@@ -170,19 +171,31 @@ documentsRouter.post(
         );
       }
 
-      const downloadUrl = await createShortLivedGeneratedUrl(
-        artifact.supabase_object_path,
-        SIGNED_DOWNLOAD_TTL_SECONDS,
-        `${note.title.replace(/[^a-zA-Z0-9_-]/g, '_')}_${purchase.purchase_code}.pdf`
-      );
-
-      await supabaseAdmin
+      const { data: bumpedArtifact, error: bumpErr } = await supabaseAdmin
         .from('generated_files')
         .update({
           download_count: currentCount + 1,
           last_downloaded_at: new Date().toISOString(),
         })
-        .eq('id', artifact.id);
+        .eq('id', artifact.id)
+        .eq('download_count', currentCount)
+        .lt('download_count', MAX_DOWNLOADS_PER_PURCHASE)
+        .select('id')
+        .maybeSingle();
+
+      if (bumpErr || !bumpedArtifact) {
+        return next(
+          Errors.tooManyRequests(
+            'Download could not be registered due to concurrent requests or limit reached. Please retry.'
+          )
+        );
+      }
+
+      const downloadUrl = await createShortLivedGeneratedUrl(
+        artifact.supabase_object_path,
+        SIGNED_DOWNLOAD_TTL_SECONDS,
+        `${note.title.replace(/[^a-zA-Z0-9_-]/g, '_')}_${purchase.purchase_code}.pdf`
+      );
 
       await recordAuditLog({
         actorId: req.user!.id,

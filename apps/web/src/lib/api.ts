@@ -251,6 +251,8 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
       invalidateCache('auth:/assignments');
     } else if (normalizedPath.startsWith('/notifications')) {
       invalidateCache('auth:/notifications');
+    } else if (normalizedPath.startsWith('/results')) {
+      invalidateCache('auth:/results');
     } else if (
       normalizedPath.includes('/enroll') ||
       normalizedPath.startsWith('/lessons/') ||

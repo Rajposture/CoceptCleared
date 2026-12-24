@@ -202,6 +202,7 @@ adminRouter.get('/students', async (req, res, next) => {
 
 adminRouter.patch('/students/:id/status', async (req, res, next) => {
   try {
+    const studentId = assertValidUuid(req.params.id, 'student ID');
     const { status, reason } = req.body as { status: 'ACTIVE' | 'SUSPENDED'; reason?: string };
     if (status !== 'ACTIVE' && status !== 'SUSPENDED') {
       return next(Errors.badRequest('Status must be ACTIVE or SUSPENDED'));
@@ -213,7 +214,7 @@ adminRouter.patch('/students/:id/status', async (req, res, next) => {
         suspended_reason: status === 'SUSPENDED' ? reason || 'Suspended by Admin' : null,
         suspended_at: status === 'SUSPENDED' ? new Date().toISOString() : null,
       })
-      .eq('id', req.params.id)
+      .eq('id', studentId)
       .eq('role', 'STUDENT')
       .select('*')
       .single();
@@ -223,7 +224,7 @@ adminRouter.patch('/students/:id/status', async (req, res, next) => {
       actorRole: 'ADMIN',
       action: `STUDENT_${status}`,
       entityType: 'PROFILE',
-      entityId: req.params.id,
+      entityId: studentId,
       metadata: { reason },
     });
 
@@ -235,6 +236,7 @@ adminRouter.patch('/students/:id/status', async (req, res, next) => {
 
 adminRouter.post('/students/:id/reset-device', async (req, res, next) => {
   try {
+    const studentId = assertValidUuid(req.params.id, 'student ID');
     const { reason } = req.body as { reason?: string };
     await supabaseAdmin
       .from('devices')
@@ -244,7 +246,7 @@ adminRouter.post('/students/:id/reset-device', async (req, res, next) => {
         revoked_by: req.user!.id,
         revoked_reason: reason || 'Admin-assisted device reset',
       })
-      .eq('user_id', req.params.id)
+      .eq('user_id', studentId)
       .eq('is_active', true);
 
     await recordAuditLog({
@@ -252,7 +254,7 @@ adminRouter.post('/students/:id/reset-device', async (req, res, next) => {
       actorRole: 'ADMIN',
       action: 'STUDENT_DEVICE_RESET',
       entityType: 'PROFILE',
-      entityId: req.params.id,
+      entityId: studentId,
       metadata: { reason },
     });
 
@@ -625,7 +627,8 @@ adminRouter.post('/courses', validateBody(createCourseSchema), async (req, res, 
 
     let productId: string | null = course.product_id ?? null;
     if (!req.body.isFree) {
-      const { data: product } = await supabaseAdmin
+      const safePrice = Math.max(1, Number(req.body.priceInr) || 0);
+      const { data: product, error: prodErr } = await supabaseAdmin
         .from('products')
         .insert({
           product_type: 'COURSE',
@@ -634,12 +637,14 @@ adminRouter.post('/courses', validateBody(createCourseSchema), async (req, res, 
           batch_id: course.batch_id,
           title: course.title,
           description: course.subtitle,
-          price_inr: req.body.priceInr,
-          mrp_inr: Math.max(req.body.mrpInr, req.body.priceInr),
+          price_inr: safePrice,
+          mrp_inr: Math.max(req.body.mrpInr, safePrice),
+          is_active: course.status === 'PUBLISHED',
         })
         .select('id')
         .single();
 
+      if (prodErr) return next(prodErr);
       if (product) {
         productId = product.id;
         await supabaseAdmin.from('courses').update({ product_id: product.id }).eq('id', course.id);
@@ -1697,8 +1702,9 @@ adminRouter.post('/payments/:id/verify', (_req, _res, next) =>
 
 adminRouter.post('/payments/:id/reject', validateBody(adminRejectPaymentSchema), async (req, res, next) => {
   try {
+    const orderId = assertValidUuid(req.params.id, 'payment order ID');
     await adminRejectPaymentOrder({
-      orderId: req.params.id,
+      orderId,
       adminId: req.user!.id,
       rejectionReason: req.body.rejectionReason,
     });
@@ -1710,6 +1716,7 @@ adminRouter.post('/payments/:id/reject', validateBody(adminRejectPaymentSchema),
 
 adminRouter.patch('/entitlements/:id', async (req, res, next) => {
   try {
+    const entId = assertValidUuid(req.params.id, 'entitlement ID');
     const { status, expiresAt, revokedReason } = req.body as {
       status?: 'ACTIVE' | 'REVOKED';
       expiresAt?: string;
@@ -1728,7 +1735,7 @@ adminRouter.patch('/entitlements/:id', async (req, res, next) => {
     const { data } = await supabaseAdmin
       .from('entitlements')
       .update(updates)
-      .eq('id', req.params.id)
+      .eq('id', entId)
       .select('*')
       .single();
 
@@ -1744,7 +1751,7 @@ adminRouter.patch('/entitlements/:id', async (req, res, next) => {
       actorRole: 'ADMIN',
       action: 'ENTITLEMENT_UPDATED',
       entityType: 'ENTITLEMENT',
-      entityId: req.params.id,
+      entityId: entId,
       metadata: updates,
     });
 
@@ -1972,6 +1979,7 @@ adminRouter.post('/assignments', validateBody(createAssignmentSchema), async (re
 
 adminRouter.patch('/assignment-submissions/:id/grade', validateBody(gradeAssignmentSchema), async (req, res, next) => {
   try {
+    const submissionId = assertValidUuid(req.params.id, 'submission ID');
     const { data } = await supabaseAdmin
       .from('assignment_submissions')
       .update({
@@ -1981,7 +1989,7 @@ adminRouter.patch('/assignment-submissions/:id/grade', validateBody(gradeAssignm
         graded_by: req.user!.id,
         graded_at: new Date().toISOString(),
       })
-      .eq('id', req.params.id)
+      .eq('id', submissionId)
       .select('*')
       .single();
 

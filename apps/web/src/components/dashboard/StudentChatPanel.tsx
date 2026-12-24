@@ -291,12 +291,19 @@ export function StudentChatPanel({
               }
             }
             setMessages((prev) => {
-              // Remove matching optimistic bubble if SSE arrives before POST response
-              const withoutMatchingPending =
+              // Remove at most ONE matching optimistic bubble so rapid identical messages aren't both dropped
+              let removedPending = false;
+              const withoutOneMatchingPending =
                 incomingMsg.sender_role === 'STUDENT'
-                  ? prev.filter((m) => !(m.pending && m.body === incomingMsg.body))
+                  ? prev.filter((m) => {
+                      if (!removedPending && m.pending && m.body === incomingMsg.body) {
+                        removedPending = true;
+                        return false;
+                      }
+                      return true;
+                    })
                   : prev;
-              const next = mergeUniqueMessages(withoutMatchingPending, [incomingMsg]);
+              const next = mergeUniqueMessages(withoutOneMatchingPending, [incomingMsg]);
               const confirmed = next.filter((m) => !m.pending);
               if (confirmed.length > 0) {
                 lastCreatedAtRef.current = confirmed[confirmed.length - 1].created_at;

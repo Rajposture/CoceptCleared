@@ -487,11 +487,18 @@ export function AdminChatPanel({ students = [], onUnreadChange, onBack }: AdminC
 
             if (selectedThreadIdRef.current === payload.threadId) {
               setMessages((prev) => {
-                const withoutMatchingPending =
+                let removedPending = false;
+                const withoutOneMatchingPending =
                   incomingMsg.sender_role === 'ADMIN'
-                    ? prev.filter((m) => !(m.pending && m.body === incomingMsg.body))
+                    ? prev.filter((m) => {
+                        if (!removedPending && m.pending && m.body === incomingMsg.body) {
+                          removedPending = true;
+                          return false;
+                        }
+                        return true;
+                      })
                     : prev;
-                const next = mergeUniqueMessages(withoutMatchingPending, [incomingMsg]);
+                const next = mergeUniqueMessages(withoutOneMatchingPending, [incomingMsg]);
                 const confirmed = next.filter((m) => !m.pending);
                 if (confirmed.length > 0) {
                   lastMsgTimeRef.current = confirmed[confirmed.length - 1].created_at;

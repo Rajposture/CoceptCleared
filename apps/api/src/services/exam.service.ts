@@ -483,19 +483,96 @@ export async function finalizeExamAttempt(attemptId: string, userId: string, isA
     throw new Error(`Failed to persist test result: ${resErr.message}`);
   }
 
-  // Best-effort populate subject-level result_analytics for student performance dashboard
-  if (subjectMap.size > 0) {
-    const analyticsRows = Array.from(subjectMap.values()).map((s) => ({
-      attempt_id: attemptId,
-      user_id: userId,
-      subject_id: s.subjectId,
-      attempted_count: s.attempted,
-      correct_count: s.correct,
-      score: Number(s.score.toFixed(2)),
-      max_score: Number(s.maxScore.toFixed(2)),
-      accuracy_percent: s.attempted > 0 ? Number(((s.correct / s.attempted) * 100).toFixed(2)) : 0,
-    }));
-    await supabaseAdmin.from('result_analytics').insert(analyticsRows).then(() => undefined, () => undefined);
+  // Aggregate & persist real schema-matching result_analytics rows (subject + chapter + topic)
+  try {
+    const topicBuckets = new Map<
+      string,
+      {
+        subjectId: string;
+        chapterId: string | null;
+        topicId: string | null;
+        attempted: number;
+        correct: number;
+        incorrect: number;
+        timeSeconds: number;
+      }
+    >();
+
+    for (const row of responses ?? []) {
+      const qSnap = row.question_snapshot as {
+        subjectId?: string;
+        chapterId?: string | null;
+        topicId?: string | null;
+        questionType?: 'SINGLE_MCQ' | 'MULTIPLE_MCQ' | 'NUMERICAL';
+      };
+      if (!qSnap?.subjectId) continue;
+
+      const hasAttempt =
+        (Array.isArray(row.selected_options) && row.selected_options.length > 0) ||
+        (row.numerical_response !== null && row.numerical_response !== undefined);
+      if (!hasAttempt) continue;
+
+      const chapterId = qSnap.chapterId ?? null;
+      const topicId = qSnap.topicId ?? null;
+      const bucketKey = `${qSnap.subjectId}|${chapterId ?? ''}|${topicId ?? ''}`;
+      const bucket = topicBuckets.get(bucketKey) ?? {
+        subjectId: qSnap.subjectId,
+        chapterId,
+        topicId,
+        attempted: 0,
+        correct: 0,
+        incorrect: 0,
+        timeSeconds: 0,
+      };
+      bucket.attempted += 1;
+      // Note: marks_awarded is updated per row right above during finalize
+      const marks = Number(row.marks_awarded ?? 0);
+      if (row.is_correct === true || marks > 0) {
+        bucket.correct += 1;
+      } else {
+        bucket.incorrect += 1;
+      }
+      bucket.timeSeconds += Math.max(0, Math.round(Number(row.time_spent_seconds ?? 0)));
+      topicBuckets.set(bucketKey, bucket);
+    }
+
+    for (const b of topicBuckets.values()) {
+      let existingQuery = supabaseAdmin
+        .from('result_analytics')
+        .select('id, attempted_count, correct_count, incorrect_count, total_time_seconds')
+        .eq('user_id', userId)
+        .eq('subject_id', b.subjectId);
+      existingQuery = b.chapterId ? existingQuery.eq('chapter_id', b.chapterId) : existingQuery.is('chapter_id', null);
+      existingQuery = b.topicId ? existingQuery.eq('topic_id', b.topicId) : existingQuery.is('topic_id', null);
+
+      const { data: existingRow } = await existingQuery.maybeSingle();
+      if (existingRow) {
+        await supabaseAdmin
+          .from('result_analytics')
+          .update({
+            attempted_count: Number(existingRow.attempted_count || 0) + b.attempted,
+            correct_count: Number(existingRow.correct_count || 0) + b.correct,
+            incorrect_count: Number(existingRow.incorrect_count || 0) + b.incorrect,
+            total_time_seconds: Number(existingRow.total_time_seconds || 0) + b.timeSeconds,
+            updated_at: nowIso,
+          })
+          .eq('id', existingRow.id);
+      } else {
+        await supabaseAdmin.from('result_analytics').insert({
+          user_id: userId,
+          subject_id: b.subjectId,
+          chapter_id: b.chapterId,
+          topic_id: b.topicId,
+          attempted_count: b.attempted,
+          correct_count: b.correct,
+          incorrect_count: b.incorrect,
+          total_time_seconds: b.timeSeconds,
+          updated_at: nowIso,
+        });
+      }
+    }
+  } catch {
+    // Non-fatal analytics aggregation error must not fail exam submission
   }
 
   return result;

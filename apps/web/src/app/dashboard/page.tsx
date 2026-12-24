@@ -8,6 +8,7 @@ import {
   ArrowLeft,
   Award,
   Bell,
+  Bookmark,
   BookOpen,
   Check,
   ClipboardList,
@@ -17,6 +18,7 @@ import {
   Lock,
   Megaphone,
   MessageSquare,
+  RotateCcw,
   ShieldCheck,
   TrendingUp,
 } from 'lucide-react';
@@ -30,6 +32,16 @@ import { SecurityProfileTab, type DeviceHistoryRow } from '@/components/dashboar
 import { StudentChatPanel } from '@/components/dashboard/StudentChatPanel';
 import { TargetCountdownCard } from '@/components/dashboard/TargetCountdownCard';
 import { DailyStudyEngineCard } from '@/components/dashboard/DailyStudyEngineCard';
+import {
+  ContinueWatchingCard,
+  type LastWatchedLesson,
+} from '@/components/dashboard/ContinueWatchingCard';
+import {
+  MistakeNotebookTab,
+  SavedBookmarksTab,
+  type MistakeItem,
+  type SavedBookmarkItem,
+} from '@/components/dashboard/MistakeNotebookAndSaved';
 import { MediaThumbnail } from '@/components/MediaThumbnail';
 import {
   AssignmentsTab,
@@ -38,7 +50,16 @@ import {
   type PaymentOrderRow,
 } from '@/components/dashboard/AssignmentsAndPayments';
 
-type DashboardTab = 'overview' | 'library' | 'chat' | 'assignments' | 'payments' | 'notifications' | 'security';
+type DashboardTab =
+  | 'overview'
+  | 'library'
+  | 'mistakes'
+  | 'saved'
+  | 'chat'
+  | 'assignments'
+  | 'payments'
+  | 'notifications'
+  | 'security';
 
 interface StudentProfileDetail {
   academic_batches?: {
@@ -65,6 +86,13 @@ interface ProgressPayload {
     accuracy_percent: number;
     tests?: { title: string; exam_type: string } | null;
   }>;
+  courseProgress?: Array<{
+    courseId: string;
+    completedLessons: number;
+    totalLessons: number;
+    percentComplete: number;
+  }>;
+  lastWatchedLesson?: LastWatchedLesson | null;
 }
 
 interface EntitlementRow {
@@ -106,6 +134,8 @@ export default function DashboardPage() {
   const [assignments, setAssignments] = useState<AssignmentRow[]>([]);
   const [notifications, setNotifications] = useState<NotificationRow[]>([]);
   const [announcements, setAnnouncements] = useState<AnnouncementRow[]>([]);
+  const [bookmarks, setBookmarks] = useState<SavedBookmarkItem[]>([]);
+  const [mistakes, setMistakes] = useState<MistakeItem[]>([]);
   const [devices, setDevices] = useState<DeviceHistoryRow[]>([]);
   const [chatUnread, setChatUnread] = useState(0);
   const [loadingData, setLoadingData] = useState(true);
@@ -123,6 +153,8 @@ export default function DashboardPage() {
       if (
         requestedTab === 'overview' ||
         requestedTab === 'library' ||
+        requestedTab === 'mistakes' ||
+        requestedTab === 'saved' ||
         requestedTab === 'assignments' ||
         requestedTab === 'payments' ||
         requestedTab === 'notifications' ||
@@ -151,7 +183,7 @@ export default function DashboardPage() {
     setLoadingData(true);
     try {
       const opts = { auth: true, ttlMs: 15_000, forceRefresh };
-      const [profRes, aRes, progRes, entRes, payRes, assRes, notRes, annRes, devRes, chatRes] = await Promise.allSettled([
+      const [profRes, aRes, progRes, entRes, payRes, assRes, notRes, annRes, devRes, chatRes, bmRes, misRes] = await Promise.allSettled([
         cachedApiRequest<StudentProfileDetail>('/students/profile', opts),
         cachedApiRequest<StudentAnalyticsOverview>('/analytics/overview', opts),
         cachedApiRequest<ProgressPayload>('/students/progress', opts),
@@ -162,6 +194,8 @@ export default function DashboardPage() {
         cachedApiRequest<AnnouncementRow[]>('/notifications/announcements', { ...opts, ttlMs: 180_000 }),
         cachedApiRequest<DeviceHistoryRow[]>('/security/devices', opts),
         apiRequest<{ unreadCount: number }>('/chat/unread-count', { auth: true }),
+        cachedApiRequest<SavedBookmarkItem[]>('/notifications/bookmarks', opts),
+        cachedApiRequest<MistakeItem[]>('/results/mistakes', opts),
       ]);
 
       if (profRes.status === 'fulfilled') setBatchInfo(profRes.value.data.academic_batches ?? null);
@@ -174,6 +208,8 @@ export default function DashboardPage() {
       if (annRes.status === 'fulfilled') setAnnouncements(annRes.value.data);
       if (devRes.status === 'fulfilled') setDevices(devRes.value.data);
       if (chatRes.status === 'fulfilled') setChatUnread(chatRes.value.data.unreadCount);
+      if (bmRes.status === 'fulfilled') setBookmarks(bmRes.value.data ?? []);
+      if (misRes.status === 'fulfilled') setMistakes(misRes.value.data ?? []);
     } finally {
       setLoadingData(false);
     }
@@ -241,6 +277,8 @@ export default function DashboardPage() {
   }> = [
     { id: 'overview', label: 'Progress & Daily Study', shortLabel: 'Overview', icon: LayoutDashboard },
     { id: 'library', label: 'My Library', shortLabel: 'Library', icon: BookOpen, badge: entitlements.filter((e) => e.status === 'ACTIVE').length },
+    { id: 'mistakes', label: 'Mistake Notebook', shortLabel: 'Mistakes', icon: RotateCcw, badge: mistakes.length },
+    { id: 'saved', label: 'Saved Bookmarks', shortLabel: 'Saved', icon: Bookmark, badge: bookmarks.length },
     { id: 'assignments', label: 'Assignments', shortLabel: 'Tasks', icon: ClipboardList },
     { id: 'payments', label: 'Payments & Orders', shortLabel: 'Payments', icon: CreditCard },
     { id: 'notifications', label: 'Alerts', shortLabel: 'Alerts', icon: Bell, badge: unreadCount },
@@ -273,6 +311,20 @@ export default function DashboardPage() {
       badge: entitlements.filter((e) => e.status === 'ACTIVE').length,
     },
     {
+      id: 'mistakes',
+      label: 'Mistakes',
+      icon: RotateCcw,
+      tint: 'bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-300',
+      badge: mistakes.length,
+    },
+    {
+      id: 'saved',
+      label: 'Saved',
+      icon: Bookmark,
+      tint: 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300',
+      badge: bookmarks.length,
+    },
+    {
       id: 'assignments',
       label: 'Tasks',
       icon: ClipboardList,
@@ -288,7 +340,7 @@ export default function DashboardPage() {
       id: 'notifications',
       label: 'Alerts',
       icon: Bell,
-      tint: 'bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-300',
+      tint: 'bg-cyan-50 text-cyan-600 dark:bg-cyan-950/60 dark:text-cyan-300',
       badge: unreadCount,
     },
     {
@@ -414,6 +466,17 @@ export default function DashboardPage() {
                   {chatUnread}
                 </span>
               )}
+            </Link>
+            <Link
+              href="/store"
+              className="relative flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-slate-200/80 bg-white px-2 py-3 text-center shadow-2xs transition active:scale-[0.97] dark:border-slate-800 dark:bg-slate-900"
+            >
+              <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-baby-50 text-baby-600 dark:bg-baby-950/60 dark:text-baby-300">
+                <GraduationCap className="h-5 w-5" />
+              </span>
+              <span className="text-[11px] font-semibold text-slate-800 dark:text-slate-200">
+                Store
+              </span>
             </Link>
           </div>
         </div>
@@ -541,6 +604,10 @@ export default function DashboardPage() {
                 targetYear={profile.target_year}
                 variant="full"
               />
+
+              {progress?.lastWatchedLesson && (
+                <ContinueWatchingCard item={progress.lastWatchedLesson} />
+              )}
 
               <DailyStudyEngineCard userId={profile.id} isAuthenticated />
 
@@ -728,41 +795,88 @@ export default function DashboardPage() {
                   </div>
                 ) : (
                   <div className="grid gap-3 md:grid-cols-2">
-                    {progress!.enrollments.map((enr) => (
-                      <Link
-                        key={enr.id}
-                        href={`/courses/${enr.course_id}`}
-                        className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 transition hover:border-baby-300 dark:border-slate-800 dark:bg-slate-900"
-                      >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <div className="h-14 w-20 shrink-0 overflow-hidden rounded-xl bg-slate-900">
-                            <MediaThumbnail
-                              src={enr.courses?.thumbnail_url}
-                              alt={enr.courses?.title || 'Enrolled Course'}
-                              className="h-full w-full object-cover"
-                              fallback={
-                                <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-slate-900 to-sky-800 text-sky-300">
-                                  <GraduationCap className="h-5 w-5" />
+                    {progress!.enrollments.map((enr) => {
+                      const cProg = (progress?.courseProgress ?? []).find(
+                        (cp) => cp.courseId === enr.course_id
+                      );
+                      const pct = cProg?.percentComplete ?? 0;
+                      return (
+                        <Link
+                          key={enr.id}
+                          href={`/courses/${enr.course_id}`}
+                          className="space-y-2.5 rounded-2xl border border-slate-200 bg-white p-3.5 transition hover:border-baby-300 dark:border-slate-800 dark:bg-slate-900"
+                        >
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex min-w-0 items-center gap-3">
+                              <div className="h-14 w-20 shrink-0 overflow-hidden rounded-xl bg-slate-900">
+                                <MediaThumbnail
+                                  src={enr.courses?.thumbnail_url}
+                                  alt={enr.courses?.title || 'Enrolled Course'}
+                                  className="h-full w-full object-cover"
+                                  fallback={
+                                    <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-slate-900 to-sky-800 text-sky-300">
+                                      <GraduationCap className="h-5 w-5" />
+                                    </div>
+                                  }
+                                />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="truncate text-sm font-semibold">
+                                  {enr.courses?.title || 'Enrolled Course'}
                                 </div>
-                              }
-                            />
-                          </div>
-                          <div className="min-w-0">
-                            <div className="truncate text-sm font-semibold">{enr.courses?.title || 'Enrolled Course'}</div>
-                            <div className="text-xs text-slate-500">
-                              Valid until {new Date(enr.expires_at).toLocaleDateString()}
+                                <div className="text-xs text-slate-500">
+                                  Valid until {new Date(enr.expires_at).toLocaleDateString()}
+                                </div>
+                              </div>
                             </div>
+                            <span className="shrink-0 text-xs font-semibold text-baby-600 dark:text-baby-400">
+                              Resume &rarr;
+                            </span>
                           </div>
-                        </div>
-                        <span className="shrink-0 text-xs font-semibold text-baby-600 dark:text-baby-400">
-                          Resume &rarr;
-                        </span>
-                      </Link>
-                    ))}
+                          {cProg && cProg.totalLessons > 0 && (
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between text-[11px] font-medium text-slate-500">
+                                <span>
+                                  Syllabus: {cProg.completedLessons}/{cProg.totalLessons} lessons
+                                </span>
+                                <span className="font-bold tabular-nums text-baby-600 dark:text-baby-400">
+                                  {pct}%
+                                </span>
+                              </div>
+                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-sky-100 dark:bg-slate-800">
+                                <div
+                                  className="h-full rounded-full bg-gradient-to-r from-baby-500 to-baby-600"
+                                  style={{ width: `${Math.max(pct > 0 ? 4 : 0, pct)}%` }}
+                                />
+                              </div>
+                            </div>
+                          )}
+                        </Link>
+                      );
+                    })}
                   </div>
                 )}
               </section>
             </div>
+          ) : tab === 'mistakes' ? (
+            <MistakeNotebookTab
+              mistakes={mistakes}
+              bookmarkedQuestionIds={
+                new Set(
+                  bookmarks
+                    .filter((b) => b.bookmark_type === 'QUESTION')
+                    .map((b) => b.reference_id)
+                )
+              }
+              onBookmarkChanged={() => void loadDashboard(true)}
+            />
+          ) : tab === 'saved' ? (
+            <SavedBookmarksTab
+              bookmarks={bookmarks}
+              onRemoved={(removedId) =>
+                setBookmarks((prev) => prev.filter((b) => b.id !== removedId))
+              }
+            />
           ) : tab === 'assignments' ? (
             <AssignmentsTab assignments={assignments} onSubmitted={() => loadDashboard(true)} />
           ) : tab === 'payments' ? (

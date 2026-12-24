@@ -373,7 +373,17 @@ describe('Supabase Storage Replacement & Document Security Tests', () => {
               }),
             }),
           }),
-          update: () => ({ eq: async () => ({ error: null }) }),
+          update: () => ({
+            eq: () => ({
+              eq: () => ({
+                lt: () => ({
+                  select: () => ({
+                    maybeSingle: async () => ({ data: { id: 'gen-1' }, error: null }),
+                  }),
+                }),
+              }),
+            }),
+          }),
         } as never;
       }
       if (table === 'storage_objects') {
@@ -443,7 +453,17 @@ describe('Supabase Storage Replacement & Document Security Tests', () => {
               }),
             }),
           }),
-          update: () => ({ eq: async () => ({ error: null }) }),
+          update: () => ({
+            eq: () => ({
+              eq: () => ({
+                lt: () => ({
+                  select: () => ({
+                    maybeSingle: async () => ({ data: { id: 'gen-1' }, error: null }),
+                  }),
+                }),
+              }),
+            }),
+          }),
         } as never;
       }
       if (table === 'storage_objects') {
