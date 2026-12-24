@@ -30,8 +30,8 @@ const envSchema = z.object({
   R2_ACCESS_KEY_ID: z.string().min(10).optional(),
   R2_SECRET_ACCESS_KEY: z.string().min(16).optional(),
   R2_BUCKET_NAME: z.string().min(3).optional(),
-  S3_ENDPOINT: z.string().url().optional(),
-  S3_REGION: z.string().min(2).optional(),
+  S3_ENDPOINT: z.string().trim().min(3).optional(),
+  S3_REGION: z.string().trim().min(2).optional(),
 
   RESEND_API_KEY: z.string().min(5).default('re_placeholder_key'),
   EMAIL_FROM: z.string().min(5).default('ConceptCleared <no-reply@mail.conceptcleared.site>'),

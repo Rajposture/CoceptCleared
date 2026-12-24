@@ -22,10 +22,11 @@ export function getR2Config(): R2Config | null {
   }
 
   // Option A: Generic S3-compatible endpoint (e.g. Backblaze B2 — 10 GB FREE, no credit card!)
-  const customEndpoint = (env.S3_ENDPOINT || '').trim();
-  if (customEndpoint) {
+  const rawEndpoint = (env.S3_ENDPOINT || '').trim().replace(/^["']|["']$/g, '').trim();
+  if (rawEndpoint) {
     try {
-      const parsed = new URL(customEndpoint);
+      const normalized = /^https?:\/\//i.test(rawEndpoint) ? rawEndpoint : `https://${rawEndpoint}`;
+      const parsed = new URL(normalized);
       const regionMatch = /^s3\.([a-z0-9-]+)\.backblazeb2\.com$/i.exec(parsed.hostname);
       const region = (env.S3_REGION || '').trim() || regionMatch?.[1] || DEFAULT_S3_REGION;
       return {
