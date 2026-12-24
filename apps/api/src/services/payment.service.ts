@@ -2,9 +2,8 @@ import crypto from 'crypto';
 import { supabaseAdmin } from '../config/supabase';
 import { Errors } from '../utils/errors';
 import { recordAuditLog, recordSecurityEvent } from '../utils/audit';
-import { escapeHtml } from '../utils/sanitize';
 import { createInAppNotification } from './notification.service';
-import { sendTransactionalEmail } from './email.service';
+import { sendPaymentReceiptEmail, sendPaymentRevokedEmail } from './email.service';
 import { deleteSupabaseGeneratedFile } from './storage.service';
 import { buildIndependentUpiLinks, expandUpiUriToAppLinks } from '../utils/upi';
 import { parseIndianBankCreditAlert } from './bank-alert-parser.service';
@@ -15,11 +14,39 @@ import {
   timingSafeSecretMatch,
 } from './independent-upi.service';
 
+function mapProductTypeLabel(productType?: string | null): string | null {
+  if (productType === 'COURSE') return 'Course Batch';
+  if (productType === 'NOTE') return 'Protected Study PDF';
+  if (productType === 'TEST_SERIES') return 'CBT Test Series';
+  if (productType === 'BUNDLE') return 'Study Bundle';
+  return null;
+}
+
+function buildLibraryActionUrl(params: {
+  productType?: string | null;
+  referenceId?: string | null;
+  purchaseId?: string | null;
+}): string {
+  if (params.productType === 'COURSE' && params.referenceId) {
+    return `/courses/${params.referenceId}`;
+  }
+  if (params.productType === 'NOTE' && params.purchaseId) {
+    return `/viewer/${params.purchaseId}`;
+  }
+  if (params.productType === 'TEST_SERIES') {
+    return '/store?tab=tests';
+  }
+  return '/dashboard?tab=library';
+}
+
 async function sendBestEffortUnlockEmail(params: {
   userId: string;
+  productId?: string | null;
   orderNumber: string;
   amountInr: number;
   reference: string;
+  purchaseId?: string | null;
+  purchaseCode?: string | null;
 }) {
   try {
     const { data: student } = await supabaseAdmin
@@ -28,15 +55,40 @@ async function sendBestEffortUnlockEmail(params: {
       .eq('id', params.userId)
       .maybeSingle();
 
-    if (student?.email) {
-      await sendTransactionalEmail({
-        userId: student.id,
-        to: student.email,
-        templateName: 'PAYMENT_APPROVED',
-        subject: `Access Unlocked — Order ${params.orderNumber}`,
-        html: `<p>Hi ${escapeHtml(student.full_name || 'Student')},</p><p>Your UPI payment for order <strong>${escapeHtml(params.orderNumber)}</strong> (INR ${params.amountInr.toFixed(2)}, Ref: <code>${escapeHtml(params.reference)}</code>) has been automatically confirmed and your study material is now unlocked.</p>`,
-      });
+    if (!student?.email) return;
+
+    let itemTitle = 'ConceptCleared Study Material';
+    let itemType: string | null = null;
+    let referenceId: string | null = null;
+
+    if (params.productId) {
+      const { data: product } = await supabaseAdmin
+        .from('products')
+        .select('title, product_type, reference_id')
+        .eq('id', params.productId)
+        .maybeSingle();
+
+      if (product?.title) itemTitle = product.title;
+      itemType = product?.product_type ?? null;
+      referenceId = product?.reference_id ?? null;
     }
+
+    await sendPaymentReceiptEmail({
+      userId: student.id,
+      to: student.email,
+      studentName: student.full_name,
+      orderNumber: params.orderNumber,
+      itemTitle,
+      itemTypeLabel: mapProductTypeLabel(itemType),
+      amountInr: params.amountInr,
+      paymentReference: params.reference,
+      purchaseCode: params.purchaseCode ?? null,
+      actionUrl: buildLibraryActionUrl({
+        productType: itemType,
+        referenceId,
+        purchaseId: params.purchaseId ?? null,
+      }),
+    });
   } catch {
     // Email failures must never block or roll back instant access
   }
@@ -415,9 +467,12 @@ export async function confirmNativeAndroidUpiPayment(params: {
 
   await sendBestEffortUnlockEmail({
     userId: order.user_id,
+    productId: order.product_id,
     orderNumber: order.order_number,
     amountInr: Number(order.final_amount_inr),
     reference: paymentRef,
+    purchaseId: (activation as { purchaseId?: string | null } | null)?.purchaseId ?? null,
+    purchaseCode: (activation as { purchaseCode?: string | null } | null)?.purchaseCode ?? null,
   });
 
   return {
@@ -464,7 +519,7 @@ export async function processIndependentBankAlert(params: {
 
   const { data: pendingOrders, error: queryErr } = await supabaseAdmin
     .from('payment_orders')
-    .select('id, user_id, order_number, final_amount_inr, status, created_at')
+    .select('id, user_id, product_id, order_number, final_amount_inr, status, created_at')
     .eq('status', 'PENDING_PAYMENT')
     .gt('expires_at', nowIso)
     .order('created_at', { ascending: false })
@@ -609,9 +664,12 @@ export async function processIndependentBankAlert(params: {
 
   await sendBestEffortUnlockEmail({
     userId: matchedOrder.user_id,
+    productId: matchedOrder.product_id,
     orderNumber: matchedOrder.order_number,
     amountInr: Number(matchedOrder.final_amount_inr),
     reference: paymentRef,
+    purchaseId: (activation as { purchaseId?: string | null } | null)?.purchaseId ?? null,
+    purchaseCode: (activation as { purchaseCode?: string | null } | null)?.purchaseCode ?? null,
   });
 
   return {
@@ -732,4 +790,21 @@ export async function adminRejectPaymentOrder(params: {
     message: `Order ${order.order_number} access was revoked: ${params.rejectionReason}`,
     actionUrl: '/dashboard',
   });
+
+  void (async () => {
+    const { data: student } = await supabaseAdmin
+      .from('profiles')
+      .select('id, email, full_name')
+      .eq('id', order.user_id)
+      .maybeSingle();
+    if (student?.email) {
+      await sendPaymentRevokedEmail({
+        userId: student.id,
+        to: student.email,
+        studentName: student.full_name,
+        orderNumber: order.order_number,
+        reason: params.rejectionReason,
+      });
+    }
+  })().catch(() => undefined);
 }

@@ -29,7 +29,7 @@ Required Render environment variables for `conceptcleared-api`:
 - `PDF_PROCESSOR_URL=https://conceptcleared-pdf-processor.onrender.com`
 - `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
 - `PDF_PROCESSOR_SECRET`, `APP_ENCRYPTION_KEY` (64-char hex), `DEVICE_TOKEN_SECRET`, `JOB_SECRET`
-- `RESEND_API_KEY`, `EMAIL_FROM`
+- `RESEND_API_KEY`, `EMAIL_FROM` (use your verified Resend domain: `ConceptCleared <no-reply@mail.conceptcleared.site>`), optional `EMAIL_REPLY_TO` and `EMAIL_LOGO_URL`
 - Optional: `PAYMENT_SETTLEMENT_WEBHOOK_SECRET` (minimum 32 characters; only needed if overriding the auto-generated independent bank-alert bridge secret)
 
 > **Low-Load Architecture:** `apps/api` uses an in-memory HTTP response cache + `ETag` (`304 Not Modified`) on public catalog routes (`/academics`, `/courses`, `/notes`, `/test-series`) with automatic invalidation on Admin writes, paired with client-side `localStorage` SWR caching and request deduplication in `apps/web` to keep Render CPU/RAM and Supabase DB load minimal.

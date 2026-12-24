@@ -20,6 +20,7 @@ import { generateRandomDeviceToken, hmacDeviceToken, sha256Hex } from '../../uti
 import { recordAuditLog, recordSecurityEvent } from '../../utils/audit';
 import { checkLoginLockout, clearLoginAttempts, recordFailedLoginAttempt } from '../../utils/loginGuard';
 import { verifyFirebaseIdToken } from '../../utils/firebaseAuth';
+import { sendLoginAlertEmail, sendWelcomeSignupEmail } from '../../services/email.service';
 import { env } from '../../config/env';
 
 const primaryFrontendOrigin = () =>
@@ -88,6 +89,18 @@ authRouter.post('/register', registerRateLimiter, validateBody(registerSchema), 
       entityId: data.user.id,
       ipAddress: req.ip,
     });
+
+    if (data.user.email) {
+      void sendWelcomeSignupEmail({
+        userId: data.user.id,
+        to: data.user.email,
+        fullName,
+        targetExam,
+        targetYear,
+        authMethod: 'EMAIL',
+        emailVerificationRequired: !data.user.email_confirmed_at,
+      }).catch(() => undefined);
+    }
 
     return sendSuccess(
       res,
@@ -193,6 +206,17 @@ authRouter.post('/login', authRateLimiter, validateBody(loginSchema), async (req
       ipAddress: req.ip,
     });
 
+    if (profile.email) {
+      void sendLoginAlertEmail({
+        userId: profile.id,
+        to: profile.email,
+        fullName: profile.full_name,
+        authMethod: 'EMAIL',
+        userAgent: req.headers['user-agent'] ?? null,
+        ipAddress: req.ip ?? null,
+      }).catch(() => undefined);
+    }
+
     return sendSuccess(res, {
       accessToken: data.session.access_token,
       refreshToken: data.session.refresh_token,
@@ -231,6 +255,7 @@ async function authenticateFirebaseUser(params: {
   targetExam?: string;
   targetYear?: number;
   ipAddress?: string;
+  userAgent?: string | null;
 }) {
   if (!env.FIREBASE_PROJECT_ID) {
     throw Errors.serviceUnavailable(
@@ -368,6 +393,29 @@ async function authenticateFirebaseUser(params: {
     ipAddress: params.ipAddress,
   });
 
+  if (profile.email) {
+    if (isNewUser) {
+      void sendWelcomeSignupEmail({
+        userId: profile.id,
+        to: profile.email,
+        fullName: profile.full_name,
+        targetExam: profile.target_exam,
+        targetYear: profile.target_year,
+        authMethod: 'GOOGLE',
+        emailVerificationRequired: false,
+      }).catch(() => undefined);
+    } else {
+      void sendLoginAlertEmail({
+        userId: profile.id,
+        to: profile.email,
+        fullName: profile.full_name,
+        authMethod: 'GOOGLE',
+        userAgent: params.userAgent ?? null,
+        ipAddress: params.ipAddress ?? null,
+      }).catch(() => undefined);
+    }
+  }
+
   return {
     accessToken: otpData.session.access_token,
     refreshToken: otpData.session.refresh_token,
@@ -386,6 +434,7 @@ authRouter.post('/firebase', authRateLimiter, validateBody(firebaseAuthSchema), 
       targetExam: req.body.targetExam,
       targetYear: req.body.targetYear,
       ipAddress: req.ip,
+      userAgent: req.headers['user-agent'] ?? null,
     });
     return sendSuccess(res, result);
   } catch (err) {
@@ -402,6 +451,7 @@ authRouter.post('/firebase/app-handoff', authRateLimiter, validateBody(firebaseA
       targetExam: req.body.targetExam,
       targetYear: req.body.targetYear,
       ipAddress: req.ip,
+      userAgent: req.headers['user-agent'] ?? null,
     });
 
     pruneExpiredAppHandoffs();

@@ -26,7 +26,9 @@ const envSchema = z.object({
   DATABASE_URL: z.string().min(10).optional(),
 
   RESEND_API_KEY: z.string().min(5).default('re_placeholder_key'),
-  EMAIL_FROM: z.string().min(5).default('ConceptCleared <noreply@example.com>'),
+  EMAIL_FROM: z.string().min(5).default('ConceptCleared <no-reply@mail.conceptcleared.site>'),
+  EMAIL_REPLY_TO: z.string().email().optional(),
+  EMAIL_LOGO_URL: z.string().url().optional(),
 
   PAYMENT_SETTLEMENT_WEBHOOK_SECRET: z.string().min(32).optional(),
   BACKEND_PUBLIC_URL: z.string().url().optional(),
