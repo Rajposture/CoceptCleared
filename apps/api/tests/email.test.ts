@@ -4,8 +4,10 @@ import { env } from '../src/config/env';
 import { supabaseAdmin } from '../src/config/supabase';
 import {
   describeDeviceFromUserAgent,
+  resolveEmailFrom,
   sendLoginAlertEmail,
   sendPaymentReceiptEmail,
+  sendPaymentRefundEmail,
   sendPdfPasswordEmail,
   sendWelcomeSignupEmail,
 } from '../src/services/email.service';
@@ -147,5 +149,48 @@ describe('Branded Transactional Email Service (Resend)', () => {
     expect(String(mail.html)).not.toContain('<img src=x');
     expect(String(mail.html)).not.toContain('<i>Notes</i>');
     expect(JSON.stringify(insertedLogs[0])).not.toContain('SECRET_UNLOCK_VALUE_123');
+  });
+
+  it('falls back away from placeholder @example.com sender and logs FAILED when API key is missing', async () => {
+    env.EMAIL_FROM = 'ConceptCleared <noreply@example.com>';
+    expect(resolveEmailFrom()).toBe('ConceptCleared <no-reply@mail.conceptcleared.site>');
+
+    env.RESEND_API_KEY = 're_placeholder_key';
+    const sendSpy = vi.spyOn(resend.emails, 'send');
+    await sendLoginAlertEmail({
+      userId: 'u-1',
+      to: 'student@example.com',
+      fullName: 'Aman',
+      authMethod: 'GOOGLE',
+    });
+    expect(sendSpy).not.toHaveBeenCalled();
+    expect(insertedLogs[0]).toMatchObject({
+      template_name: 'LOGIN_ALERT',
+      status: 'FAILED',
+      error_message: 'RESEND_API_KEY is not configured',
+    });
+  });
+
+  it('sends branded refund email with formatted INR amount, status pill, and escaped reason', async () => {
+    await sendPaymentRefundEmail({
+      userId: 'u-1',
+      to: 'student@example.com',
+      studentName: 'Aman Thakur',
+      purchaseCode: 'PUR-2026-009',
+      refundAmountInr: 299,
+      upiRefundUtr: '535812009988',
+      reason: 'Duplicate <b>payment</b>',
+      status: 'COMPLETED',
+      entitlementRevoked: true,
+    });
+
+    expect(sentPayloads).toHaveLength(1);
+    const mail = sentPayloads[0];
+    expect(mail.subject).toBe('Refund Completed — ₹299.00');
+    expect(String(mail.html)).toContain('PUR-2026-009');
+    expect(String(mail.html)).toContain('535812009988');
+    expect(String(mail.html)).toContain('&lt;b&gt;payment&lt;/b&gt;');
+    expect(String(mail.html)).not.toContain('<b>payment</b>');
+    expect(insertedLogs[0]).toMatchObject({ template_name: 'PAYMENT_REFUND', status: 'SENT' });
   });
 });

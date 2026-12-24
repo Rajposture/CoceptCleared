@@ -33,6 +33,7 @@ import {
 import { createTestSchema, createTestSeriesSchema } from '../../validators/exams.schema';
 import { createAssignmentSchema, gradeAssignmentSchema } from '../../validators/assignments.schema';
 import { adminRejectPaymentOrder } from '../../services/payment.service';
+import { sendPaymentRefundEmail } from '../../services/email.service';
 import {
   getMerchantUpiConfig,
   getOrCreateIndependentBridgeConfig,
@@ -1857,6 +1858,27 @@ adminRouter.post('/refunds', validateBody(createRefundSchema), async (req, res, 
       entityId: purchase.id,
       metadata: { refundAmountInr: req.body.refundAmountInr },
     });
+
+    void (async () => {
+      const { data: student } = await supabaseAdmin
+        .from('profiles')
+        .select('id, email, full_name')
+        .eq('id', purchase.user_id)
+        .maybeSingle();
+      if (student?.email) {
+        await sendPaymentRefundEmail({
+          userId: student.id,
+          to: student.email,
+          studentName: student.full_name,
+          purchaseCode: purchase.purchase_code ?? null,
+          refundAmountInr: Number(req.body.refundAmountInr),
+          upiRefundUtr: req.body.upiRefundUtr ?? null,
+          reason: req.body.reason,
+          status: req.body.upiRefundUtr ? 'COMPLETED' : 'INITIATED',
+          entitlementRevoked: Boolean(req.body.revokeEntitlement),
+        });
+      }
+    })().catch(() => undefined);
 
     return sendSuccess(res, refund, 'Refund recorded', 201);
   } catch (err) {

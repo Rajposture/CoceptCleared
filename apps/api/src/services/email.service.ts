@@ -30,9 +30,31 @@ export function getEmailFrontendBaseUrl(): string {
   return env.NODE_ENV === 'production' ? 'https://conceptcleared.site' : raw || 'http://localhost:3000';
 }
 
+const VERIFIED_DEFAULT_EMAIL_FROM = 'ConceptCleared <no-reply@mail.conceptcleared.site>';
+
+export function resolveEmailFrom(): string {
+  const configured = (env.EMAIL_FROM || '').trim().replace(/^["']|["']$/g, '').trim();
+  if (!configured || /@example\.com\b/i.test(configured)) {
+    return VERIFIED_DEFAULT_EMAIL_FROM;
+  }
+  return configured;
+}
+
 function getEmailLogoUrl(): string {
   if (env.EMAIL_LOGO_URL) return env.EMAIL_LOGO_URL;
-  return 'https://conceptcleared.site/icon-192.png';
+  const base = getEmailFrontendBaseUrl();
+  if (/localhost|127\.0\.0\.1/i.test(base)) {
+    return 'https://conceptcleared.site/icon-192.png';
+  }
+  return `${base}/icon-192.png`;
+}
+
+function getDisplayHost(baseUrl: string): string {
+  try {
+    return new URL(baseUrl).hostname.replace(/^www\./, '');
+  } catch {
+    return 'conceptcleared.site';
+  }
 }
 
 export function formatIstTimestamp(date: Date = new Date()): string {
@@ -153,6 +175,7 @@ function renderEmailLayout(params: {
 }): string {
   const logoUrl = escapeHtml(getEmailLogoUrl());
   const baseUrl = getEmailFrontendBaseUrl();
+  const displayHost = getDisplayHost(baseUrl);
   const year = new Date().getFullYear();
 
   return `<!DOCTYPE html>
@@ -227,7 +250,7 @@ function renderEmailLayout(params: {
                   : ''
               }
               <p style="margin: 0 0 8px 0; font-size: 12px; color: ${MUTED};">
-                <a href="${escapeHtml(baseUrl)}" style="color: ${BRAND_BLUE_DARK}; text-decoration: none; font-weight: 500;">conceptcleared.site</a>
+                <a href="${escapeHtml(baseUrl)}" style="color: ${BRAND_BLUE_DARK}; text-decoration: none; font-weight: 500;">${escapeHtml(displayHost)}</a>
                 &nbsp;&bull;&nbsp;
                 <a href="${escapeHtml(baseUrl)}/store" style="color: ${BRAND_BLUE_DARK}; text-decoration: none; font-weight: 500;">Store</a>
                 &nbsp;&bull;&nbsp;
@@ -253,11 +276,12 @@ export async function sendTransactionalEmail(opts: SendEmailOptions): Promise<vo
   let providerMessageId: string | null = null;
   let status: 'SENT' | 'FAILED' = 'SENT';
   let errorMessage: string | null = null;
+  const senderAddress = resolveEmailFrom();
 
   try {
     if (env.RESEND_API_KEY && env.RESEND_API_KEY !== 're_placeholder_key') {
       const response = await resend.emails.send({
-        from: env.EMAIL_FROM,
+        from: senderAddress,
         to: opts.to,
         subject: opts.subject,
         html: opts.html,
@@ -268,15 +292,17 @@ export async function sendTransactionalEmail(opts: SendEmailOptions): Promise<vo
       if (response.error) {
         status = 'FAILED';
         errorMessage = response.error.message;
-        logger.warn({ err: response.error, to: opts.to, templateName: opts.templateName }, 'Resend returned error');
+        logger.warn({ err: response.error, from: senderAddress, to: opts.to, templateName: opts.templateName }, 'Resend returned error');
       }
     } else {
-      logger.info({ to: opts.to, templateName: opts.templateName }, 'Resend API key not configured; logged email delivery');
+      status = 'FAILED';
+      errorMessage = 'RESEND_API_KEY is not configured';
+      logger.warn({ to: opts.to, templateName: opts.templateName }, 'Resend API key not configured; email skipped');
     }
   } catch (err) {
     status = 'FAILED';
     errorMessage = err instanceof Error ? err.message : 'Unknown Resend error';
-    logger.error({ err, to: opts.to, templateName: opts.templateName }, 'Failed to send email via Resend');
+    logger.error({ err, from: senderAddress, to: opts.to, templateName: opts.templateName }, 'Failed to send email via Resend');
   }
 
   try {
@@ -605,6 +631,88 @@ export async function sendPaymentRevokedEmail(params: {
       badgeBg: '#fee2e2',
       badgeColor: '#991b1b',
       heading: 'Order access revoked',
+      bodyHtml,
+    }),
+    text,
+  });
+}
+
+export async function sendPaymentRefundEmail(params: {
+  userId: string;
+  to: string;
+  studentName?: string | null;
+  purchaseCode?: string | null;
+  refundAmountInr: number;
+  upiRefundUtr?: string | null;
+  reason: string;
+  status: 'INITIATED' | 'COMPLETED';
+  entitlementRevoked?: boolean;
+}): Promise<void> {
+  const firstName = firstNameOf(params.studentName);
+  const formattedAmount = formatInr(params.refundAmountInr);
+  const baseUrl = getEmailFrontendBaseUrl();
+  const isCompleted = params.status === 'COMPLETED';
+
+  const bodyHtml = `
+    <p style="margin: 0 0 12px 0; font-size: 14px; color: ${BODY}; line-height: 1.6;">
+      Hi ${escapeHtml(firstName)},
+    </p>
+    <p style="margin: 0 0 16px 0; font-size: 14px; color: ${BODY}; line-height: 1.6;">
+      ${
+        isCompleted
+          ? 'Your refund from ConceptCleared has been processed to your UPI account.'
+          : 'A refund has been initiated for your ConceptCleared purchase. We will confirm once your bank completes the transfer.'
+      }
+    </p>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin: 4px 0 18px 0; background-color: #f0f9ff; border: 1px solid #bae6fd; border-radius: 10px;">
+      <tr>
+        <td style="padding: 16px 20px;">
+          <div style="font-size: 11px; font-weight: 700; color: ${BRAND_BLUE_DARK}; text-transform: uppercase; letter-spacing: 0.06em;">Refund Amount</div>
+          <div style="margin-top: 4px; font-size: 26px; font-weight: 800; color: ${INK}; letter-spacing: -0.02em; line-height: 1.15;">${escapeHtml(formattedAmount)}</div>
+        </td>
+        <td align="right" valign="middle" style="padding: 16px 20px;">
+          <span style="display: inline-block; padding: 5px 11px; border-radius: 999px; background-color: ${isCompleted ? '#0284c7' : '#d97706'}; color: #ffffff; font-size: 11px; font-weight: 700; white-space: nowrap;">
+            ${isCompleted ? 'Completed' : 'Initiated'}
+          </span>
+        </td>
+      </tr>
+    </table>
+    ${renderDetailTable([
+      ...(params.purchaseCode ? [{ label: 'Purchase ID', value: params.purchaseCode, mono: true }] : []),
+      ...(params.upiRefundUtr ? [{ label: 'Refund UPI Ref', value: params.upiRefundUtr, mono: true }] : []),
+      { label: 'Reason', value: params.reason },
+      { label: 'Updated On', value: formatIstTimestamp() },
+      ...(params.entitlementRevoked ? [{ label: 'Content Access', value: 'Revoked' }] : []),
+    ])}
+    ${renderPrimaryButton('Contact Mentor Support', `${baseUrl}/chat`)}
+  `;
+
+  const text = [
+    `Hi ${firstName},`,
+    '',
+    isCompleted
+      ? `Your ConceptCleared refund of ${formattedAmount} has been completed.`
+      : `Your ConceptCleared refund of ${formattedAmount} has been initiated.`,
+    params.purchaseCode ? `Purchase ID: ${params.purchaseCode}` : '',
+    params.upiRefundUtr ? `Refund UPI Ref: ${params.upiRefundUtr}` : '',
+    `Reason: ${params.reason}`,
+    '',
+    `Mentor Support: ${baseUrl}/chat`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  await sendTransactionalEmail({
+    userId: params.userId,
+    to: params.to,
+    templateName: 'PAYMENT_REFUND',
+    subject: `Refund ${isCompleted ? 'Completed' : 'Initiated'} — ${formattedAmount}`,
+    html: renderEmailLayout({
+      preheader: `Refund ${isCompleted ? 'completed' : 'initiated'} for ${formattedAmount}.`,
+      badgeText: 'Refund',
+      badgeBg: '#e0f2fe',
+      badgeColor: BRAND_BLUE_DARK,
+      heading: isCompleted ? 'Refund completed' : 'Refund initiated',
       bodyHtml,
     }),
     text,

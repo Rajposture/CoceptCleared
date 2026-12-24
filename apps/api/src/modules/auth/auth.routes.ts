@@ -27,6 +27,22 @@ const primaryFrontendOrigin = () =>
   env.FRONTEND_URL.split(',')[0]?.trim().replace(/\/+$/, '') ||
   (env.NODE_ENV === 'production' ? 'https://conceptcleared.site' : 'http://localhost:3000');
 
+function getClientIp(req: { headers: Record<string, string | string[] | undefined>; ip?: string }): string | null {
+  const cfIp = req.headers['cf-connecting-ip'];
+  if (typeof cfIp === 'string' && cfIp.trim()) return cfIp.trim();
+  const xff = req.headers['x-forwarded-for'];
+  const rawXff = Array.isArray(xff) ? xff[0] : xff;
+  if (typeof rawXff === 'string' && rawXff.trim()) {
+    const firstPublic = rawXff
+      .split(',')
+      .map((p) => p.trim())
+      .find((p) => p && !/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.)/.test(p));
+    if (firstPublic) return firstPublic;
+    return rawXff.split(',')[0]?.trim() || null;
+  }
+  return req.ip ?? null;
+}
+
 export const authRouter = Router();
 
 // Strictly prevent browsers/proxies from ever caching auth tokens or credentials
@@ -213,7 +229,7 @@ authRouter.post('/login', authRateLimiter, validateBody(loginSchema), async (req
         fullName: profile.full_name,
         authMethod: 'EMAIL',
         userAgent: req.headers['user-agent'] ?? null,
-        ipAddress: req.ip ?? null,
+        ipAddress: getClientIp(req),
       }).catch(() => undefined);
     }
 
@@ -433,7 +449,7 @@ authRouter.post('/firebase', authRateLimiter, validateBody(firebaseAuthSchema), 
       googleAccessToken: req.body.googleAccessToken,
       targetExam: req.body.targetExam,
       targetYear: req.body.targetYear,
-      ipAddress: req.ip,
+      ipAddress: getClientIp(req) ?? undefined,
       userAgent: req.headers['user-agent'] ?? null,
     });
     return sendSuccess(res, result);
@@ -450,7 +466,7 @@ authRouter.post('/firebase/app-handoff', authRateLimiter, validateBody(firebaseA
       googleAccessToken: req.body.googleAccessToken,
       targetExam: req.body.targetExam,
       targetYear: req.body.targetYear,
-      ipAddress: req.ip,
+      ipAddress: getClientIp(req) ?? undefined,
       userAgent: req.headers['user-agent'] ?? null,
     });
 
