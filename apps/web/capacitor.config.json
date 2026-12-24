@@ -10,6 +10,7 @@
       "conceptcleared.site",
       "www.conceptcleared.site",
       "api.conceptcleared.site",
+      "auth.conceptcleared.site",
       "conceptcleared.vercel.app",
       "*.onrender.com",
       "*.supabase.co"
