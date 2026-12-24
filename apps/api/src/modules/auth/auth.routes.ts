@@ -23,7 +23,8 @@ import { verifyFirebaseIdToken } from '../../utils/firebaseAuth';
 import { env } from '../../config/env';
 
 const primaryFrontendOrigin = () =>
-  env.FRONTEND_URL.split(',')[0]?.trim().replace(/\/+$/, '') || 'http://localhost:3000';
+  env.FRONTEND_URL.split(',')[0]?.trim().replace(/\/+$/, '') ||
+  (env.NODE_ENV === 'production' ? 'https://conceptcleared.site' : 'http://localhost:3000');
 
 export const authRouter = Router();
 

@@ -11,15 +11,26 @@ import { apiV1Router } from './routes';
 export function createApp() {
   const app = express();
 
-  const configuredOrigins = [
-    ...env.FRONTEND_URL.split(','),
-    ...(env.ALLOWED_ORIGINS ? env.ALLOWED_ORIGINS.split(',') : []),
-    'capacitor://localhost',
-    'https://localhost',
-    'http://localhost',
-  ]
-    .map((o) => o.trim().replace(/\/+$/, ''))
-    .filter(Boolean);
+  // Production custom domains, legacy Vercel preview/prod URL, local testing, and Capacitor APK origins
+  const configuredOrigins = Array.from(
+    new Set(
+      [
+        'https://conceptcleared.site',
+        'https://www.conceptcleared.site',
+        'https://api.conceptcleared.site',
+        'https://conceptcleared.vercel.app',
+        'http://localhost:3000',
+        'http://127.0.0.1:3000',
+        'capacitor://localhost',
+        'https://localhost',
+        'http://localhost',
+        ...env.FRONTEND_URL.split(','),
+        ...(env.ALLOWED_ORIGINS ? env.ALLOWED_ORIGINS.split(',') : []),
+      ]
+        .map((o) => o.trim().replace(/\/+$/, ''))
+        .filter(Boolean)
+    )
+  );
 
   app.disable('x-powered-by');
   app.set('trust proxy', 1);

@@ -38,7 +38,12 @@ import java.util.Set;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
-    private static final String ALLOWED_AUTH_BRIDGE_PREFIX = "https://conceptcleared.vercel.app/";
+    private static final String PRIMARY_AUTH_BRIDGE_PREFIX = "https://conceptcleared.site/";
+    private static final String[] ALLOWED_AUTH_BRIDGE_PREFIXES = new String[] {
+        "https://conceptcleared.site/",
+        "https://www.conceptcleared.site/",
+        "https://conceptcleared.vercel.app/"
+    };
     private static final Set<String> UPI_APP_SCHEMES = new HashSet<>(
         Arrays.asList("upi", "tez", "gpay", "phonepe", "paytmmp", "bhim", "credpay")
     );
@@ -56,7 +61,7 @@ public class MainActivity extends BridgeActivity {
     public class NativeAuthBridge {
         @JavascriptInterface
         public void openExternalAuth(final String url) {
-            if (url == null || !url.startsWith(ALLOWED_AUTH_BRIDGE_PREFIX)) {
+            if (!isAllowedAuthBridgeUrl(url)) {
                 return;
             }
             runOnUiThread(() -> {
@@ -513,13 +518,37 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private boolean isAllowedAuthBridgeUrl(String url) {
+        if (url == null) return false;
+        for (String prefix : ALLOWED_AUTH_BRIDGE_PREFIXES) {
+            if (url.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String resolveActiveAuthBridgePrefix() {
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            String currentUrl = getBridge().getWebView().getUrl();
+            if (currentUrl != null) {
+                for (String prefix : ALLOWED_AUTH_BRIDGE_PREFIXES) {
+                    if (currentUrl.startsWith(prefix)) {
+                        return prefix;
+                    }
+                }
+            }
+        }
+        return PRIMARY_AUTH_BRIDGE_PREFIX;
+    }
+
     private void deliverPendingAuthCode() {
         if (pendingAuthCode == null || getBridge() == null || getBridge().getWebView() == null) {
             return;
         }
         final String code = pendingAuthCode;
         pendingAuthCode = null;
-        final String targetUrl = ALLOWED_AUTH_BRIDGE_PREFIX + "login?appCode=" + Uri.encode(code);
+        final String targetUrl = resolveActiveAuthBridgePrefix() + "login?appCode=" + Uri.encode(code);
         getBridge().getWebView().post(() -> getBridge().getWebView().loadUrl(targetUrl));
     }
 

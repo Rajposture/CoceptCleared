@@ -71,7 +71,10 @@ export async function getMerchantUpiConfig(): Promise<MerchantUpiConfig> {
 export async function getOrCreateIndependentBridgeConfig(options?: {
   includeHeartbeat?: boolean;
 }): Promise<IndependentBridgeConfig> {
-  const backendBase = (env.BACKEND_PUBLIC_URL || 'https://conceptcleared-api.onrender.com').replace(/\/+$/, '');
+  const backendBase = (
+    env.BACKEND_PUBLIC_URL ||
+    (env.NODE_ENV === 'production' ? 'https://api.conceptcleared.site' : 'http://localhost:4000')
+  ).replace(/\/+$/, '');
   const webhookUrl = `${backendBase}/api/v1/payments/independent/bank-alert`;
   const pingUrl = `${backendBase}/api/v1/payments/independent/ping`;
 
@@ -203,7 +206,10 @@ export async function rotateIndependentBridgeSecret(adminId: string): Promise<In
       'Bridge secret is locked by PAYMENT_SETTLEMENT_WEBHOOK_SECRET in Render environment variables. Update it in Render to rotate.'
     );
   }
-  const backendBase = (env.BACKEND_PUBLIC_URL || 'https://conceptcleared-api.onrender.com').replace(/\/+$/, '');
+  const backendBase = (
+    env.BACKEND_PUBLIC_URL ||
+    (env.NODE_ENV === 'production' ? 'https://api.conceptcleared.site' : 'http://localhost:4000')
+  ).replace(/\/+$/, '');
   const newSecret = crypto.randomBytes(32).toString('hex');
   await supabaseAdmin.from('platform_settings').upsert(
     {

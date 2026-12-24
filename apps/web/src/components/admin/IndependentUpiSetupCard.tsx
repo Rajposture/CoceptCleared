@@ -219,8 +219,8 @@ export function IndependentUpiSetupCard({
   const configured = Boolean(status?.upiConfigured);
   const bridgeConnected = Boolean(status?.bridgeConnected);
   const fullyLive = configured && bridgeConnected;
-  const webhookUrl = status?.bridgeWebhookUrl || 'https://conceptcleared-api.onrender.com/api/v1/payments/independent/bank-alert';
-  const pingUrl = status?.bridgePingUrl || 'https://conceptcleared-api.onrender.com/api/v1/payments/independent/ping';
+  const webhookUrl = status?.bridgeWebhookUrl || 'https://api.conceptcleared.site/api/v1/payments/independent/bank-alert';
+  const pingUrl = status?.bridgePingUrl || 'https://api.conceptcleared.site/api/v1/payments/independent/ping';
   const bridgeSecret = status?.bridgeSecret || '';
   const gmailScript = buildGmailAppsScript(webhookUrl, pingUrl, bridgeSecret);
 

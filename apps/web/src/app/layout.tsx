@@ -9,6 +9,7 @@ import { SecureAppGate } from '@/components/security/SecureAppGate';
 import { AppPageTransition } from '@/components/AppPageTransition';
 
 export const metadata: Metadata = {
+  metadataBase: new URL('https://conceptcleared.site'),
   title: 'ConceptCleared — MHT-CET LMS (PCM & PCB)',
   description: 'MHT-CET structured courses, protected chapter notes, and CET-pattern CBT mock test series.',
   applicationName: 'ConceptCleared',

@@ -6,7 +6,14 @@ dotenv.config();
 const envSchema = z.object({
   PORT: z.coerce.number().int().positive().default(4000),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  FRONTEND_URL: z.string().min(5).default('http://localhost:3000'),
+  FRONTEND_URL: z
+    .string()
+    .min(5)
+    .default(
+      process.env.NODE_ENV === 'production'
+        ? 'https://conceptcleared.site'
+        : 'http://localhost:3000'
+    ),
   ALLOWED_ORIGINS: z.string().optional(),
 
   SUPABASE_URL: z.string().url(),

@@ -2,10 +2,26 @@ import type { ApiErrorResponse, ApiResponse } from '@jee/shared-types';
 import { deduplicatedFetch, invalidateCache, readCache, writeCache } from './cache';
 
 const DEFAULT_API_BASE = 'http://localhost:4000';
+const PRODUCTION_API_BASE = 'https://api.conceptcleared.site';
+
+function isProductionWebHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return (
+    host === 'conceptcleared.site' ||
+    host === 'www.conceptcleared.site' ||
+    host.endsWith('.vercel.app')
+  );
+}
 
 export function getApiBaseUrl(): string {
-  const configured = process.env.NEXT_PUBLIC_API_URL || DEFAULT_API_BASE;
-  return configured.replace(/\/+$/, '');
+  const configured = (process.env.NEXT_PUBLIC_API_URL || '').trim();
+  if (configured) {
+    return configured.replace(/\/+$/, '');
+  }
+  if (typeof window !== 'undefined' && isProductionWebHost(window.location.hostname)) {
+    return PRODUCTION_API_BASE;
+  }
+  return DEFAULT_API_BASE;
 }
 
 const TOKEN_STORAGE_KEY = 'cc_access_token';

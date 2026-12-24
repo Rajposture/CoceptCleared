@@ -23,32 +23,34 @@ This repository includes a ready-to-import [render.yaml](../render.yaml) Bluepri
 2. **`conceptcleared-api`** (`apps/api`, Node/Express, `/api/v1/health`)
 
 Required Render environment variables for `conceptcleared-api`:
-- `FRONTEND_URL=https://your-conceptcleared-app.vercel.app`
-- `ALLOWED_ORIGINS=https://your-conceptcleared-app.vercel.app,capacitor://localhost,https://localhost`
+- `FRONTEND_URL=https://conceptcleared.site`
+- `ALLOWED_ORIGINS=https://conceptcleared.site,https://www.conceptcleared.site,https://api.conceptcleared.site,https://conceptcleared.vercel.app,http://localhost:3000,http://127.0.0.1:3000,capacitor://localhost,https://localhost`
+- `BACKEND_PUBLIC_URL=https://api.conceptcleared.site`
 - `PDF_PROCESSOR_URL=https://conceptcleared-pdf-processor.onrender.com`
 - `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
 - `PDF_PROCESSOR_SECRET`, `APP_ENCRYPTION_KEY` (64-char hex), `DEVICE_TOKEN_SECRET`, `JOB_SECRET`
 - `RESEND_API_KEY`, `EMAIL_FROM`
-- Recommended for 1-tap UPI auto-redirect & bank-verified unlock (zero UTR entry, zero admin approvals):
-  - `CASHFREE_APP_ID`, `CASHFREE_SECRET_KEY`, `CASHFREE_ENV=production`, `BACKEND_PUBLIC_URL=https://conceptcleared-api.onrender.com`
-- Optional: `PAYMENT_SETTLEMENT_WEBHOOK_SECRET` (minimum 32 characters; only needed if connecting a custom settlement relay)
+- Optional: `PAYMENT_SETTLEMENT_WEBHOOK_SECRET` (minimum 32 characters; only needed if overriding the auto-generated independent bank-alert bridge secret)
 
 > **Low-Load Architecture:** `apps/api` uses an in-memory HTTP response cache + `ETag` (`304 Not Modified`) on public catalog routes (`/academics`, `/courses`, `/notes`, `/test-series`) with automatic invalidation on Admin writes, paired with client-side `localStorage` SWR caching and request deduplication in `apps/web` to keep Render CPU/RAM and Supabase DB load minimal.
 
 ## 3. Frontend Web App on Vercel (`apps/web`)
 
 1. Import the repo in Vercel and set **Root Directory** to `apps/web` (uses `apps/web/vercel.json`).
-2. Add **public environment variables only**:
-   - `NEXT_PUBLIC_API_URL=https://conceptcleared-api.onrender.com`
+2. Add custom domains `conceptcleared.site` and `www.conceptcleared.site` in Vercel, and `api.conceptcleared.site` in Render.
+3. Add **public environment variables only**:
+   - `NEXT_PUBLIC_API_URL=https://api.conceptcleared.site`
    - `NEXT_PUBLIC_SUPABASE_URL=https://your-project-ref.supabase.co`
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY=<publishable_key>`
-3. **Never** add `SUPABASE_SERVICE_ROLE_KEY`, `APP_ENCRYPTION_KEY`, `DEVICE_TOKEN_SECRET`, or `PDF_PROCESSOR_SECRET` to Vercel.
+4. **Never** add `SUPABASE_SERVICE_ROLE_KEY`, `APP_ENCRYPTION_KEY`, `DEVICE_TOKEN_SECRET`, or `PDF_PROCESSOR_SECRET` to Vercel.
+
+> **Localhost testing:** Set `NEXT_PUBLIC_API_URL=http://localhost:4000` in `apps/web/.env.local` to test against the local API, or `NEXT_PUBLIC_API_URL=https://api.conceptcleared.site` to test localhost directly against production (`http://localhost:3000` and `http://127.0.0.1:3000` are whitelisted in API CORS).
 
 ## 4. Android APK Build (Capacitor)
 
-`apps/web/capacitor.config.json` is preconfigured for Android (`com.conceptcleared.lms`) and the web app includes a native-style bottom tab bar + safe-area viewport + PWA manifest.
+`apps/web/capacitor.config.json` is preconfigured for Android (`com.conceptcleared.lms`) pointing to `https://conceptcleared.site` (with `www.conceptcleared.site`, `api.conceptcleared.site`, and `conceptcleared.vercel.app` allowed in navigation) and the web app includes a native-style bottom tab bar + safe-area viewport + PWA manifest.
 
-1. Update `server.url` in `apps/web/capacitor.config.json` to your live Vercel URL (`https://your-conceptcleared-app.vercel.app`).
+1. Keep `server.url` in `apps/web/capacitor.config.json` pointed at `https://conceptcleared.site` (only build a fresh APK after DNS for `conceptcleared.site` is live).
 2. Inside `apps/web`, install Capacitor, add Android, and enable **OS-level `FLAG_SECURE`** (blocks Android screenshots, screen recorders, and Recents thumbnails on supported devices):
    ```powershell
    npm install @capacitor/core @capacitor/cli @capacitor/android
@@ -63,4 +65,4 @@ Required Render environment variables for `conceptcleared-api`:
 
 ## 5. Background Cleanup Job
 
-Schedule a Render Cron Job calling `POST https://conceptcleared-api.onrender.com/api/v1/jobs/run` with header `X-Job-Secret: <JOB_SECRET>` to expire overdue entitlements and purge expired generated/temporary PDFs from Supabase Storage.
+Schedule a Render Cron Job calling `POST https://api.conceptcleared.site/api/v1/jobs/run` with header `X-Job-Secret: <JOB_SECRET>` to expire overdue entitlements and purge expired generated/temporary PDFs from Supabase Storage.

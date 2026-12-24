@@ -71,4 +71,24 @@ describe('Production Security Hardening (Anti-Bypass, Anti-Injection, Anti-XSS, 
     expect(res.headers['referrer-policy']).toBe('strict-origin-when-cross-origin');
     expect(res.headers['permissions-policy']).toContain('camera=()');
   });
+
+  it('allows CORS for conceptcleared.site, www, api, vercel, localhost, and Capacitor while blocking unknown origins', async () => {
+    const allowedOrigins = [
+      'https://conceptcleared.site',
+      'https://www.conceptcleared.site',
+      'https://api.conceptcleared.site',
+      'https://conceptcleared.vercel.app',
+      'http://localhost:3000',
+      'http://127.0.0.1:3000',
+      'capacitor://localhost',
+    ];
+    for (const origin of allowedOrigins) {
+      const res = await request(app).get('/api/v1/health').set('Origin', origin);
+      expect(res.headers['access-control-allow-origin'], `Expected CORS allow for ${origin}`).toBe(origin);
+      expect(res.headers['access-control-allow-credentials']).toBe('true');
+    }
+
+    const blocked = await request(app).get('/api/v1/health').set('Origin', 'https://evil.example.com');
+    expect(blocked.headers['access-control-allow-origin']).toBeUndefined();
+  });
 });

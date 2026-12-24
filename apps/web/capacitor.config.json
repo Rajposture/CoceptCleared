@@ -3,10 +3,13 @@
   "appName": "ConceptCleared",
   "webDir": "out",
   "server": {
-    "url": "https://conceptcleared.vercel.app",
+    "url": "https://conceptcleared.site",
     "cleartext": false,
     "androidScheme": "https",
     "allowNavigation": [
+      "conceptcleared.site",
+      "www.conceptcleared.site",
+      "api.conceptcleared.site",
       "conceptcleared.vercel.app",
       "*.onrender.com",
       "*.supabase.co"

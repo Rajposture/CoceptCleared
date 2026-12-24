@@ -15,6 +15,32 @@ describe('Web API Client', () => {
     expect(getApiBaseUrl()).toBe('https://api.example.com');
   });
 
+  it('auto-selects https://api.conceptcleared.site on production hosts when NEXT_PUBLIC_API_URL is unset', () => {
+    const originalWindow = (globalThis as { window?: unknown }).window;
+    try {
+      (globalThis as { window?: { location: { hostname: string } } }).window = {
+        location: { hostname: 'conceptcleared.site' },
+      };
+      expect(getApiBaseUrl()).toBe('https://api.conceptcleared.site');
+
+      (globalThis as { window?: { location: { hostname: string } } }).window = {
+        location: { hostname: 'www.conceptcleared.site' },
+      };
+      expect(getApiBaseUrl()).toBe('https://api.conceptcleared.site');
+
+      (globalThis as { window?: { location: { hostname: string } } }).window = {
+        location: { hostname: 'localhost' },
+      };
+      expect(getApiBaseUrl()).toBe('http://localhost:4000');
+    } finally {
+      if (originalWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = originalWindow;
+      }
+    }
+  });
+
   it('calls /api/v1 endpoints with credentials included and parses success envelopes', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
       ok: true,
