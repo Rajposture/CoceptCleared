@@ -323,61 +323,94 @@ export default function AppHomePage() {
       {/* 2. Updates & Story Circles */}
       <StoryCirclesBar />
 
-      {/* 3. Featured Spotlight Banner Carousel */}
-      <section aria-label="Featured highlights" className="space-y-2">
-        <div
-          ref={bannerRef}
-          onScroll={handleBannerScroll}
-          className="no-scrollbar flex snap-x snap-mandatory gap-3 overflow-x-auto pb-0.5 md:grid md:grid-cols-3 md:overflow-visible"
-        >
-          {PROMO_BANNERS.map((banner) => {
-            const Icon = banner.icon;
-            return (
-              <Link
-                key={banner.id}
-                href={banner.href}
-                className={`relative flex min-h-[158px] w-[89%] shrink-0 snap-start flex-col justify-between overflow-hidden rounded-2xl ${banner.surface} p-4 text-white shadow-xs transition active:scale-[0.99] sm:p-5 md:w-auto`}
-              >
-                <div className="pointer-events-none absolute -right-6 -top-6 h-24 w-24 rounded-full border-[16px] border-white/[0.07]" />
-                <div className="relative space-y-2">
-                  <span
-                    className={`inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${banner.badgeStyle}`}
-                  >
-                    <Icon className="h-3 w-3" />
-                    {banner.badge}
-                  </span>
-                  <h2 className="text-[17px] font-bold leading-snug tracking-tight sm:text-lg">
-                    {banner.title}
-                  </h2>
-                  <p className="line-clamp-2 text-xs leading-relaxed text-white/80">
-                    {banner.subtitle}
-                  </p>
-                </div>
-                <div className="relative mt-3.5">
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-bold transition ${banner.ctaStyle}`}
-                  >
-                    {banner.cta}
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </span>
-                </div>
-              </Link>
-            );
-          })}
+      {/* 3. Popular Batches — Play Store Vertical Batch Cards */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-[15px] font-bold tracking-tight text-slate-900 dark:text-white sm:text-base">
+            Popular Batches
+          </h2>
+          <Link
+            href="/store?tab=courses"
+            className="inline-flex items-center gap-0.5 text-xs font-semibold text-baby-600 hover:text-baby-700 dark:text-baby-400"
+          >
+            View All
+            <ChevronRight className="h-3.5 w-3.5" />
+          </Link>
         </div>
 
-        <div className="flex items-center justify-center gap-1.5 md:hidden">
-          {PROMO_BANNERS.map((b, i) => (
-            <span
-              key={b.id}
-              className={`h-1.5 rounded-full transition-all ${
-                i === activeBannerIdx
-                  ? 'w-5 bg-baby-600 dark:bg-baby-400'
-                  : 'w-1.5 bg-slate-300 dark:bg-slate-700'
-              }`}
-            />
-          ))}
-        </div>
+        {loading ? (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {[0, 1, 2, 3].map((i) => (
+              <div
+                key={i}
+                className="h-60 animate-pulse rounded-2xl border border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-900"
+              />
+            ))}
+          </div>
+        ) : courses.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900/60">
+            New MHT-CET batches coming soon. Explore Study PDFs &amp; CBT Tests meanwhile!
+          </div>
+        ) : (
+          <div className="no-scrollbar flex snap-x snap-mandatory gap-3 overflow-x-auto pb-1 sm:grid sm:grid-cols-2 sm:overflow-visible lg:grid-cols-4">
+            {courses.slice(0, 4).map((course) => (
+              <Link
+                key={course.id}
+                href={`/courses/${course.id}`}
+                className="group flex w-[76%] shrink-0 snap-start flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs transition active:scale-[0.99] hover:border-baby-300 dark:border-slate-800 dark:bg-slate-900 sm:w-auto"
+              >
+                <div className="relative aspect-video w-full overflow-hidden bg-slate-900">
+                  <MediaThumbnail
+                    src={course.thumbnail_url}
+                    alt={course.title}
+                    className="h-full w-full object-cover"
+                    fallback={
+                      <div className="flex h-full w-full flex-col items-center justify-center bg-slate-900 text-white">
+                        <GraduationCap className="h-7 w-7 text-baby-400" />
+                        <span className="mt-1 text-[10px] font-bold uppercase tracking-widest text-slate-300">
+                          {course.academic_programmes?.class_level || 'MHT-CET'}
+                        </span>
+                      </div>
+                    }
+                  />
+                  <span
+                    className={`absolute left-2.5 top-2.5 rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                      course.is_free
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-slate-950/75 text-white backdrop-blur-sm'
+                    }`}
+                  >
+                    {course.is_free ? 'Free' : 'MHT-CET'}
+                  </span>
+                </div>
+
+                <div className="flex flex-1 flex-col justify-between p-3.5">
+                  <div>
+                    <h3 className="line-clamp-2 text-[14px] font-bold leading-snug text-slate-900 dark:text-white">
+                      {course.title}
+                    </h3>
+                    <p className="mt-1 truncate text-[11px] text-slate-500 dark:text-slate-400">
+                      {course.academic_programmes?.name || 'Lectures & Chapter PDFs'}
+                    </p>
+                  </div>
+
+                  <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5 dark:border-slate-800">
+                    <span className="text-sm font-extrabold tabular-nums text-slate-900 dark:text-white">
+                      {course.is_free ? (
+                        <span className="text-emerald-600 dark:text-emerald-400">Free</span>
+                      ) : (
+                        `₹${course.products?.price_inr ?? 0}`
+                      )}
+                    </span>
+                    <span className="rounded-lg bg-baby-600 px-3 py-1.5 text-[11px] font-bold text-white transition group-hover:bg-baby-700">
+                      Explore
+                    </span>
+                  </div>
+                </div>
+              </Link>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* 4. Calm Live MHT-CET Countdown */}
@@ -553,94 +586,61 @@ export default function AppHomePage() {
         </div>
       </section>
 
-      {/* 8. Popular Batches — Play Store Vertical Batch Cards */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-[15px] font-bold tracking-tight text-slate-900 dark:text-white sm:text-base">
-            Popular Batches
-          </h2>
-          <Link
-            href="/store?tab=courses"
-            className="inline-flex items-center gap-0.5 text-xs font-semibold text-baby-600 hover:text-baby-700 dark:text-baby-400"
-          >
-            View All
-            <ChevronRight className="h-3.5 w-3.5" />
-          </Link>
-        </div>
-
-        {loading ? (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {[0, 1, 2, 3].map((i) => (
-              <div
-                key={i}
-                className="h-60 animate-pulse rounded-2xl border border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-900"
-              />
-            ))}
-          </div>
-        ) : courses.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900/60">
-            New MHT-CET batches coming soon. Explore Study PDFs &amp; CBT Tests meanwhile!
-          </div>
-        ) : (
-          <div className="no-scrollbar flex snap-x snap-mandatory gap-3 overflow-x-auto pb-1 sm:grid sm:grid-cols-2 sm:overflow-visible lg:grid-cols-4">
-            {courses.slice(0, 4).map((course) => (
+      {/* 8. Featured Spotlight Banner Carousel */}
+      <section aria-label="Featured highlights" className="space-y-2">
+        <div
+          ref={bannerRef}
+          onScroll={handleBannerScroll}
+          className="no-scrollbar flex snap-x snap-mandatory gap-3 overflow-x-auto pb-0.5 md:grid md:grid-cols-3 md:overflow-visible"
+        >
+          {PROMO_BANNERS.map((banner) => {
+            const Icon = banner.icon;
+            return (
               <Link
-                key={course.id}
-                href={`/courses/${course.id}`}
-                className="group flex w-[76%] shrink-0 snap-start flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs transition active:scale-[0.99] hover:border-baby-300 dark:border-slate-800 dark:bg-slate-900 sm:w-auto"
+                key={banner.id}
+                href={banner.href}
+                className={`relative flex min-h-[158px] w-[89%] shrink-0 snap-start flex-col justify-between overflow-hidden rounded-2xl ${banner.surface} p-4 text-white shadow-xs transition active:scale-[0.99] sm:p-5 md:w-auto`}
               >
-                <div className="relative aspect-video w-full overflow-hidden bg-slate-900">
-                  <MediaThumbnail
-                    src={course.thumbnail_url}
-                    alt={course.title}
-                    className="h-full w-full object-cover"
-                    fallback={
-                      <div className="flex h-full w-full flex-col items-center justify-center bg-slate-900 text-white">
-                        <GraduationCap className="h-7 w-7 text-baby-400" />
-                        <span className="mt-1 text-[10px] font-bold uppercase tracking-widest text-slate-300">
-                          {course.academic_programmes?.class_level || 'MHT-CET'}
-                        </span>
-                      </div>
-                    }
-                  />
+                <div className="pointer-events-none absolute -right-6 -top-6 h-24 w-24 rounded-full border-[16px] border-white/[0.07]" />
+                <div className="relative space-y-2">
                   <span
-                    className={`absolute left-2.5 top-2.5 rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
-                      course.is_free
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-slate-950/75 text-white backdrop-blur-sm'
-                    }`}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${banner.badgeStyle}`}
                   >
-                    {course.is_free ? 'Free' : 'MHT-CET'}
+                    <Icon className="h-3 w-3" />
+                    {banner.badge}
+                  </span>
+                  <h2 className="text-[17px] font-bold leading-snug tracking-tight sm:text-lg">
+                    {banner.title}
+                  </h2>
+                  <p className="line-clamp-2 text-xs leading-relaxed text-white/80">
+                    {banner.subtitle}
+                  </p>
+                </div>
+                <div className="relative mt-3.5">
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-bold transition ${banner.ctaStyle}`}
+                  >
+                    {banner.cta}
+                    <ArrowRight className="h-3.5 w-3.5" />
                   </span>
                 </div>
-
-                <div className="flex flex-1 flex-col justify-between p-3.5">
-                  <div>
-                    <h3 className="line-clamp-2 text-[14px] font-bold leading-snug text-slate-900 dark:text-white">
-                      {course.title}
-                    </h3>
-                    <p className="mt-1 truncate text-[11px] text-slate-500 dark:text-slate-400">
-                      {course.academic_programmes?.name || 'Lectures & Chapter PDFs'}
-                    </p>
-                  </div>
-
-                  <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5 dark:border-slate-800">
-                    <span className="text-sm font-extrabold tabular-nums text-slate-900 dark:text-white">
-                      {course.is_free ? (
-                        <span className="text-emerald-600 dark:text-emerald-400">Free</span>
-                      ) : (
-                        `₹${course.products?.price_inr ?? 0}`
-                      )}
-                    </span>
-                    <span className="rounded-lg bg-baby-600 px-3 py-1.5 text-[11px] font-bold text-white transition group-hover:bg-baby-700">
-                      Explore
-                    </span>
-                  </div>
-                </div>
               </Link>
-            ))}
-          </div>
-        )}
+            );
+          })}
+        </div>
+
+        <div className="flex items-center justify-center gap-1.5 md:hidden">
+          {PROMO_BANNERS.map((b, i) => (
+            <span
+              key={b.id}
+              className={`h-1.5 rounded-full transition-all ${
+                i === activeBannerIdx
+                  ? 'w-5 bg-baby-600 dark:bg-baby-400'
+                  : 'w-1.5 bg-slate-300 dark:bg-slate-700'
+              }`}
+            />
+          ))}
+        </div>
       </section>
 
       {/* 9. Study PDFs Vault Quick Row */}
