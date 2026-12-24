@@ -25,11 +25,13 @@ const envSchema = z.object({
   GENERATED_PDF_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(6),
   DATABASE_URL: z.string().min(10).optional(),
 
-  // Optional Cloudflare R2 object storage (10 GB FREE + $0 egress — automatically offloads PDFs/thumbnails/chat images off Supabase's 1 GB Storage!)
+  // Optional S3-compatible object storage — works with Backblaze B2 (10 GB FREE, NO credit card!) OR Cloudflare R2 (10 GB FREE)
   R2_ACCOUNT_ID: z.string().min(10).optional(),
   R2_ACCESS_KEY_ID: z.string().min(10).optional(),
   R2_SECRET_ACCESS_KEY: z.string().min(16).optional(),
   R2_BUCKET_NAME: z.string().min(3).optional(),
+  S3_ENDPOINT: z.string().url().optional(),
+  S3_REGION: z.string().min(2).optional(),
 
   RESEND_API_KEY: z.string().min(5).default('re_placeholder_key'),
   EMAIL_FROM: z.string().min(5).default('ConceptCleared <no-reply@mail.conceptcleared.site>'),

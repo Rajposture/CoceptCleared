@@ -2,25 +2,56 @@ import crypto from 'node:crypto';
 import { env } from '../config/env';
 
 export interface R2Config {
-  accountId: string;
+  endpointHost: string;
+  region: string;
   accessKeyId: string;
   secretAccessKey: string;
   bucketName: string;
 }
 
 const EMPTY_SHA256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
-const R2_REGION = 'auto';
+const DEFAULT_S3_REGION = 'auto';
 const R2_SERVICE = 's3';
 
 export function getR2Config(): R2Config | null {
-  const accountId = (env.R2_ACCOUNT_ID || '').trim();
   const accessKeyId = (env.R2_ACCESS_KEY_ID || '').trim();
   const secretAccessKey = (env.R2_SECRET_ACCESS_KEY || '').trim();
   const bucketName = (env.R2_BUCKET_NAME || '').trim();
-  if (!accountId || !accessKeyId || !secretAccessKey || !bucketName) {
+  if (!accessKeyId || !secretAccessKey || !bucketName) {
     return null;
   }
-  return { accountId, accessKeyId, secretAccessKey, bucketName };
+
+  // Option A: Generic S3-compatible endpoint (e.g. Backblaze B2 — 10 GB FREE, no credit card!)
+  const customEndpoint = (env.S3_ENDPOINT || '').trim();
+  if (customEndpoint) {
+    try {
+      const parsed = new URL(customEndpoint);
+      const regionMatch = /^s3\.([a-z0-9-]+)\.backblazeb2\.com$/i.exec(parsed.hostname);
+      const region = (env.S3_REGION || '').trim() || regionMatch?.[1] || DEFAULT_S3_REGION;
+      return {
+        endpointHost: parsed.host,
+        region,
+        accessKeyId,
+        secretAccessKey,
+        bucketName,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  // Option B: Cloudflare R2 via Account ID
+  const accountId = (env.R2_ACCOUNT_ID || '').trim();
+  if (!accountId) {
+    return null;
+  }
+  return {
+    endpointHost: `${accountId}.r2.cloudflarestorage.com`,
+    region: (env.S3_REGION || '').trim() || DEFAULT_S3_REGION,
+    accessKeyId,
+    secretAccessKey,
+    bucketName,
+  };
 }
 
 export function isR2Configured(): boolean {
@@ -56,9 +87,9 @@ function formatAmzDate(date: Date): { amzDate: string; dateStamp: string } {
   };
 }
 
-function deriveSigningKey(secretAccessKey: string, dateStamp: string): Buffer {
+function deriveSigningKey(secretAccessKey: string, dateStamp: string, region: string): Buffer {
   const kDate = hmacSha256(`AWS4${secretAccessKey}`, dateStamp);
-  const kRegion = hmacSha256(kDate, R2_REGION);
+  const kRegion = hmacSha256(kDate, region);
   const kService = hmacSha256(kRegion, R2_SERVICE);
   return hmacSha256(kService, 'aws4_request');
 }
@@ -77,11 +108,11 @@ async function signedR2Request(params: {
   contentType?: string;
 }): Promise<Response> {
   const { config, method, key, body, contentType } = params;
-  const host = `${config.accountId}.r2.cloudflarestorage.com`;
+  const host = config.endpointHost;
   const canonicalUri = encodeObjectPath(config.bucketName, key);
   const payloadHash = body ? sha256HexBuffer(body) : EMPTY_SHA256;
   const { amzDate, dateStamp } = formatAmzDate(new Date());
-  const credentialScope = `${dateStamp}/${R2_REGION}/${R2_SERVICE}/aws4_request`;
+  const credentialScope = `${dateStamp}/${config.region}/${R2_SERVICE}/aws4_request`;
 
   const canonicalHeaders =
     `host:${host}\n` +
@@ -105,7 +136,7 @@ async function signedR2Request(params: {
     sha256HexBuffer(canonicalRequest),
   ].join('\n');
 
-  const signingKey = deriveSigningKey(config.secretAccessKey, dateStamp);
+  const signingKey = deriveSigningKey(config.secretAccessKey, dateStamp, config.region);
   const signature = crypto.createHmac('sha256', signingKey).update(stringToSign, 'utf8').digest('hex');
 
   const authorization =
@@ -211,10 +242,10 @@ export function r2CreatePresignedGetUrl(
   if (!config) throw new Error('Cloudflare R2 is not configured');
 
   const safeExpires = Math.max(10, Math.min(604_800, Math.floor(expiresInSeconds)));
-  const host = `${config.accountId}.r2.cloudflarestorage.com`;
+  const host = config.endpointHost;
   const canonicalUri = encodeObjectPath(config.bucketName, buildR2ObjectKey(logicalBucket, objectKey));
   const { amzDate, dateStamp } = formatAmzDate(new Date());
-  const credentialScope = `${dateStamp}/${R2_REGION}/${R2_SERVICE}/aws4_request`;
+  const credentialScope = `${dateStamp}/${config.region}/${R2_SERVICE}/aws4_request`;
 
   const queryEntries: Array<[string, string]> = [
     ['X-Amz-Algorithm', 'AWS4-HMAC-SHA256'],
@@ -252,7 +283,7 @@ export function r2CreatePresignedGetUrl(
     sha256HexBuffer(canonicalRequest),
   ].join('\n');
 
-  const signingKey = deriveSigningKey(config.secretAccessKey, dateStamp);
+  const signingKey = deriveSigningKey(config.secretAccessKey, dateStamp, config.region);
   const signature = crypto.createHmac('sha256', signingKey).update(stringToSign, 'utf8').digest('hex');
 
   return `https://${host}${canonicalUri}?${canonicalQueryString}&X-Amz-Signature=${signature}`;

@@ -50,30 +50,49 @@ describe('Cloudflare R2 Storage & Zero-Bloat Guards', () => {
     expect(encodeRfc3986("Ch 1 (Force) & Law's!.pdf")).toBe('Ch%201%20%28Force%29%20%26%20Law%27s%21.pdf');
   });
 
-  it('generates valid AWS SigV4 presigned R2 GET URLs with optional download filename', () => {
-    const url = r2CreatePresignedGetUrl(
+  it('generates valid AWS SigV4 presigned URLs for Cloudflare R2 and Backblaze B2', () => {
+    const r2Url = r2CreatePresignedGetUrl(
       'generated-pdfs',
       'user-1/note-2.pdf',
       180,
       'Physics Notes.pdf',
       {
-        accountId: 'abcdef1234567890',
+        endpointHost: 'abcdef1234567890.r2.cloudflarestorage.com',
+        region: 'auto',
         accessKeyId: 'AKIAIOSFODNN7EXAMPLE',
         secretAccessKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
         bucketName: 'conceptcleared-storage',
       }
     );
 
-    const parsed = new URL(url);
-    expect(parsed.hostname).toBe('abcdef1234567890.r2.cloudflarestorage.com');
-    expect(parsed.pathname).toBe('/conceptcleared-storage/generated-pdfs/user-1/note-2.pdf');
-    expect(parsed.searchParams.get('X-Amz-Algorithm')).toBe('AWS4-HMAC-SHA256');
-    expect(parsed.searchParams.get('X-Amz-Expires')).toBe('180');
-    expect(parsed.searchParams.get('X-Amz-SignedHeaders')).toBe('host');
-    expect(parsed.searchParams.get('response-content-disposition')).toBe(
+    const parsedR2 = new URL(r2Url);
+    expect(parsedR2.hostname).toBe('abcdef1234567890.r2.cloudflarestorage.com');
+    expect(parsedR2.pathname).toBe('/conceptcleared-storage/generated-pdfs/user-1/note-2.pdf');
+    expect(parsedR2.searchParams.get('X-Amz-Algorithm')).toBe('AWS4-HMAC-SHA256');
+    expect(parsedR2.searchParams.get('X-Amz-Expires')).toBe('180');
+    expect(parsedR2.searchParams.get('X-Amz-SignedHeaders')).toBe('host');
+    expect(parsedR2.searchParams.get('response-content-disposition')).toBe(
       'attachment; filename="Physics Notes.pdf"'
     );
-    expect(parsed.searchParams.get('X-Amz-Signature')).toMatch(/^[0-9a-f]{64}$/);
+    expect(parsedR2.searchParams.get('X-Amz-Signature')).toMatch(/^[0-9a-f]{64}$/);
+
+    const b2Url = r2CreatePresignedGetUrl(
+      'jee-platform-private-masters',
+      'chapter-1.pdf',
+      120,
+      undefined,
+      {
+        endpointHost: 's3.us-west-004.backblazeb2.com',
+        region: 'us-west-004',
+        accessKeyId: '004abcd1234567890',
+        secretAccessKey: 'K004SecretKeyExample1234567890',
+        bucketName: 'conceptcleared-files',
+      }
+    );
+    const parsedB2 = new URL(b2Url);
+    expect(parsedB2.hostname).toBe('s3.us-west-004.backblazeb2.com');
+    expect(parsedB2.searchParams.get('X-Amz-Credential')).toContain('/us-west-004/s3/aws4_request');
+    expect(parsedB2.searchParams.get('X-Amz-Signature')).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it('deduplicates identical crash reports so audit_logs cannot bloat Supabase DB', async () => {
