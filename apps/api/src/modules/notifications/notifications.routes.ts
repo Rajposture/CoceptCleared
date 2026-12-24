@@ -6,8 +6,14 @@ import { supabaseAdmin } from '../../config/supabase';
 import { sendSuccess } from '../../utils/response';
 import { Errors } from '../../utils/errors';
 import { assertValidUuid } from '../../utils/sanitize';
+import { deleteUserPushToken, isPushConfigured, saveUserPushToken } from '../../services/push.service';
 
 export const notificationsRouter = Router();
+
+const pushTokenSchema = z.object({
+  token: z.string().trim().min(20).max(512),
+  platform: z.enum(['web', 'android', 'ios']).default('web'),
+});
 
 const createBookmarkSchema = z.object({
   bookmarkType: z.enum(['LESSON', 'QUESTION', 'NOTE']),
@@ -40,6 +46,29 @@ notificationsRouter.get('/stories', async (_req, res, next) => {
 
     if (error) return next(error);
     return sendSuccess(res, data ?? []);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+notificationsRouter.get('/push-status', requireAuth, async (_req, res) => {
+  return sendSuccess(res, { enabled: isPushConfigured() });
+});
+
+notificationsRouter.post('/push-token', requireAuth, validateBody(pushTokenSchema), async (req, res, next) => {
+  try {
+    const { token, platform } = req.body as z.infer<typeof pushTokenSchema>;
+    await saveUserPushToken(req.user!.id, token, platform);
+    return sendSuccess(res, { saved: true }, 'Push notification alerts enabled', 201);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+notificationsRouter.delete('/push-token', requireAuth, async (req, res, next) => {
+  try {
+    await deleteUserPushToken(req.user!.id);
+    return sendSuccess(res, { removed: true }, 'Push notification alerts disabled');
   } catch (err) {
     return next(err);
   }

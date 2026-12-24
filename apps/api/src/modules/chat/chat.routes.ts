@@ -9,6 +9,7 @@ import { chatSendRateLimiter, chatTypingRateLimiter } from '../../middleware/rat
 import { sendSuccess } from '../../utils/response';
 import { Errors } from '../../utils/errors';
 import { createInAppNotification } from '../../services/notification.service';
+import { sendPushToUser } from '../../services/push.service';
 import {
   CHAT_RETENTION_DAYS,
   createSignedChatImageUrl,
@@ -807,6 +808,13 @@ chatRouter.post(
         studentId: thread.student_id,
         senderRole: 'ADMIN',
         isTyping: false,
+      });
+
+      // Fire-and-forget mobile/web push alert for the student
+      void sendPushToUser(thread.student_id, {
+        title: 'New Mentor Reply — ConceptCleared',
+        body: preview,
+        url: '/chat',
       });
 
       emitChatEvent({

@@ -3,8 +3,9 @@ import multer from 'multer';
 import { ZodError } from 'zod';
 import { AppError } from '../utils/errors';
 import { logger } from './requestLogger';
+import { reportProductionError } from '../services/error-alert.service';
 
-export function errorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction) {
+export function errorHandler(err: unknown, req: Request, res: Response, _next: NextFunction) {
   if (err instanceof AppError) {
     return res.status(err.statusCode).json({
       success: false,
@@ -51,6 +52,13 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
   }
 
   logger.error({ err }, 'Unhandled internal server error');
+  void reportProductionError({
+    source: 'SERVER_500',
+    message: err instanceof Error ? err.message : 'Unhandled server error',
+    path: req.originalUrl || req.path || '/',
+    userAgent: req.headers['user-agent'],
+    userId: req.user?.id,
+  });
   return res.status(500).json({
     success: false,
     error: {

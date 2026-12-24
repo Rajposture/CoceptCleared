@@ -377,6 +377,7 @@ type NativeConceptClearedBridge = {
   openExternalAuth?: (url: string) => void;
   openUpiUrl?: (url: string) => void;
   openPdfBase64?: (base64Pdf: string, fileName: string) => void;
+  getAppVersion?: () => string;
 };
 
 export function getNativeAndroidBridge(): NativeConceptClearedBridge | null {

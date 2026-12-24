@@ -162,6 +162,22 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public String getAppVersion() {
+            try {
+                android.content.pm.PackageInfo pInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
+                long code = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                        ? pInfo.getLongVersionCode()
+                        : (long) pInfo.versionCode;
+                JSONObject obj = new JSONObject();
+                obj.put("versionCode", code);
+                obj.put("versionName", pInfo.versionName != null ? pInfo.versionName : "1.0");
+                return obj.toString();
+            } catch (Exception e) {
+                return "{\"versionCode\":0,\"versionName\":\"0.0\"}";
+            }
+        }
+
+        @JavascriptInterface
         public void openPdfBase64(final String base64Pdf, final String fileName) {
             if (base64Pdf == null || base64Pdf.isEmpty()) {
                 return;

@@ -7,6 +7,10 @@ import { AuroraGridBackground } from '@/components/motion/AuroraGridBackground';
 import { ContentProtectionShield } from '@/components/security/ContentProtectionShield';
 import { SecureAppGate } from '@/components/security/SecureAppGate';
 import { AppPageTransition } from '@/components/AppPageTransition';
+import { AnalyticsScripts } from '@/components/analytics/AnalyticsScripts';
+import { AppUpdateBanner } from '@/components/AppUpdateBanner';
+import { PwaInstallPrompt } from '@/components/PwaInstallPrompt';
+import { ReferralCapture } from '@/components/ReferralCapture';
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://conceptcleared.site'),
@@ -71,14 +75,18 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" suppressHydrationWarning>
       <body className="min-h-screen overflow-x-clip font-sans text-slate-900 antialiased dark:text-slate-100">
+        <AnalyticsScripts />
         <AuroraGridBackground />
         <AuthProvider>
           <ContentProtectionShield />
           <SecureAppGate />
+          <ReferralCapture />
+          <AppUpdateBanner />
           <Navbar />
           <main className="mx-auto w-full max-w-7xl overflow-x-clip px-3.5 pb-24 pt-3.5 sm:px-6 sm:pt-7 md:pb-12">
             <AppPageTransition>{children}</AppPageTransition>
           </main>
+          <PwaInstallPrompt />
           <MobileBottomNav />
         </AuthProvider>
       </body>

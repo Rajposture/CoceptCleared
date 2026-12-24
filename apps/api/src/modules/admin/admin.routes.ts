@@ -1,9 +1,11 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { PDFDocument } from 'pdf-lib';
+import { z } from 'zod';
 import { requireAuth } from '../../middleware/auth';
 import { requireRole } from '../../middleware/rbac';
 import { validateBody } from '../../middleware/validate';
+import { broadcastPushToAll, isPushConfigured } from '../../services/push.service';
 import {
   adminRejectPaymentSchema,
   createCouponSchema,
@@ -2035,7 +2037,31 @@ adminRouter.patch('/assignment-submissions/:id/grade', validateBody(gradeAssignm
   }
 });
 
-// Announcements, Audit Logs, Security Events, Platform Settings
+// Announcements, Push Broadcasts, Audit Logs, Security Events, Platform Settings
+const adminPushSchema = z.object({
+  title: z.string().trim().min(2).max(120),
+  body: z.string().trim().min(2).max(240),
+  url: z.string().trim().max(200).optional(),
+});
+
+adminRouter.get('/push/status', (_req, res) => {
+  return sendSuccess(res, { configured: isPushConfigured() });
+});
+
+adminRouter.post('/push/broadcast', validateBody(adminPushSchema), async (req, res, next) => {
+  try {
+    const { title, body, url } = req.body as z.infer<typeof adminPushSchema>;
+    const result = await broadcastPushToAll({
+      title,
+      body,
+      url: url || '/',
+    });
+    return sendSuccess(res, { configured: isPushConfigured(), ...result }, 'Push broadcast processed');
+  } catch (err) {
+    return next(err);
+  }
+});
+
 adminRouter.post('/announcements', async (req, res, next) => {
   try {
     const { title, body, isPinned } = req.body as { title: string; body: string; isPinned?: boolean };
@@ -2050,6 +2076,11 @@ adminRouter.post('/announcements', async (req, res, next) => {
       .select('*')
       .single();
     if (error) return next(error);
+    void broadcastPushToAll({
+      title: `ConceptCleared: ${String(title || 'New Announcement')}`,
+      body: String(body || 'Check the latest update in your app.'),
+      url: '/',
+    });
     return sendSuccess(res, data, 'Announcement broadcast', 201);
   } catch (err) {
     return next(err);

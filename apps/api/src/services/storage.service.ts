@@ -2,6 +2,14 @@ import { env } from '../config/env';
 import { supabaseAdmin } from '../config/supabase';
 import { Errors } from '../utils/errors';
 import { sha256Hex } from '../utils/crypto';
+import {
+  isR2Configured,
+  r2CreatePresignedGetUrl,
+  r2DeleteObject,
+  r2GetObject,
+  r2HeadObject,
+  r2PutObject,
+} from './r2.service';
 
 export function assertValidPdfBuffer(buffer: Buffer, maxMb = 50): { sha256Hash: string } {
   if (!buffer || buffer.length < 16) {
@@ -26,15 +34,19 @@ async function uploadToPrivateBucket(params: {
   uploadedBy: string;
   retentionExpiresAt?: string | null;
 }): Promise<{ storageObjectId: string }> {
-  const { error: uploadError } = await supabaseAdmin.storage
-    .from(params.bucket)
-    .upload(params.objectKey, params.buffer, {
-      contentType: params.mimeType,
-      upsert: true,
-    });
+  if (isR2Configured()) {
+    await r2PutObject(params.bucket, params.objectKey, params.buffer, params.mimeType);
+  } else {
+    const { error: uploadError } = await supabaseAdmin.storage
+      .from(params.bucket)
+      .upload(params.objectKey, params.buffer, {
+        contentType: params.mimeType,
+        upsert: true,
+      });
 
-  if (uploadError) {
-    throw new Error(`Failed to upload object to Supabase Storage (${params.bucket}): ${uploadError.message}`);
+    if (uploadError) {
+      throw new Error(`Failed to upload object to Supabase Storage (${params.bucket}): ${uploadError.message}`);
+    }
   }
 
   const { data: storageObj, error } = await supabaseAdmin
@@ -65,19 +77,31 @@ async function uploadToPrivateBucket(params: {
 }
 
 async function downloadFromPrivateBucket(bucket: string, objectKey: string): Promise<Buffer> {
+  if (isR2Configured()) {
+    const r2Buf = await r2GetObject(bucket, objectKey);
+    if (r2Buf) return r2Buf;
+    // Seamless fallback to Supabase Storage for older files uploaded before R2 was enabled
+  }
+
   const { data, error } = await supabaseAdmin.storage.from(bucket).download(objectKey);
 
   if (error || !data) {
-    throw Errors.notFound('File missing from private Supabase Storage');
+    throw Errors.notFound('File missing from private storage');
   }
   const arrayBuffer = await data.arrayBuffer();
   return Buffer.from(arrayBuffer);
 }
 
 async function deleteFromPrivateBucket(bucket: string, objectKey: string): Promise<void> {
-  const { error } = await supabaseAdmin.storage.from(bucket).remove([objectKey]);
-  if (error) {
-    throw new Error(`Failed to delete object from Supabase Storage (${bucket}): ${error.message}`);
+  if (isR2Configured()) {
+    await r2DeleteObject(bucket, objectKey);
+    // Best-effort cleanup of any legacy copy in Supabase Storage
+    await supabaseAdmin.storage.from(bucket).remove([objectKey]).catch(() => {});
+  } else {
+    const { error } = await supabaseAdmin.storage.from(bucket).remove([objectKey]);
+    if (error) {
+      throw new Error(`Failed to delete object from Supabase Storage (${bucket}): ${error.message}`);
+    }
   }
   await supabaseAdmin
     .from('storage_objects')
@@ -133,6 +157,9 @@ export async function downloadPrivateMasterBuffer(objectKey: string): Promise<Bu
 }
 
 export async function createShortLivedMasterUrl(objectKey: string, expiresInSeconds = 120): Promise<string> {
+  if (isR2Configured() && (await r2HeadObject(env.SUPABASE_MASTERS_BUCKET, objectKey).catch(() => false))) {
+    return r2CreatePresignedGetUrl(env.SUPABASE_MASTERS_BUCKET, objectKey, expiresInSeconds);
+  }
   const { data, error } = await supabaseAdmin.storage
     .from(env.SUPABASE_MASTERS_BUCKET)
     .createSignedUrl(objectKey, expiresInSeconds);
@@ -308,6 +335,9 @@ export async function createSignedChatImageUrl(
   objectKey: string,
   expiresInSeconds = 3600
 ): Promise<string | null> {
+  if (isR2Configured() && (await r2HeadObject(env.SUPABASE_TEMP_BUCKET, objectKey).catch(() => false))) {
+    return r2CreatePresignedGetUrl(env.SUPABASE_TEMP_BUCKET, objectKey, expiresInSeconds);
+  }
   const { data, error } = await supabaseAdmin.storage
     .from(env.SUPABASE_TEMP_BUCKET)
     .createSignedUrl(objectKey, expiresInSeconds);
@@ -323,6 +353,9 @@ export async function createShortLivedGeneratedUrl(
   expiresInSeconds = 120,
   downloadFilename?: string
 ): Promise<string> {
+  if (isR2Configured() && (await r2HeadObject(env.SUPABASE_GENERATED_BUCKET, objectPath).catch(() => false))) {
+    return r2CreatePresignedGetUrl(env.SUPABASE_GENERATED_BUCKET, objectPath, expiresInSeconds, downloadFilename);
+  }
   const { data, error } = await supabaseAdmin.storage
     .from(env.SUPABASE_GENERATED_BUCKET)
     .createSignedUrl(objectPath, expiresInSeconds, downloadFilename ? { download: downloadFilename } : undefined);
@@ -422,6 +455,7 @@ export async function optimizeMasterPdfViaProcessor(
 }
 
 export interface StorageUsageStats {
+  storageBackend: 'CLOUDFLARE_R2' | 'SUPABASE_STORAGE';
   quotaLimitBytes: number;
   totalBytes: number;
   usagePercent: number;
@@ -449,6 +483,7 @@ export interface StorageUsageStats {
 }
 
 const SUPABASE_FREE_STORAGE_QUOTA_BYTES = 1024 * 1024 * 1024; // 1 GB
+const CLOUDFLARE_R2_FREE_STORAGE_QUOTA_BYTES = 10 * 1024 * 1024 * 1024; // 10 GB
 
 async function safeCount(
   queryFn: () => PromiseLike<{ count?: number | null }>
@@ -596,10 +631,13 @@ export async function getStorageUsageStats(): Promise<StorageUsageStats> {
   ]);
 
   const totalBytes = buckets.masters.bytes + buckets.generated.bytes + buckets.temp.bytes;
-  const usagePercent = Number(((totalBytes / SUPABASE_FREE_STORAGE_QUOTA_BYTES) * 100).toFixed(2));
+  const r2Active = isR2Configured();
+  const quotaLimitBytes = r2Active ? CLOUDFLARE_R2_FREE_STORAGE_QUOTA_BYTES : SUPABASE_FREE_STORAGE_QUOTA_BYTES;
+  const usagePercent = Number(((totalBytes / quotaLimitBytes) * 100).toFixed(2));
 
   return {
-    quotaLimitBytes: SUPABASE_FREE_STORAGE_QUOTA_BYTES,
+    storageBackend: r2Active ? 'CLOUDFLARE_R2' : 'SUPABASE_STORAGE',
+    quotaLimitBytes,
     totalBytes,
     usagePercent,
     reclaimableBytes,

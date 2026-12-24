@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { Camera, Laptop, LogOut, ShieldCheck, UserCheck } from 'lucide-react';
 import { apiRequest, ApiClientError } from '@/lib/api';
 import { useAuth, type ActiveDevice, type AuthProfile } from '@/lib/auth-context';
+import { GrowthReferralPushSection } from '@/components/dashboard/GrowthReferralPushSection';
 
 export interface DeviceHistoryRow {
   id: string;
@@ -92,6 +93,7 @@ export function SecurityProfileTab({
   };
 
   return (
+    <div className="space-y-6">
     <div className="grid gap-6 lg:grid-cols-2">
       <form
         onSubmit={handleSaveProfile}
@@ -297,6 +299,8 @@ export function SecurityProfileTab({
           </Link>
         </div>
       </div>
+    </div>
+    {profile.role === 'STUDENT' && <GrowthReferralPushSection />}
     </div>
   );
 }

@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Download, Smartphone } from 'lucide-react';
 import { isCapacitorNativeApp } from '@/lib/api';
+import { trackEvent } from '@/lib/analytics';
 
 const CONFIGURED_PLAY_STORE_URL = (process.env.NEXT_PUBLIC_PLAY_STORE_URL || '').trim();
 const CONFIGURED_APK_URL = (process.env.NEXT_PUBLIC_APK_DOWNLOAD_URL || '').trim();
@@ -62,6 +63,7 @@ export function AndroidAppDownloadButton({
   const downloadAttr = isPlayStore || isExternal ? undefined : 'ConceptCleared.apk';
 
   const handleDownloadClick = () => {
+    trackEvent('apk_download_click', { variant, isPlayStore });
     if (isPlayStore) return;
     setDownloading(true);
     if (resetTimerRef.current !== null) {
